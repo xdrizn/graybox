@@ -108,12 +108,13 @@ fn canvas_size_refuses_what_it_cannot_do() {
 }
 
 #[test]
-fn a_9_sliced_layer_or_an_instance_is_no_board() {
+fn an_instance_is_no_board_but_a_9_sliced_layer_still_is() {
     let mut s = Session::new();
     let id = board(&mut s, 8, 8, 1);
     assert!(crate::cmd::pixel::board::is_board(s.doc().unwrap(), NodeId(id)));
+    // G16.9: 9-slice no longer takes the board away (its size and edges still work).
     ex(&mut s, "game.nineSlice.set", json!({"ids": [id], "enabled": true}));
-    assert!(!crate::cmd::pixel::board::is_board(s.doc().unwrap(), NodeId(id)));
+    assert!(crate::cmd::pixel::board::is_board(s.doc().unwrap(), NodeId(id)));
     let plain = board(&mut s, 8, 8, 1);
     let main = ex(&mut s, "component.create", json!({"ids": [plain]}))["id"].as_u64().unwrap();
     let inst = ex(&mut s, "instance.create", json!({"component": main, "x": 300, "y": 0}))["id"].as_u64().unwrap();

@@ -67,6 +67,20 @@
     mode (test in `game/pixel/tests.rs`). Upstream hook: `widgets.rs` `number_field_impl`
     (`// Graybox: Esc applies`); the upstream test `field_tests::arithmetic_commits_tab_moves_on_and_escape_applies`
     (was `..._escape_restores`) now expects that.
+  - **7. One 9-slice workflow — the board is the source tile** (principle: the board is the source
+    tile, the cuts are a property of the sprite in board art pixels, the layer's size is only how
+    big it is drawn).
+    - *7a, engine.* A 9-sliced pixel layer shows its **whole board** (no hug, the exception
+      `retrim` already made for auto layout). Turning 9-slice on cuts a hugging layer's board down
+      to the art it showed (`board::fit_board`; same look, nothing lost), so the cuts are measured
+      from the board's own edges and drawing one pixel further up or left no longer moves them
+      against the art (that was the real cause of the "cuts jump": `retrim` updated `base` but
+      not the insets). Layers saved sliced and hugging before are cut down the first time they are
+      fitted. `is_board` is true for sliced layers, so the board's W/H row and edge drag work; a
+      resize keeps the cuts at their distance from their own edges and updates `base`. Memo
+      difference: nothing outside the box was lost, so no extra migration step was needed beyond
+      `fit_board`. Tests: `pixel_tests/trim.rs` (sliced shows the whole board, cuts stay, board
+      can grow, legacy hugging cut down), `board.rs`, `io.rs`.
 - G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
   stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
   inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two

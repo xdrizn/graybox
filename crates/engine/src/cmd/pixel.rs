@@ -262,6 +262,9 @@ pub fn show(doc: &mut Document, id: NodeId, sprite: &Sprite) {
     // Graybox G16.7: outside Pixel mode the layer hugs its used pixels.
     board::retrim(doc, id, sprite);
     let Some(n) = doc.node(id) else { return };
+    // G16.9: fitting a 9-sliced layer to its box can cut its board down, so the sprite is read again.
+    let again = store::load(&n.plugin_data);
+    let sprite = again.as_ref().unwrap_or(sprite);
     let Some(png) = store::shown_image(&n.plugin_data, sprite, figcraft_pixel::anim::frame_at(sprite, 0.0).0).and_then(|c| c.to_png()) else {
         return;
     };

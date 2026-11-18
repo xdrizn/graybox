@@ -44,7 +44,7 @@ fn scale_of(doc: &Document, id: NodeId) -> Option<u32> {
 pub(crate) fn slice(doc: &mut Document, id: NodeId, enabled: Option<bool>, insets: Option<[f64; 4]>) -> Result<bool> {
     let cmd = "game.nineSlice.set";
     let n = doc.get(id)?;
-    let sprite = store::load(&n.plugin_data).ok_or_else(|| bad(cmd, format!("\"{}\" has a sprite that can't be read", n.name)))?;
+    store::load(&n.plugin_data).ok_or_else(|| bad(cmd, format!("\"{}\" has a sprite that can't be read", n.name)))?;
     let current = NineSlice::of(n);
     let on = match (enabled, current) {
         (Some(false), _) => false,
@@ -55,6 +55,13 @@ pub(crate) fn slice(doc: &mut Document, id: NodeId, enabled: Option<bool>, inset
         doc.get_mut(id)?.plugin_data.remove(SLICE_KEY);
         return Ok(false);
     }
+    // G16.9: the cuts are measured on the board, so a layer that hugs its art first has its board
+    // cut down to the art (the same look); from then on it shows its whole board.
+    if current.is_none() && !matches!(n.kind, NodeKind::Instance { .. }) {
+        super::board::fit_board(doc, id);
+    }
+    let n = doc.get(id)?;
+    let sprite = store::load(&n.plugin_data).ok_or_else(|| bad(cmd, format!("\"{}\" has a sprite that can't be read", n.name)))?;
     let k = f64::from(sprite.scale.max(1));
     // G16.7: measured on the art the layer shows (round its used pixels).
     let [_, _, aw, ah] = store::shown_box(&n.plugin_data, &sprite);

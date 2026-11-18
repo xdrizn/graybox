@@ -69,14 +69,15 @@ fn a_sprite_exports_a_sheet_with_its_frames_tags_and_9_slice() {
 }
 
 #[test]
-fn the_whole_board_exports_with_the_cuts_of_the_art_the_layer_shows() {
+fn slicing_a_layer_that_hugs_its_art_cuts_the_board_down_so_the_cuts_sit_on_its_edges() {
     let (mut s, id) = sprite();
     // A 4 × 4 block at (2, 2) on the 8 × 8 board; 9-slice cuts of one art pixel (4 page units).
     ex(&mut s, "pixel.shape", json!({"id": id, "kind": "rect", "from": [2, 2], "to": [5, 5], "filled": true, "color": "#c83447"}));
     ex(&mut s, "game.nineSlice.set", json!({"ids": [id], "insets": [4, 4, 4, 4]}));
+    // G16.9: the board is now the 4 × 4 art; the cuts are one art pixel from its own edges.
     let whole = json_file(&exported(&mut s, json!({"id": id, "format": "unity"})));
-    assert_eq!(whole["frames"][0]["sourceSize"], json!({"w": 8, "h": 8}), "the whole board");
-    assert_eq!(whole["frames"][0]["border"], json!({"left": 3, "bottom": 3, "right": 3, "top": 3}), "the cuts, 2 art pixels further out");
+    assert_eq!(whole["frames"][0]["sourceSize"], json!({"w": 4, "h": 4}), "the board is the art");
+    assert_eq!(whole["frames"][0]["border"], json!({"left": 1, "bottom": 1, "right": 1, "top": 1}));
     let trimmed = json_file(&exported(&mut s, json!({"id": id, "format": "unity", "trim": true})));
     assert_eq!(trimmed["frames"][0]["border"], json!({"left": 1, "bottom": 1, "right": 1, "top": 1}));
 }

@@ -233,3 +233,49 @@ fn the_history_cap_counts_the_steps_it_drops() {
     assert_eq!(s.undo_depth().0, 3);
     assert_eq!(crate::cmd::pixel::undo_evicted(&s), 3, "the sprite and five strokes, six steps, into a cap of three");
 }
+
+/// G16.9: a 9-sliced layer shows its whole board. Slicing a layer that hugs its art cuts the board
+/// down to the art (the same look); from then on drawing never moves the cuts against the art, and
+/// the board can still be made bigger, the cuts keeping their distance from their own edges.
+#[test]
+fn a_sliced_layer_shows_its_whole_board_its_cuts_never_move_and_the_board_can_grow() {
+    let mut s = Session::new();
+    let id = board(&mut s, 32, 32, 4);
+    draw_block(&mut s, id);
+    assert_eq!(page_box(&s, id), (116.0, 74.0, 32.0, 48.0));
+    ex(&mut s, "game.nineSlice.set", json!({"ids": [id], "enabled": true}));
+    let sp = sprite(&s, id);
+    assert_eq!((sp.width, sp.height), (8, 12), "the board is the art it hugged");
+    assert_eq!(shown_box(&s, id), [0, 0, 8, 12]);
+    assert_eq!(page_box(&s, id), (116.0, 74.0, 32.0, 48.0), "the layer did not move");
+    let cuts = |s: &Session| figcraft_doc::nine_slice::NineSlice::of(s.doc().unwrap().node(NodeId(id)).unwrap()).unwrap();
+    assert_eq!((cuts(&s).insets, cuts(&s).base), ([8.0; 4], (32.0, 48.0)));
+    // Drawing on the board's own corner moves nothing: not the layer, not the cuts.
+    ex(&mut s, "pixel.stroke", json!({"id": id, "points": [[0, 0]], "color": "#00ff00"}));
+    assert_eq!(page_box(&s, id), (116.0, 74.0, 32.0, 48.0));
+    assert_eq!((cuts(&s).insets, cuts(&s).base), ([8.0; 4], (32.0, 48.0)));
+    // Room to draw: the board gets four more art pixels on the right.
+    ex(&mut s, "pixel.canvas", json!({"id": id, "width": 12}));
+    assert_eq!((sprite(&s, id).width, sprite(&s, id).height), (12, 12));
+    assert_eq!(page_box(&s, id), (116.0, 74.0, 48.0, 48.0), "the layer is its board");
+    assert_eq!((cuts(&s).insets, cuts(&s).base), ([8.0; 4], (48.0, 48.0)), "cuts keep their distance from their edges");
+    // Turned off, it keeps the board it has.
+    ex(&mut s, "game.nineSlice.set", json!({"ids": [id], "enabled": false}));
+    assert_eq!((sprite(&s, id).width, sprite(&s, id).height), (12, 12));
+}
+
+/// A sliced layer saved before G16.9 still hugs its art: the first time it is fitted its board is
+/// cut down to the box it showed, so the look and the cuts stay.
+#[test]
+fn a_sliced_layer_saved_while_hugging_gets_its_board_cut_to_the_art_it_showed() {
+    let mut s = Session::new();
+    let id = board(&mut s, 32, 32, 4);
+    draw_block(&mut s, id);
+    let slice = figcraft_doc::nine_slice::NineSlice { insets: [8.0; 4], base: (32.0, 48.0) };
+    s.doc_mut().unwrap().node_mut(NodeId(id)).unwrap().plugin_data.insert(figcraft_doc::nine_slice::KEY.into(), slice.encode());
+    ex(&mut s, "pixel.stroke", json!({"id": id, "points": [[5, 7]], "color": "#00ff00"}));
+    let sp = sprite(&s, id);
+    assert_eq!((sp.width, sp.height), (8, 12), "the board is the box the layer showed");
+    assert_eq!(page_box(&s, id), (116.0, 74.0, 32.0, 48.0));
+    assert_eq!(shown_box(&s, id), [0, 0, 8, 12]);
+}

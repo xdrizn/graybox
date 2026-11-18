@@ -1,7 +1,7 @@
 //! Graybox pixel art (G16.7): a pixel layer is a board, like a frame. Its size is its drawing area
 //! in art pixels: making it bigger or smaller (the W and H fields, or dragging its sides) adds or
 //! cuts art pixels on the side moved and keeps the art where it is on the page. The scale stays.
-//! A 9-sliced layer (a button's background) and an instance keep regrowing their art instead.
+//! An instance keeps regrowing its art instead; a 9-sliced layer shows its whole board (G16.9).
 
 use figcraft_doc::nine_slice::NineSlice;
 use figcraft_doc::{Document, NodeId, NodeKind};
@@ -25,10 +25,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
 }
 
 /// True when layer `id` is a pixel board: a pixel layer of its own (not an instance or inside one)
-/// without 9-slice. Its size is its drawing area.
+/// (9-sliced or not). Its size is its drawing area.
 pub fn is_board(doc: &Document, id: NodeId) -> bool {
     let Some(n) = doc.node(id) else { return false };
-    if !store::is_pixel(&n.plugin_data) || NineSlice::of(n).is_some() {
+    // G16.9: 9-slice is no longer an exception: a sliced board can still be made bigger or smaller.
+    if !store::is_pixel(&n.plugin_data) {
         return false;
     }
     let mut at = Some(n);
@@ -88,6 +89,16 @@ pub fn retrim(doc: &mut Document, id: NodeId, sprite: &Sprite) {
     let old = store::shown_box(&n.plugin_data, sprite);
     let used = store::used_box(&n.plugin_data, sprite);
     let whole = [0, 0, sprite.width, sprite.height];
+    // G16.9: a 9-sliced layer shows its whole board, so its cuts always sit on the board's own
+    // edges and drawing never moves them. One that was hugged before (the file is older) has its
+    // board cut down to the box it showed, which looks the same.
+    if NineSlice::of(n).is_some() {
+        if old != whole {
+            let b = join(old, used);
+            let _ = resize(doc, id, (b[2], b[3]), (-i64::from(b[0]), -i64::from(b[1])));
+        }
+        return;
+    }
     let laid_out = placed_by_layout(doc, id);
     let new = if laid_out { whole } else { used.unwrap_or(whole) };
     let k = f64::from(sprite.scale.max(1));
@@ -109,6 +120,27 @@ pub fn retrim(doc: &mut Document, id: NodeId, sprite: &Sprite) {
     }
 }
 
+/// The smallest box `[x, y, w, h]` holding `a` and `b` (when there is one).
+fn join(a: [u32; 4], b: Option<[u32; 4]>) -> [u32; 4] {
+    let Some(b) = b else { return a };
+    let (x0, y0) = (a[0].min(b[0]), a[1].min(b[1]));
+    let (x1, y1) = (a[0].saturating_add(a[2]).max(b[0].saturating_add(b[2])), a[1].saturating_add(a[3]).max(b[1].saturating_add(b[3])));
+    [x0, y0, x1 - x0, y1 - y0]
+}
+
+/// Cuts pixel layer `id`'s board down to the box it shows (G16.9), the way a layer about to be
+/// 9-sliced is fitted round its art: its cuts are then measured from the board's own edges.
+pub(crate) fn fit_board(doc: &mut Document, id: NodeId) {
+    let Some(n) = doc.node(id) else { return };
+    let Some(sprite) = store::load(&n.plugin_data) else { return };
+    let whole = [0, 0, sprite.width, sprite.height];
+    let shown = store::shown_box(&n.plugin_data, &sprite);
+    if shown != whole {
+        let b = join(shown, store::used_box(&n.plugin_data, &sprite));
+        let _ = resize(doc, id, (b[2], b[3]), (-i64::from(b[0]), -i64::from(b[1])));
+    }
+}
+
 /// Resizes board `id` to `w` × `h` art pixels, its art moved by `(dx, dy)` art pixels inside it.
 /// Every cel of every layer and frame is redrawn; the layer stays round its art on the page (its
 /// shown box moves with the art). The selection is dropped.
@@ -127,7 +159,12 @@ pub fn resize(doc: &mut Document, id: NodeId, (w, h): (u32, u32), (dx, dy): (i64
     let (x0, y0) = (i64::from(tx) + dx, i64::from(ty) + dy);
     let cut = |a: i64, len: u32, max: u32| (a.clamp(0, i64::from(max)), (a + i64::from(len)).clamp(0, i64::from(max)));
     let ((left, right), (top, bottom)) = (cut(x0, tw, w), cut(y0, th, h));
-    let shown = if right > left && bottom > top { [left, top, right - left, bottom - top] } else { [0, 0, i64::from(w), i64::from(h)] };
+    // G16.9: a 9-sliced layer shows its whole board.
+    let shown = if right > left && bottom > top && NineSlice::of(n).is_none() {
+        [left, top, right - left, bottom - top]
+    } else {
+        [0, 0, i64::from(w), i64::from(h)]
+    };
     let mut cels = Vec::new();
     for l in &sprite.layers {
         for f in &sprite.frames {
@@ -145,7 +182,14 @@ pub fn resize(doc: &mut Document, id: NodeId, (w, h): (u32, u32), (dx, dy): (i64
     }
     store::put_selection(&mut node.plugin_data, None);
     let as_u32 = |v: i64| u32::try_from(v).unwrap_or(0);
-    store::put_trim(&mut node.plugin_data, Some(shown.map(as_u32)));
+    // The whole board is no trim.
+    store::put_trim(&mut node.plugin_data, Some(shown.map(as_u32)).filter(|b| *b != [0, 0, w, h]));
+    // G16.9: a 9-sliced layer's cuts keep their distance from their own edges; its source is the
+    // board as it is now.
+    if let Some(mut s) = NineSlice::of(node) {
+        s.base = (f64::from(w) * k, f64::from(h) * k);
+        node.plugin_data.insert(figcraft_doc::nine_slice::KEY.into(), s.clamped().encode());
+    }
     if natural {
         // The layer keeps showing the same art pixels where they were on the page.
         let shift = ((shown[0] - x0) as f64 * k, (shown[1] - y0) as f64 * k);
