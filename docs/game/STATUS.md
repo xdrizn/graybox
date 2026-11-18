@@ -59,6 +59,14 @@
     "Create variant" button. Differs from the memo: no new engine function (`replace_in`) was
     needed — the existing `pixel.replaceColor` command runs inside the gesture. Upstream hook:
     `widgets/colorpicker.rs` `write` passes `live` to `picker_write`.
+  - **6. Esc applies in the Design panel's numeric fields.** `widgets.rs` `number_field_impl`: Esc
+    now commits what was typed like Enter and leaves the field (it used to discard); text that is
+    not a number still reverts, and Ctrl+Z takes a change back. Only `number_field` (text, rename,
+    dialogs, popovers, search and the palette are untouched). The shortcuts already ignore keys
+    while a field is focused, so the first Esc only closes the field and the second leaves Pixel
+    mode (test in `game/pixel/tests.rs`). Upstream hook: `widgets.rs` `number_field_impl`
+    (`// Graybox: Esc applies`); the upstream test `field_tests::arithmetic_commits_tab_moves_on_and_escape_applies`
+    (was `..._escape_restores`) now expects that.
 - G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
   stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
   inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two

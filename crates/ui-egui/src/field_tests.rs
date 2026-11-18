@@ -442,7 +442,7 @@ fn the_arrow_keys_step_by_the_nudge_amounts_and_fractional_fields_by_their_own()
 }
 
 #[test]
-fn arithmetic_commits_tab_moves_on_and_escape_restores() {
+fn arithmetic_commits_tab_moves_on_and_escape_applies() {
     let (mut u, a, _) = setup();
     // (field, typed) → (x, y, w, h)
     let rows = [
@@ -475,10 +475,15 @@ fn arithmetic_commits_tab_moves_on_and_escape_restores() {
     click(&mut u, other);
     key(&mut u, Key::Escape, Modifiers::NONE);
     assert_eq!(undo_steps(&u), steps + 1, "Enter or a click away from an untouched field isn't an edit");
-    // Escape restores: nothing of what was typed is kept.
+    // Escape applies what was typed, like Enter (G16.9); Ctrl+Z takes it back.
     type_into(&mut u, "X", "999", Key::Escape);
-    assert_eq!((geom(&u, a).0, undo_steps(&u)), (40.0, steps + 1));
-    assert_eq!(field(&mut u, "X").1, "40", "the field shows the value again");
+    assert_eq!((geom(&u, a).0, undo_steps(&u)), (999.0, steps + 2));
+    // Text that isn't a number still reverts.
+    type_into(&mut u, "X", "nonsense", Key::Escape);
+    assert_eq!((geom(&u, a).0, undo_steps(&u)), (999.0, steps + 2));
+    assert_eq!(field(&mut u, "X").1, "999", "the field shows the value again");
+    u.app.run("edit.undo", json!({}));
+    assert_eq!(geom(&u, a).0, 40.0, "one undo takes the Escape's value back");
     // Tab commits and moves to the next field, Shift+Tab back; what is typed there replaces it.
     type_into(&mut u, "X", "77", Key::Tab);
     assert_eq!(geom(&u, a).0, 77.0, "Tab commits");

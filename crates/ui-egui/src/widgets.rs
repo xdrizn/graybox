@@ -478,11 +478,12 @@ fn number_field_impl(
                     _ => {}
                 }
             }
-            if esc {
-                // Back to what it was: nothing is committed.
-                ui.data_mut(|d| d.remove::<String>(editing_id));
-                ui.memory_mut(|m| m.surrender_focus(id.with("te")));
-            } else if r.lost_focus() || enter {
+            if esc || r.lost_focus() || enter {
+                // Graybox: Esc applies what was typed, like Enter, and leaves the field (G16.9;
+                // Ctrl+Z takes it back). Text that isn't a number still reverts.
+                if esc {
+                    ui.memory_mut(|m| m.surrender_focus(id.with("te")));
+                }
                 // Enter, Tab or a click elsewhere commits what was typed (a field left as it was
                 // commits nothing: no undo step, and a rounded display isn't written back).
                 let kept: String = ui.data(|d| d.get_temp(kept_id)).unwrap_or_default();

@@ -1471,3 +1471,37 @@ fn a_drag_cut_short_by_the_picker_closing_keeps_its_colour_as_one_step() {
     assert!(u.app.session.ds().unwrap().interaction.is_none());
     assert_eq!(undo_labels(&u).len(), steps + 1);
 }
+
+/// The middle of the Design panel's numeric field `name`, as last painted.
+fn field_at(u: &mut Ui, name: &str) -> Pos2 {
+    u.ctx.enable_accesskit();
+    u.frame(vec![]);
+    let out = u.frame_output(vec![]);
+    let nodes = out.platform_output.accesskit_update.expect("an AccessKit update").nodes;
+    let n = nodes
+        .iter()
+        .map(|(_, n)| n)
+        .filter(|n| n.role() == egui::accesskit::Role::SpinButton && n.label() == Some(name))
+        .min_by(|a, b| a.bounds().map_or(f64::INFINITY, |r| r.y0).total_cmp(&b.bounds().map_or(f64::INFINITY, |r| r.y0)))
+        .unwrap_or_else(|| panic!("no field {name:?}"));
+    let b = n.bounds().expect("bounds");
+    Pos2::new(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+}
+
+/// G16.9: in a Design panel number, the first Esc applies what was typed and leaves the field;
+/// only the second one leaves Pixel mode.
+#[test]
+fn escape_in_a_number_field_applies_it_and_only_the_second_leaves_pixel_mode() {
+    let (mut u, id) = editing();
+    let p = field_at(&mut u, "X");
+    press(&mut u, p, PointerButton::Primary, true);
+    press(&mut u, p, PointerButton::Primary, false);
+    u.frame(vec![Event::Text("123".into())]);
+    key(&mut u, Key::Escape, false);
+    u.frame(vec![]);
+    assert_eq!(placed_of(&u, id).0, 123.0, "the first Esc applied the number");
+    assert_eq!(u.app.pixel.mode, Mode::Edit(figcraft_doc::NodeId(id)), "and stayed in Pixel mode");
+    key(&mut u, Key::Escape, false);
+    u.frame(vec![]);
+    assert_eq!(u.app.pixel.mode, Mode::Off, "the second one leaves");
+}

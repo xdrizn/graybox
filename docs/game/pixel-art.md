@@ -107,6 +107,8 @@ with **Done**, `Esc` or `Enter`.
   leaving, `Ctrl+Z` on the canvas walks back through the strokes. Selecting is not an undo step.
 - **Brush size**: `[` and `]`, or hold `Alt` and scroll (one notch is one size; `Ctrl`+scroll is the
   zoom). While `Alt` is held after scrolling the footprint of the brush stays shown.
+- **Esc in a number**: in the right-hand panel, `Esc` applies the number you typed (like `Enter`) and
+  leaves the field; `Esc` again leaves Pixel mode. `Ctrl+Z` takes a number back.
 - **Pointer**: over the board the pointer is the tool's own: the brush footprint (a crosshair when
   it is too small to see) with a small glyph of the tool beside it. The eyedropper shows the colour
   it would take. With a selection tool, `Shift` adds a `+` and `Alt` a `-`. It never turns into a
