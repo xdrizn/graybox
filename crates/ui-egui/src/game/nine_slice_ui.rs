@@ -32,7 +32,7 @@ fn art_scale(doc: &Document, id: NodeId) -> Option<f64> {
 pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) -> bool {
     let [id] = sel else { return false };
     if !sliceable(doc, *id) {
-        return false;
+        return auto_layout_note(app, ui, doc, *id);
     }
     let Some(n) = doc.node(*id) else { return false };
     let slice = NineSlice::of(n);
@@ -70,9 +70,58 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
         format!("Drawn at {bw:.0} × {bh:.0}: drag the cuts on the canvas")
     };
     widgets::note(ui, &note, crate::theme::Tokens::get(ui.ctx()).text_secondary);
+    // G16.9: how the repeating parts regrow, and the padding, sit with the cuts they belong to.
+    if let Some(sprite) = n
+        .plugin_data
+        .get(figcraft_pixel::store::KEY)
+        .and_then(|_| figcraft_pixel::store::load(&n.plugin_data))
+        .filter(|_| art_scale(doc, *id).is_some())
+    {
+        use figcraft_pixel::resize::SliceFill;
+        let at = usize::from(sprite.slice_fill == SliceFill::Stretch);
+        crate::game::pixel::panel::padded(ui, |ui| {
+            if let Some(i) = widgets::segmented_text(ui, &["Repeat", "Stretch"], at) {
+                app.run("pixel.set", json!({"id": id.0, "sliceFill": (["tile", "stretch"].get(i).copied().unwrap_or("tile"))}));
+            }
+            if n.layout.is_some() && widgets::checkbox(ui, sprite.slice_padding, "Cuts as padding") {
+                app.run("pixel.set", json!({"id": id.0, "slicePadding": !sprite.slice_padding}));
+            }
+        });
+        if app.pixel.mode != crate::game::pixel::Mode::Edit(*id) {
+            widgets::note(ui, "Edit the sprite (double-click) to move the cuts on the board", crate::theme::Tokens::get(ui.ctx()).text_secondary);
+        }
+    }
     // On a component (or a layer inside one) its instances follow (G16.7).
     if in_component(doc, *id) {
         widgets::note(ui, "Applies to this layer; instances of the component resize with it", crate::theme::Tokens::get(ui.ctx()).text_secondary);
+    }
+    true
+}
+
+/// An auto-layout frame cannot be 9-sliced by itself (G16.9): the section says so instead of being
+/// missing, and offers the way in when a sprite sits in it. Returns whether it drew.
+fn auto_layout_note(app: &mut FigApp, ui: &mut Ui, doc: &Document, id: NodeId) -> bool {
+    let Some(n) = doc.node(id).filter(|n| n.layout.is_some() && !n.is_page() && n.kind.is_frame_like() && !n.kind.bounds_follow_children()) else {
+        return false;
+    };
+    widgets::section_header(ui, "9-slice", &[], true);
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let sprite = n.children.iter().copied().find(|c| doc.node(*c).is_some_and(|c| figcraft_pixel::store::is_pixel(&c.plugin_data)));
+    widgets::note(ui, "A frame with auto layout takes its 9-slice from pixel art used as its background", t.text_secondary);
+    if let Some(layer) = sprite {
+        crate::game::pixel::panel::padded(ui, |ui| {
+            if crate::game::pixel::panel::text_button(
+                ui,
+                "Use pixel art as background",
+                "Moves the sprite in this frame onto it as its background",
+                &t,
+                true,
+            ) {
+                app.run("game.image.toBackground", json!({"ids": [layer.0]}));
+            }
+        });
+    } else {
+        widgets::note(ui, "Draw a sprite inside it (Pixel mode), then use it as the background", t.text_secondary);
     }
     true
 }
@@ -94,6 +143,10 @@ fn target(app: &FigApp) -> Option<(NodeId, figcraft_geom::Affine, (f64, f64), Ni
     let ds = app.session.ds().ok()?;
     let [id] = ds.selection[..] else { return None };
     if ds.vector_edit.is_some() || ds.text_edit.is_some() {
+        return None;
+    }
+    // In Pixel mode the cuts are on the board, with their own tabs (G16.9).
+    if app.pixel.mode == crate::game::pixel::Mode::Edit(id) {
         return None;
     }
     let n = ds.doc.node(id)?;

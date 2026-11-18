@@ -1505,3 +1505,128 @@ fn escape_in_a_number_field_applies_it_and_only_the_second_leaves_pixel_mode() {
     u.frame(vec![]);
     assert_eq!(u.app.pixel.mode, Mode::Off, "the second one leaves");
 }
+
+fn nine_slice_of(u: &Ui, id: u64) -> Option<figcraft_doc::nine_slice::NineSlice> {
+    figcraft_doc::nine_slice::NineSlice::of(u.app.session.doc().unwrap().node(figcraft_doc::NodeId(id)).unwrap())
+}
+
+fn click_at(u: &mut Ui, p: Pos2) {
+    u.frame(vec![Event::PointerMoved(p)]);
+    press(u, p, PointerButton::Primary, true);
+    press(u, p, PointerButton::Primary, false);
+    u.frame(vec![]);
+}
+
+/// G16.9: the pill's 9-slice button turns 9-slice on for the sprite being edited (the board then is
+/// the source tile: its box is the art it hugged), and off again.
+#[test]
+fn the_pill_button_turns_9_slice_on_and_off_for_the_sprite() {
+    let (mut u, id, _) = closed();
+    // A wide window: on a narrow canvas the pill leaves this button out (the panel's + still works).
+    u.screen = egui::vec2(1920.0, 900.0);
+    for _ in 0..2 {
+        u.frame(vec![]);
+    }
+    let on_art = u.app.to_screen(36.0, 36.0);
+    double_click(&mut u, on_art);
+    assert_eq!(u.app.pixel.mode, Mode::Edit(figcraft_doc::NodeId(id)));
+    let (cell, on) = super::pill::slice_cell(&u.app).expect("the 9-slice button is in the pill");
+    assert!(!on);
+    click_at(&mut u, cell.center());
+    assert!(nine_slice_of(&u, id).is_some(), "the click sliced the sprite");
+    let (_, on) = super::pill::slice_cell(&u.app).unwrap();
+    assert!(on, "and the button is lit");
+    assert_eq!(u.app.pixel.mode, Mode::Edit(figcraft_doc::NodeId(id)), "still editing");
+    let (cell, _) = super::pill::slice_cell(&u.app).unwrap();
+    click_at(&mut u, cell.center());
+    assert!(nine_slice_of(&u, id).is_none(), "a second click turns it off");
+}
+
+/// G16.9: in Pixel mode the cuts are moved by tabs outside the board; a drag is one undo step, the
+/// cut lands on a whole art pixel and drawing on the board is untouched.
+#[test]
+fn a_cuts_tab_outside_the_board_moves_it_in_whole_art_pixels_as_one_undo_step() {
+    let (mut u, id, on_art) = closed();
+    double_click(&mut u, on_art);
+    u.app.run("game.nineSlice.set", json!({"ids": [id], "insets": [8, 8, 8, 8]}));
+    u.frame(vec![]);
+    let s = nine_slice_of(&u, id).unwrap();
+    let k = 8.0;
+    // The 16×16 sprite hugged its 4-pixel row: the board is now 4 × 1 art pixels at scale 8.
+    assert_eq!(s.base, (32.0, 8.0), "the board is the source tile");
+    // Make it roomy to have something to move: 12 × 12 art pixels.
+    u.app.run("pixel.canvas", json!({"id": id, "width": 12, "height": 12}));
+    u.app.run("game.nineSlice.set", json!({"ids": [id], "insets": [3.0 * k, 3.0 * k, 3.0 * k, 3.0 * k]}));
+    u.frame(vec![]);
+    let doc_sprite = store::load(&u.app.session.doc().unwrap().node(figcraft_doc::NodeId(id)).unwrap().plugin_data).unwrap();
+    let node = figcraft_doc::NodeId(id);
+    let steps = undo_labels(&u).len();
+    // The left cut's tab hangs under the board; drag it two art pixels right.
+    let tab = super::slice::tab_center(&u.app, node, &doc_sprite, 3).expect("the left cut has a tab");
+    let to = Pos2::new(tab.x + 2.0 * art_px(&u, id), tab.y);
+    u.frame(vec![Event::PointerMoved(tab)]);
+    press(&mut u, tab, PointerButton::Primary, true);
+    for i in 1..=4 {
+        u.frame(vec![Event::PointerMoved(tab + (to - tab) * (i as f32 / 4.0))]);
+    }
+    assert_eq!(nine_slice_of(&u, id).unwrap().insets[3], 3.0 * k, "nothing changes while dragging");
+    press(&mut u, to, PointerButton::Primary, false);
+    u.frame(vec![]);
+    assert_eq!(nine_slice_of(&u, id).unwrap().insets, [3.0 * k, 3.0 * k, 3.0 * k, 5.0 * k], "the left cut moved two art pixels, the others stayed");
+    assert_eq!(undo_labels(&u).len(), steps + 1, "one undo step");
+    assert_eq!(u.app.pixel.mode, Mode::Edit(node), "still editing, nothing drawn");
+}
+
+/// Screen points an art pixel spans on the open board.
+fn art_px(u: &Ui, id: u64) -> f32 {
+    let (a, b) = (at_board(u, id, 0.0, 0.0), at_board(u, id, 1.0, 0.0));
+    b.x - a.x
+}
+
+/// G16.9: the Design panel keeps one 9-slice section: the cuts, how the parts regrow (Repeat or
+/// Stretch) and, with auto layout, the padding, next to each other.
+#[test]
+fn the_9_slice_section_holds_the_repeat_or_stretch_choice() {
+    let (mut u, id, _) = closed();
+    u.app.run("game.nineSlice.set", json!({"ids": [id], "enabled": true}));
+    u.app.run("select.set", json!({"ids": [id]}));
+    for _ in 0..2 {
+        u.frame(vec![]);
+    }
+    let texts = painted_texts(&mut u);
+    assert!(texts.iter().any(|t| t == "9-slice"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Repeat") && texts.iter().any(|t| t == "Stretch"), "Repeat and Stretch are in it: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "9-slice edges and middle"), "and not in the Pixel art section any more");
+}
+
+/// G16.9: an auto-layout frame cannot be sliced itself, but its 9-slice section is there to say
+/// how it gets one, and offers the way in when a sprite sits inside it.
+#[test]
+fn an_auto_layout_frame_shows_how_to_get_a_9_slice() {
+    let mut s = Session::new();
+    let f = s.execute("frame.create", &json!({"x": 0, "y": 0, "width": 200, "height": 100})).unwrap()["id"].as_u64().unwrap();
+    s.execute("node.set", &json!({"ids": [f], "props": {"layout": "horizontal", "padding": [8, 8, 8, 8]}})).unwrap();
+    s.execute("select.set", &json!({"ids": [f]})).unwrap();
+    let mut u = Ui::new(s);
+    u.screen = egui::vec2(1440.0, 1800.0);
+    for _ in 0..2 {
+        u.frame(vec![]);
+    }
+    let texts = painted_texts(&mut u);
+    assert!(texts.iter().any(|t| t == "9-slice"), "the section is there, not missing: {texts:?}");
+    assert!(texts.iter().any(|t| t.contains("Draw a sprite inside it")), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Use pixel art as background"));
+    // With a sprite inside, the action is offered and moves it onto the frame.
+    let sprite = u.app.session.execute("pixel.create", &json!({"parent": f, "width": 8, "height": 8, "scale": 4})).unwrap()["id"].as_u64().unwrap();
+    u.app.session.execute("select.set", &json!({"ids": [f]})).unwrap();
+    for _ in 0..2 {
+        u.frame(vec![]);
+    }
+    let texts = painted_texts(&mut u);
+    assert!(texts.iter().any(|t| t == "Use pixel art as background"), "{texts:?}");
+    u.app.run("game.image.toBackground", json!({"ids": [sprite]}));
+    assert!(
+        figcraft_pixel::store::is_pixel(&u.app.session.doc().unwrap().node(figcraft_doc::NodeId(f)).unwrap().plugin_data),
+        "the frame took the sprite"
+    );
+}

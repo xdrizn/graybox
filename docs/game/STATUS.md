@@ -81,6 +81,23 @@
       difference: nothing outside the box was lost, so no extra migration step was needed beyond
       `fit_board`. Tests: `pixel_tests/trim.rs` (sliced shows the whole board, cuts stay, board
       can grow, legacy hugging cut down), `board.rs`, `io.rs`.
+    - *7b, UI.* One 9-slice section: cuts, **Repeat/Stretch** and **Cuts as padding** moved there
+      from the Pixel art section (`nine_slice_ui.rs`; `pixel/panel.rs` `resize_rows` now just points
+      to it when sliced). In Pixel mode a **9-slice button in the pill** (new code-drawn icon
+      `Icon::NineSlice`; the first thing the pill drops when the canvas is too narrow, the + in the
+      section always works) turns it on and off; the cuts are drawn over the board by
+      `game/pixel/slice.rs` (repeating parts tinted, dashed lines on art-pixel boundaries) and moved
+      by tabs outside the board (under it for the left/right cuts, at its right for top/bottom), so
+      drawing is never taken over; a drag shows where the cut lands and is one undo step
+      (`game.nineSlice.set`). The old canvas cuts (`nine_slice_ui` draw/input) stand down in Pixel
+      mode on that layer. An auto-layout frame without a sprite shows the section with one line, and
+      "Use pixel art as background" when a sprite sits inside it (`game.image.toBackground`).
+      Memo differences: the pill button is on/off for *slicing* (guides are always shown while
+      sliced, a separate "guides" state was not needed); the cut drag is a preview line committed on
+      release (no engine gesture held open, so Esc/leave can never strand one); no auto-layout
+      "disabled" greyed look beyond the explanatory line. Upstream hooks: `icons.rs` /
+      `icons/draw.rs` (`NineSlice`, the Checkerboard/Shade pattern). Tests: `game/pixel/tests.rs`
+      (pill button, tab drag, one section, auto-layout note), `pill.rs` fit.
 - G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
   stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
   inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two

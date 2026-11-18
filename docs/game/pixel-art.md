@@ -30,6 +30,17 @@ Graybox desenha pixel art direto no canvas, para UI de jogo:
 - **Quadro (board)**: no modo Pixel o W/H do painel é o tamanho do quadro em pixels de arte;
   digite ou arraste as bordas para crescer ou cortar (Alt: pelo centro). Fora do modo Pixel a camada
   abraça só os pixels desenhados, e W/H são de camada normal.
+- **9-slice na pixel art (um jeito só)**: o quadro do sprite é o "azulejo" de origem e os cortes são
+  linhas sobre o quadro, em pixels de arte. Três formas de chegar nele, todas com os mesmos dados:
+  (1) *editando*: no modo Pixel, clique no botão de 9-slice da barra (ou no + da seção 9-slice) e
+  arraste as abinhas fora do quadro (embaixo e à direita) para mover os cortes, sem parar de
+  desenhar; (2) *depois de editar*: selecione a camada, + na seção 9-slice, e arraste as linhas
+  tracejadas ou digite os valores; (3) *num frame comum* (forma, imagem, componente): o + da seção
+  9-slice, como sempre. Num frame com auto layout a seção mostra o caminho: use a pixel art como
+  fundo dele. A seção 9-slice guarda tudo: cortes, Repeat/Stretch e "Cuts as padding". Ao ligar o
+  9-slice o quadro é cortado rente à arte (mesma aparência) e daí em diante a camada mostra o quadro
+  inteiro: desenhar um pixel a mais para cima ou para a esquerda não mexe mais nos cortes, e dá para
+  aumentar o quadro (W/H no modo Pixel) com os cortes mantendo a distância da própria borda.
 - **9-slice com componentes**: aplique no componente principal ou na camada de pixel dentro dele;
   as instâncias redimensionam junto, com os cantos intactos.
 
@@ -43,7 +54,7 @@ a sprite: a grid of art pixels with its own layers, frames, tags and palette. Ea
 
 - Make one: Pixel mode with nothing selected (drag a box, or Create with the size in the pill).
 - The **Pixel art** section of the Design panel: scale, size, what plays, how it grows when resized
-  (Middle, Edges, Tile; with 9-slice: Repeat or Stretch, Cuts as padding), Export and
+  (Middle, Edges, Tile; a 9-sliced sprite keeps Repeat or Stretch and Cuts as padding in the 9-slice section), Export and
   Import. While a sprite is edited it also lists the sprite's layers and Palette (Import… makes
   colour styles from a `.gpl` or `.hex` file; Save… writes the sprite's colours as `.gpl`). The
   section comes last, after Effects, and folds away with its arrow.
@@ -125,8 +136,21 @@ with **Done**, `Esc` or `Enter`.
 
 - **9-slice** on a pixel layer cuts on whole art pixels; the corners stay and the edges and middle
   repeat (or stretch) by whole pixels, so a button frame grows without blurring. On a frame with
-  auto layout the cuts can be its padding. The cuts are measured on the trimmed art. The 9-slice
-  section sits just above Export.
+  auto layout the cuts can be its padding. The board is the source tile and the cuts are four lines
+  on it, each a whole number of art pixels from its own edge. A 9-sliced sprite shows its whole
+  board (turning 9-slice on first cuts a hugging board down to its art, which looks the same), so
+  drawing never moves the cuts against the art, and the board can still be made bigger or smaller
+  (W and H in Pixel mode, or its sides): the cuts keep their distance from their own edges. The
+  9-slice section sits just above Export and holds the cuts, Repeat or Stretch and Cuts as padding.
+- **One workflow, three doors.** While editing: the 9-slice button in the pill (or the section's +)
+  turns it on, the cuts are drawn over the board (the parts that repeat tinted) and moved by the
+  tabs outside the board, under it for the left and right cuts and at its right for the top and
+  bottom cuts: a drag is one undo step, snapped to whole art pixels, and drawing is never taken
+  over. After editing: select the layer, the dashed cuts on the canvas and the fields are the same
+  data. On a frame, shape, image or component without auto layout the + works as it always did. A
+  frame with auto layout cannot be sliced itself: its section says so and offers **Use pixel art
+  as background** when a sprite sits in it. (On a narrow canvas the pill leaves its button out
+  last; the section's + always works.)
 - **9-slice with components**: set it on the main component, on the pixel layer inside it, or on the
   pixel layer before making it a component: instances resized keep the corners, and the section says
   so ("Applies to this layer; instances of the component resize with it").

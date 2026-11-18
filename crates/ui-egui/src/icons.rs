@@ -139,6 +139,8 @@ icons! {
     Timeline,
     /// Graybox: the sprite's background (a checkerboard square).
     Checkerboard,
+    /// Graybox: 9-slice (a square cut by two lines each way, the middle filled).
+    NineSlice,
     Home,
     Bell,
     Panels,

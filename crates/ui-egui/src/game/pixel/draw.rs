@@ -144,6 +144,7 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: figcraft_doc::NodeId
     brush_preview(app, painter, xf, &d);
     selection_outline(app, painter, xf, &d);
     axes(app, painter, xf, w, h, &t);
+    super::slice::draw(app, painter, id, &d.sprite);
     super::edges::draw(app, painter, id, &d.sprite);
     super::title::draw(app, painter, id, &d.sprite);
     super::cursor::draw(app, painter, zoom);
@@ -259,7 +260,7 @@ fn grid(app: &FigApp, painter: &egui::Painter, xf: Affine, w: f64, h: f64, zoom:
 fn brush_preview(app: &FigApp, painter: &egui::Painter, xf: Affine, d: &super::Decoded) {
     // A mirror axis, a board side or a new sprite being dragged have no footprint. A stroke or shape
     // in progress keeps its outline, so the pixel the pointer is on is always marked (G16.9).
-    if matches!(app.pixel.gesture, Some(Gesture::Axis(_) | Gesture::Board { .. } | Gesture::NewSprite { .. })) {
+    if matches!(app.pixel.gesture, Some(Gesture::Axis(_) | Gesture::Board { .. } | Gesture::Cut { .. } | Gesture::NewSprite { .. })) {
         return;
     }
     let during = app.pixel.gesture.is_some();

@@ -21,8 +21,9 @@ mod draw;
 mod edges;
 mod export;
 mod input;
-mod panel;
+pub(crate) mod panel;
 mod pill;
+mod slice;
 #[cfg(test)]
 mod tests;
 pub(crate) mod timeline;
@@ -151,6 +152,9 @@ pub(crate) enum Gesture {
     /// Dragging a board's side or corner (G16.7): which sides (x, y: -1, 0 or 1), from and to on
     /// screen, and Alt (both sides).
     Board { sides: (i8, i8), from: Pos2, to: Pos2, alt: bool },
+    /// Dragging a 9-slice cut's tab (G16.9): which cut (0 top, 1 right, 2 bottom, 3 left) and where the
+    /// pointer is on screen.
+    Cut { side: usize, to: Pos2 },
 }
 
 /// The sprite being edited, decoded: the current layer's cel and what lies below and above it.

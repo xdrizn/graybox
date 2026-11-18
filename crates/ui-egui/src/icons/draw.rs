@@ -353,6 +353,15 @@ fn draw_pixel_art(p: &P, icon: Icon) {
             p.fill_rect(2.5, 2.5, 8.0, 8.0, 0.0);
             p.fill_rect(8.0, 8.0, 13.5, 13.5, 0.0);
         }
+        // Graybox: a square cut into nine by two lines each way, the middle filled (9-slice).
+        NineSlice => {
+            p.rect(2.5, 2.5, 13.5, 13.5, 1.0);
+            p.line(6.2, 2.5, 6.2, 13.5);
+            p.line(9.8, 2.5, 9.8, 13.5);
+            p.line(2.5, 6.2, 13.5, 6.2);
+            p.line(2.5, 9.8, 13.5, 9.8);
+            p.fill_rect(6.2, 6.2, 9.8, 9.8, 0.0);
+        }
         _ => {}
     }
 }
@@ -718,7 +727,9 @@ fn draw(p: &P, icon: Icon) {
             p.line(5.0, 7.5, 9.0, 7.5);
         }
         // Graybox: the pixel art icons (G16).
-        PixelArt | PixelPerfect | Tiles | Marquee | MagicWand | Outline | ReplaceColor | Shade | Timeline | Checkerboard => draw_pixel_art(p, icon),
+        PixelArt | PixelPerfect | Tiles | Marquee | MagicWand | Outline | ReplaceColor | Shade | Timeline | Checkerboard | NineSlice => {
+            draw_pixel_art(p, icon)
+        }
         // Graybox: a page with lines of text (the Documents tab).
         Document => {
             p.poly(&[(3.5, 2.5), (9.5, 2.5), (12.5, 5.5), (12.5, 13.5), (3.5, 13.5)], true);

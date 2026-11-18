@@ -41,6 +41,8 @@ enum Opt {
     FlipV,
     Rotate,
     Outline,
+    /// 9-slice on this sprite (G16.9): on while the layer is sliced.
+    Slice,
 }
 
 impl Opt {
@@ -65,7 +67,7 @@ fn options(tool: Tool) -> Vec<Opt> {
     } else if !matches!(tool, Tool::Eyedropper | Tool::Bucket) {
         v.extend([Opt::MirrorX, Opt::MirrorY]);
     }
-    v.extend([Opt::Tile, Opt::Grid, Opt::Background]);
+    v.extend([Opt::Tile, Opt::Grid, Opt::Background, Opt::Slice]);
     v
 }
 
@@ -78,7 +80,8 @@ fn pill_width(opts: &[Opt], zoom: bool) -> f32 {
 }
 
 /// The options and whether the zoom label shows, made to fit `room` (screen points): the zoom
-/// label goes first, then the two mirror buttons become one that steps through them.
+/// label goes first, then the two mirror buttons become one that steps through them, then the
+/// 9-slice button.
 fn fit(mut opts: Vec<Opt>, room: f32) -> (Vec<Opt>, bool) {
     if pill_width(&opts, true) <= room {
         return (opts, true);
@@ -90,6 +93,10 @@ fn fit(mut opts: Vec<Opt>, room: f32) -> (Vec<Opt>, bool) {
         if let Some(o) = opts.get_mut(i) {
             *o = Opt::Mirror;
         }
+    }
+    // G16.9: last, the 9-slice button goes (the panel's + still turns it on).
+    if pill_width(&opts, false) > room {
+        opts.retain(|o| *o != Opt::Slice);
     }
     (opts, false)
 }
@@ -191,6 +198,14 @@ pub(super) fn shape_cells(app: &FigApp) -> Option<[Rect; 2]> {
 #[cfg(test)]
 pub(super) fn background_cell(app: &FigApp) -> Option<(Rect, bool)> {
     opt_rect(app, Opt::Background).map(|(r, _)| (r, app.pixel.background))
+}
+
+/// The cell of the 9-slice button, and whether it is lit (tests, G16.9).
+#[cfg(test)]
+pub(super) fn slice_cell(app: &FigApp) -> Option<(Rect, bool)> {
+    let Mode::Edit(id) = app.pixel.mode else { return None };
+    let on = app.session.doc().ok()?.node(id).is_some_and(|n| figcraft_doc::nine_slice::NineSlice::of(n).is_some());
+    opt_rect(app, Opt::Slice).map(|(r, _)| (r, on))
 }
 
 /// Where option `which` sits in the pill as it is laid out now, and its width (tests).
@@ -314,6 +329,19 @@ fn option(app: &mut FigApp, ui: &mut Ui, o: Opt, r: Rect, t: &Tokens) {
     let e = &mut app.pixel;
     match o {
         Opt::Size => brush_control(app, ui, r, t),
+        Opt::Slice => {
+            let Mode::Edit(id) = app.pixel.mode else { return };
+            let on = app.session.doc().ok().and_then(|d| d.node(id)).is_some_and(|n| figcraft_doc::nine_slice::NineSlice::of(n).is_some());
+            let tip = if on {
+                "9-slice is on: drag the tabs outside the board to move the cuts (click to turn it off)"
+            } else {
+                "9-slice: cut this sprite so its corners stay and its edges and middle repeat when it is resized"
+            };
+            if tool_cell(ui, t, r, ("pixel_opt", "slice"), Icon::NineSlice, on, tip).clicked() {
+                app.run("game.nineSlice.set", json!({"ids": [id.0], "enabled": !on}));
+                app.pixel.decoded = None;
+            }
+        }
         Opt::FlipH | Opt::FlipV | Opt::Rotate | Opt::Outline => {
             let outline = json!({"color": canvas::to_hex(e.colors[0])});
             let (icon, tip, command, params) = match o {

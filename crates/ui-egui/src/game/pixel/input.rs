@@ -154,6 +154,10 @@ fn edit(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2, id: f
         app.pixel.hover = None;
         return false;
     }
+    // The 9-slice cuts' tabs (G16.9) sit outside the board and come before its sides.
+    if app.ui.picker.is_none() && super::slice::pointer(app, ui, resp, pos, id, &d.sprite, pressed, down) {
+        return true;
+    }
     // A board's sides (G16.7): just outside its edge they drag to add or cut art pixels.
     if app.ui.picker.is_none() && super::edges::pointer(app, ui, resp, pos, id, &d.sprite, pressed, down) {
         return true;
@@ -264,7 +268,7 @@ fn edit(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2, id: f
                 }
             }
         }
-        Some(Gesture::NewSprite { .. } | Gesture::Board { .. }) | None => {}
+        Some(Gesture::NewSprite { .. } | Gesture::Board { .. } | Gesture::Cut { .. }) | None => {}
     }
     resp.hovered() || app.pixel.gesture.is_some()
 }

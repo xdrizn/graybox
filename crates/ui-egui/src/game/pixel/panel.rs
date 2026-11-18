@@ -133,19 +133,11 @@ fn text_section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) -
 /// edges repeat outward or the sprite tiles; with 9-slice its edges and middle tile or stretch, and
 /// on a frame with auto layout its cuts can be the padding.
 fn resize_rows(app: &mut FigApp, ui: &mut Ui, doc: &Document, id: NodeId, sprite: &Sprite, t: &Tokens) {
-    use figcraft_pixel::resize::{Resize, SliceFill};
+    use figcraft_pixel::resize::Resize;
     let Some(n) = doc.node(id) else { return };
+    // G16.9: a 9-sliced sprite's repeat or stretch and its padding are in the 9-slice section.
     if figcraft_doc::nine_slice::NineSlice::of(n).is_some() {
-        widgets::note(ui, "9-slice edges and middle", t.text_secondary);
-        let at = usize::from(sprite.slice_fill == SliceFill::Stretch);
-        padded(ui, |ui| {
-            if let Some(i) = widgets::segmented_text(ui, &["Repeat", "Stretch"], at) {
-                app.run("pixel.set", json!({"id": id.0, "sliceFill": (["tile", "stretch"].get(i).copied().unwrap_or("tile"))}));
-            }
-            if n.layout.is_some() && widgets::checkbox(ui, sprite.slice_padding, "Cuts as padding") {
-                app.run("pixel.set", json!({"id": id.0, "slicePadding": !sprite.slice_padding}));
-            }
-        });
+        widgets::note(ui, "Resizing follows its 9-slice (the 9-slice section)", t.text_secondary);
         return;
     }
     widgets::note(ui, "When resized", t.text_secondary);
@@ -162,7 +154,7 @@ fn resize_rows(app: &mut FigApp, ui: &mut Ui, doc: &Document, id: NodeId, sprite
 }
 
 /// A small text button; true when clicked.
-pub(super) fn text_button(ui: &mut Ui, label: &str, tip: &str, t: &Tokens, enabled: bool) -> bool {
+pub(crate) fn text_button(ui: &mut Ui, label: &str, tip: &str, t: &Tokens, enabled: bool) -> bool {
     let font = crate::theme::regular(11.0);
     let w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.text).size().x + 14.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0), if enabled { Sense::click() } else { Sense::hover() });
@@ -173,7 +165,7 @@ pub(super) fn text_button(ui: &mut Ui, label: &str, tip: &str, t: &Tokens, enabl
 }
 
 /// `add` inside the panel's content margins (16 in from the left, 8 from the right).
-pub(super) fn padded<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(crate) fn padded<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let margin = egui::Margin { left: widgets::PAD as i8, right: widgets::PAD_RIGHT as i8, top: 2, bottom: 4 };
     egui::Frame::NONE.inner_margin(margin).show(ui, add).inner
 }
