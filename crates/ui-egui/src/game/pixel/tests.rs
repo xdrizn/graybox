@@ -1256,3 +1256,70 @@ fn double_click_draw_pick_a_colour_press_esc_and_move_on_keeps_the_art_in_place(
     assert_eq!(pixel(&mut u, id, 10, 10), None, "Ctrl+Z took back the stroke");
     assert_eq!(pixel(&mut u, id, 4, 4).as_deref(), Some("#00ff00"), "and only that");
 }
+
+/// One wheel notch (a line) at `p`, with `modifiers` held.
+fn wheel(u: &mut Ui, p: Pos2, lines: f32, modifiers: Modifiers) {
+    u.frame_with(
+        vec![
+            Event::PointerMoved(p),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, lines),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers,
+            },
+        ],
+        modifiers,
+    );
+}
+
+/// Alt + scroll sizes the brush (G16.9): one notch up is one size bigger, down one smaller, the
+/// view neither zooms nor scrolls, and the brush footprint (not the eyedropper's) stays shown
+/// while Alt is held.
+#[test]
+fn alt_and_the_scroll_wheel_size_the_brush_without_moving_the_view() {
+    let (mut u, _) = editing();
+    let p = at(&u, 8.0, 8.0);
+    u.frame(vec![Event::PointerMoved(p)]);
+    let view = |u: &Ui| {
+        let v = &u.app.session.ds().unwrap().view;
+        (v.zoom, v.cx, v.cy)
+    };
+    let before = view(&u);
+    assert_eq!(u.app.pixel.brush.size, 1);
+    let alt = Modifiers { alt: true, ..Modifiers::NONE };
+    wheel(&mut u, p, 1.0, alt);
+    assert_eq!(u.app.pixel.brush.size, 2, "a notch up grows the brush");
+    wheel(&mut u, p, 3.0, alt);
+    assert_eq!(u.app.pixel.brush.size, 5);
+    wheel(&mut u, p, -2.0, alt);
+    assert_eq!(u.app.pixel.brush.size, 3, "down shrinks it");
+    wheel(&mut u, p, -9.0, alt);
+    assert_eq!(u.app.pixel.brush.size, 1, "never below one");
+    wheel(&mut u, p, 100.0, alt);
+    assert_eq!(u.app.pixel.brush.size, figcraft_pixel::Brush::MAX_SIZE, "never above the largest brush");
+    for _ in 0..4 {
+        u.frame_with(vec![], alt);
+    }
+    assert_eq!(view(&u), before, "the view did not zoom or scroll");
+    // Alt still held: the footprint of the brush shows, not the eyedropper's.
+    assert!(u.app.pixel.alt_sizing);
+    u.frame(vec![]);
+    assert!(!u.app.pixel.alt_sizing, "letting go of Alt gives the eyedropper preview back");
+    // Without Alt the wheel is the canvas's own again.
+    wheel(&mut u, p, 1.0, Modifiers::NONE);
+    assert_eq!(u.app.pixel.brush.size, figcraft_pixel::Brush::MAX_SIZE, "no Alt, no brush change");
+}
+
+/// Pixel mode off: Alt + scroll is not ours.
+#[test]
+fn alt_scroll_does_nothing_to_the_brush_outside_pixel_mode() {
+    let (mut u, id) = editing();
+    u.app.run("pixel.mode", json!({"id": id, "on": false}));
+    u.frame(vec![]);
+    assert_eq!(u.app.pixel.mode, Mode::Off);
+    let p = at(&u, 8.0, 8.0);
+    wheel(&mut u, p, 3.0, Modifiers { alt: true, ..Modifiers::NONE });
+    assert_eq!(u.app.pixel.brush.size, 1);
+}

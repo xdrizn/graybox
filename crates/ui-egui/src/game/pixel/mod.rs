@@ -28,7 +28,7 @@ pub(crate) mod timeline;
 mod title;
 
 pub(crate) use draw::draw;
-pub(crate) use input::{input, key, off_canvas, paste_events};
+pub(crate) use input::{alt_wheel, input, key, off_canvas, paste_events};
 pub(crate) use panel::section;
 pub(crate) use pill::toolbar;
 
@@ -234,6 +234,10 @@ pub struct Editor {
     pub(crate) to_system: Option<Canvas>,
     /// This frame pasted with the V key (the paste event a browser sends with it is then not a second paste).
     pub(crate) pasted: bool,
+    /// Alt + scroll is sizing the brush (G16.9): the brush footprint stays shown, not the
+    /// eyedropper's, until Alt is let go; and the part of a notch not yet a whole size step.
+    pub(crate) alt_sizing: bool,
+    pub(crate) wheel_acc: f32,
     /// This frame cut with the X key (likewise, a cut event with it is not a second cut).
     pub(crate) cut: bool,
     /// The New sprite size: width, height, scale.
@@ -295,6 +299,8 @@ impl Default for Editor {
             clip_layers: 0,
             to_system: None,
             pasted: false,
+            alt_sizing: false,
+            wheel_acc: 0.0,
             cut: false,
             new_size: [32, 32, 4],
             frame_to: None,

@@ -41,6 +41,55 @@ pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos:
     }
 }
 
+/// Alt + scroll sizes the brush while a sprite is edited (G16.9): a notch up is one size bigger, a
+/// notch down one smaller, and small trackpad steps add up. Ctrl + scroll is the zoom and
+/// Shift + scroll the sideways scroll, so Alt is the free key. Takes the wheel it used: returns
+/// the canvas's scroll and zoom for this frame without it. While Alt is held after the first
+/// tick the brush footprint stays shown instead of the eyedropper's.
+pub(crate) fn alt_wheel(app: &mut FigApp, ctx: &egui::Context, pointer: Option<Pos2>, wheel: egui::Vec2, zoom: f32) -> (egui::Vec2, f32) {
+    let alt = ctx.input(|i| i.modifiers.alt);
+    if !alt {
+        app.pixel.alt_sizing = false;
+        app.pixel.wheel_acc = 0.0;
+    }
+    let over = pointer.is_some_and(|p| app.canvas.rect.contains(p));
+    if !matches!(app.pixel.mode, Mode::Edit(_)) || !alt || !over {
+        return (wheel, zoom);
+    }
+    let line = ctx.options(|o| o.input_options.line_scroll_speed).max(1.0);
+    // Notches in this frame's wheel events that had Alt down (and not the zoom's modifier).
+    let notches: f32 = ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.alt && !modifiers.command && !modifiers.ctrl => {
+                    // Some systems turn Alt + wheel sideways: either axis is the wheel.
+                    let d = if delta.y != 0.0 { delta.y } else { delta.x };
+                    Some(match unit {
+                        egui::MouseWheelUnit::Line => d,
+                        egui::MouseWheelUnit::Point => d / line,
+                        egui::MouseWheelUnit::Page => d * 3.0,
+                    })
+                }
+                _ => None,
+            })
+            .filter(|n| n.is_finite())
+            .sum()
+    });
+    // egui spreads a notch over a few frames; the smoothed rest belongs to the same scroll.
+    if notches == 0.0 && !app.pixel.alt_sizing {
+        return (wheel, zoom);
+    }
+    app.pixel.alt_sizing = true;
+    app.pixel.wheel_acc = (app.pixel.wheel_acc + notches).clamp(-128.0, 128.0);
+    let steps = app.pixel.wheel_acc.trunc();
+    app.pixel.wheel_acc -= steps;
+    for _ in 0..(steps.abs() as u32).min(128) {
+        step_brush(&mut app.pixel, steps > 0.0);
+    }
+    (egui::Vec2::ZERO, 1.0)
+}
+
 /// Whether screen point `pos` is over layer `id`.
 fn under(app: &FigApp, id: figcraft_doc::NodeId, pos: Pos2) -> bool {
     let Ok(doc) = app.session.doc() else { return false };
@@ -116,7 +165,9 @@ fn edit(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2, id: f
     // so it is still open here on that press).
     let swallow = app.ui.picker.is_some();
     // Alt holds the eyedropper with any drawing tool (with a selection tool it subtracts).
-    let tool = if mods.alt && app.pixel.gesture.is_none() && !app.pixel.tool.selects() { Tool::Eyedropper } else { app.pixel.tool };
+    // (Not while Alt + scroll is sizing the brush: the footprint shown is the brush's, G16.9.)
+    let tool =
+        if mods.alt && !app.pixel.alt_sizing && app.pixel.gesture.is_none() && !app.pixel.tool.selects() { Tool::Eyedropper } else { app.pixel.tool };
     let picking = (pressed || pressed2) && resp.hovered() && app.pixel.gesture.is_none() && !swallow;
     let Some(at) = at else {
         // Off the board the eyedropper still picks: whatever the page shows there (G16.8).

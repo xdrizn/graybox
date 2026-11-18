@@ -212,6 +212,8 @@ pub(super) fn input(app: &mut FigApp, ui: &mut Ui, resp: &egui::Response) -> boo
         (i.modifiers, pan, i.zoom_delta(), i.pointer.hover_pos(), i.key_down(egui::Key::Space))
     });
     let (wheel, zoom_delta) = wheel_zoom(app, &ctx, zoom_delta, mods.shift);
+    // Graybox: Alt + scroll sizes the brush in Pixel mode, before the wheel zooms or scrolls (G16.9).
+    let (wheel, zoom_delta) = crate::game::pixel::alt_wheel(app, &ctx, hover_pos, wheel, zoom_delta);
     let scroll = wheel + pan;
     let editing_text = app.session.ds().map(|d| d.text_edit.is_some()).unwrap_or(false);
     let typing_elsewhere = crate::a11y::field_focused(&ctx);

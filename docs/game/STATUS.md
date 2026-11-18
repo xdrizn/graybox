@@ -35,6 +35,11 @@
     (`edit_cel` re-hugs for every frame, not only the rest one), so it is not cut off when the
     sprite is closed. Not done, not reproduced: `retrim` storing a new trim before its `natural`
     check on a layer resized in Design (the memo's secondary candidate for a jump).
+  - **3. Alt + scroll sizes the brush** (`input::alt_wheel`): a notch up is one size bigger, down one
+    smaller, trackpad steps add up, the wheel never also zooms or scrolls. Ctrl+wheel is the zoom
+    and Shift+wheel the sideways scroll, so Alt is the free key. From the first tick until Alt is
+    let go the brush footprint stays shown (and Alt-click draws) instead of the Alt eyedropper
+    preview (`Editor::alt_sizing`).
 - G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
   stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
   inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two
@@ -1731,6 +1736,8 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
     Pixel mode can end the press a double-click left open.
   - G16.9: `crates/engine/src/doc_state.rs` `History::evicted` (a counter, bumped in `push_undo`
     where the cap drops the oldest step) so Pixel mode's undo floor follows the cap.
+  - G16.9: `crates/ui-egui/src/canvas/input.rs` `input`: one line after `wheel_zoom` calls
+    `game::pixel::alt_wheel` (Alt + scroll sizes the brush in Pixel mode and takes that wheel).
 - G17 (3D rotation of layers): workspace `Cargo.toml` (`figcraft-tilt`), `xtask/src/layers.rs`
   (`tilt` at L0), `crates/doc/Cargo.toml` (depends on `figcraft-tilt`), `crates/doc/src/lib.rs`
   (`pub mod tilt`); `crates/doc/src/geometry.rs` `hit_rec` and `layers_at` (the point goes back

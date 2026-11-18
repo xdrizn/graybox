@@ -67,7 +67,7 @@ with **Done**, `Esc` or `Enter`.
 
 | Tool | Key | Notes |
 |---|---|---|
-| Pencil | `B` | Size `[` `]`, square or round, Pixel-perfect lines, **Shade** |
+| Pencil | `B` | Size `[` `]` or `Alt` + scroll, square or round, Pixel-perfect lines, **Shade** |
 | Eraser | `E` | |
 | Bucket | `G` | Contiguous or the whole layer, tolerance |
 | Eyedropper | `I` | Or hold `Alt` with any tool |
@@ -101,6 +101,12 @@ with **Done**, `Esc` or `Enter`.
   page's own colour). The colour picker's own eyedropper works the same way over a sprite, and its
   colour goes to the drawing colour the picker was opened on. By command:
   `pixel.colorAt {x, y}` → `{color}`.
+- **Undo inside a sprite**: `Ctrl+Z` takes back the sprite's own steps (one per stroke) and stops where
+  you opened it, saying "Nothing more to undo in this sprite"; it never undoes what you did on the
+  canvas before. Esc, look, open the same sprite again: the stroke steps are still there. After
+  leaving, `Ctrl+Z` on the canvas walks back through the strokes. Selecting is not an undo step.
+- **Brush size**: `[` and `]`, or hold `Alt` and scroll (one notch is one size; `Ctrl`+scroll is the
+  zoom). While `Alt` is held after scrolling the footprint of the brush stays shown.
 - Shift-click draws a line from the last point. `Ctrl+A`, `Ctrl+D`, `Ctrl+Shift+I` select all,
   none, invert; `Ctrl+C`/`X`/`V` copy, cut and paste pixels; `Delete` clears.
 - **Shade**: with the pencil's Shade option on, each pixel you pass over moves one colour along a

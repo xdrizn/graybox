@@ -260,7 +260,8 @@ fn brush_preview(app: &FigApp, painter: &egui::Painter, xf: Affine, d: &super::D
         return;
     }
     let Some(at) = app.pixel.hover else { return };
-    let alt = painter.ctx().input(|i| i.modifiers.alt);
+    // Alt shows the eyedropper's pixel, unless Alt + scroll is sizing the brush (G16.9).
+    let alt = painter.ctx().input(|i| i.modifiers.alt) && !app.pixel.alt_sizing;
     let tool = if alt { Tool::Eyedropper } else { app.pixel.tool };
     let single = matches!(tool, Tool::Bucket | Tool::Eyedropper);
     // Shade paints no colour of its own: the brush shows as outlines only.
