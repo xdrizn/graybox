@@ -253,6 +253,10 @@ pub struct Editor {
     pub(crate) export: export::Prefs,
     /// The Pixel art section of the Design panel is folded away.
     pub(crate) panel_closed: bool,
+    /// Where Ctrl+Z stops while a sprite is edited (G16.9), and where it stopped the last time the
+    /// sprite was left (with the undo state at that moment), so Esc, look, open it again keeps it.
+    pub(crate) floor: Option<Floor>,
+    pub(crate) left: Option<(Floor, (usize, u64))>,
     /// Where the Fill section drew the two colours last frame (tests, G16.8).
     #[cfg(test)]
     pub(crate) fill_rects: Vec<egui::Rect>,
@@ -302,10 +306,34 @@ impl Default for Editor {
             onion_tex: Vec::new(),
             export: export::Prefs::default(),
             panel_closed: false,
+            floor: None,
+            left: None,
             #[cfg(test)]
             fill_rects: Vec::new(),
         }
     }
+}
+
+/// Where Ctrl+Z stops inside a sprite (G16.9): the undo depth when it was opened, and how many
+/// steps the history cap had dropped by then. The document keeps the one history; the floor only
+/// keeps Ctrl+Z from walking out of the sprite into the canvas edits made before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Floor {
+    pub(crate) id: NodeId,
+    pub(crate) depth: usize,
+    pub(crate) evicted: u64,
+}
+
+/// The undo steps the history holds and how many it has dropped, now.
+fn undo_stamp(app: &FigApp) -> (usize, u64) {
+    (app.session.undo_depth().0, figcraft_engine::cmd::pixel::undo_evicted(&app.session))
+}
+
+/// The undo depth Ctrl+Z stops at now (the floor, moved down by the steps the cap dropped since).
+pub(crate) fn undo_floor(app: &FigApp) -> usize {
+    let Some(f) = app.pixel.floor else { return 0 };
+    let dropped = undo_stamp(app).1.saturating_sub(f.evicted);
+    f.depth.saturating_sub(usize::try_from(dropped).unwrap_or(usize::MAX))
 }
 
 /// Whether Pixel mode is on.
@@ -349,6 +377,15 @@ pub(crate) fn enter(app: &mut FigApp, id: NodeId) {
     if app.session.selection() != vec![id] {
         app.run("select.set", serde_json::json!({"ids": [id.0]}));
     }
+    // Ctrl+Z stops where the sprite was opened; the same sprite opened again with nothing done in
+    // between (Esc, look, open it again) keeps the floor it had.
+    if !same {
+        let now = undo_stamp(app);
+        app.pixel.floor = match app.pixel.left.take() {
+            Some((f, at)) if f.id == id && at == now => Some(f),
+            _ => Some(Floor { id, depth: now.0, evicted: now.1 }),
+        };
+    }
 }
 
 /// Ends the press the canvas's own tools may still have open (G16.9). The double-click that opens a
@@ -376,6 +413,12 @@ pub(crate) fn enter_from_switcher(app: &mut FigApp) {
 
 /// Pixel mode off (back to Design).
 pub(crate) fn leave(app: &mut FigApp) {
+    // Leaving changes nothing in the document; it only remembers the floor (G16.9).
+    if let (Mode::Edit(id), Some(f)) = (app.pixel.mode, app.pixel.floor.take())
+        && f.id == id
+    {
+        app.pixel.left = Some((f, undo_stamp(app)));
+    }
     app.pixel.mode = Mode::Off;
     app.pixel.gesture = None;
     app.pixel.playing = None;

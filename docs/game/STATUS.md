@@ -19,6 +19,19 @@
     Tests (`game/pixel/tests.rs`): the drag is closed after the double-click, strokes are one undo
     step each, the art survives the pointer entering a panel, a press on the picker does not move
     the layer, and a stroke closes a gesture left open.
+  - **1. Undo that stays inside the sprite.** One history (the document's), plus a floor. Ctrl+Z
+    in Pixel mode is Pixel mode's own key (`input::undo`): mid-stroke it only drops the stroke;
+    otherwise it undoes the sprite's last step, down to the floor (the undo depth when the sprite
+    was opened); at the floor it does nothing and says "Nothing more to undo in this sprite". It
+    never walks into canvas steps and never leaves Pixel mode. Esc, look, open the same sprite
+    again with nothing else done keeps the old floor (`Editor::left`); the history cap's dropped
+    steps are counted (`History::evicted`, `cmd::pixel::undo_evicted`) and move the floor down with
+    them. Leaving changes nothing in the document (test). `pixel.select` is no longer an undo step
+    (marquee, Ctrl+A, Esc-deselect used to eat a Ctrl+Z each; the selection still travels with the
+    strokes' snapshots). Art drawn on a frame other than the one at rest now grows the layer's box
+    (`edit_cel` re-hugs for every frame, not only the rest one), so it is not cut off when the
+    sprite is closed. Not done, not reproduced: `retrim` storing a new trim before its `natural`
+    check on a layer resized in Design (the memo's secondary candidate for a jump).
 - G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
   stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
   inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two
@@ -1713,6 +1726,8 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
     `tools::labels` list from our module, so the canvas needed no change.
   - G16.9: `crates/ui-egui/src/canvas.rs` `CanvasState::dragging` is `pub(crate)` (was private) so
     Pixel mode can end the press a double-click left open.
+  - G16.9: `crates/engine/src/doc_state.rs` `History::evicted` (a counter, bumped in `push_undo`
+    where the cap drops the oldest step) so Pixel mode's undo floor follows the cap.
 - G17 (3D rotation of layers): workspace `Cargo.toml` (`figcraft-tilt`), `xtask/src/layers.rs`
   (`tilt` at L0), `crates/doc/Cargo.toml` (depends on `figcraft-tilt`), `crates/doc/src/lib.rs`
   (`pub mod tilt`); `crates/doc/src/geometry.rs` `hit_rec` and `layers_at` (the point goes back

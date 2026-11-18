@@ -25,7 +25,7 @@ pub(crate) mod io;
 pub(crate) mod kit;
 mod paint;
 mod tools;
-pub use tools::{TIMELINE_PREF, link_color, page_color, timeline_shown};
+pub use tools::{TIMELINE_PREF, link_color, page_color, timeline_shown, undo_evicted};
 
 /// The most pointer positions one stroke takes.
 const MAX_STROKE_POINTS: usize = 100_000;
@@ -245,6 +245,10 @@ fn edit_cel(s: &mut Session, id: NodeId, sprite: &Sprite, (layer, frame): (u32, 
         let index = sprite.frames.iter().position(|f| f.id == frame);
         if index == Some(figcraft_pixel::anim::frame_at(sprite, 0.0).0) {
             show(doc, id, sprite);
+        } else {
+            // Art drawn on another frame outside the box the layer shows would be cut off once
+            // Pixel mode is left: the layer's box grows round every frame's art (G16.9).
+            board::retrim(doc, id, sprite);
         }
     }
     Ok(changed)

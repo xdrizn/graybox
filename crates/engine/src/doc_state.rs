@@ -15,6 +15,9 @@ pub struct History {
     pub undo: Vec<HistoryEntry>,
     pub redo: Vec<HistoryEntry>,
     pub limit: usize,
+    /// Graybox: how many of the oldest undo steps the `limit` has dropped (Pixel mode keeps its
+    /// "nothing more to undo in this sprite" floor right as steps are dropped, G16.9).
+    pub evicted: u64,
     /// Inside a group, the undo depth just after the step the group pushed: the group's later
     /// edits add to that step instead of keeping a snapshot each (#1099).
     pub(crate) group_step: Option<usize>,
@@ -251,6 +254,7 @@ impl DocState {
         self.history.undo.push(HistoryEntry { label: label.to_string(), doc: before, selection, page });
         if self.history.undo.len() > self.history.limit.max(1) {
             self.history.undo.remove(0);
+            self.history.evicted += 1;
         }
         self.history.redo.clear();
     }

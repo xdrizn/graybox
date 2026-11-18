@@ -54,6 +54,12 @@ pub fn timeline_shown(s: &Session) -> bool {
     s.prefs.view.get(TIMELINE_PREF).copied().unwrap_or(false)
 }
 
+/// How many of the open file's oldest undo steps its history cap has dropped so far (G16.9: Pixel
+/// mode counts it to keep its undo floor in the right place).
+pub fn undo_evicted(s: &Session) -> u64 {
+    s.ds().map_or(0, |d| d.history.evicted)
+}
+
 fn timeline(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "pixel.timeline";
     let on = match get(p, "on").filter(|v| !v.is_null()) {

@@ -302,7 +302,7 @@ fn flipping_and_moving_the_selected_pixels_is_one_undo_step_each() {
     assert_eq!(picture(&mut s, id)[..2], [".......#", "##......"]);
     let sel = ex(&mut s, "pixel.select", json!({"id": id, "kind": "rect", "from": [0, 1], "to": [1, 1], "op": "intersect"}));
     assert_eq!(sel["count"], 2, "the selection moved with the pixels");
-    ex(&mut s, "edit.undo", json!({}));
+    // Selecting is not an undo step (G16.9): one undo takes the move back.
     ex(&mut s, "edit.undo", json!({}));
     assert_eq!(picture(&mut s, id)[..2], [".....###", "........"]);
 }

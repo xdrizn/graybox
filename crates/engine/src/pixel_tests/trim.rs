@@ -185,3 +185,51 @@ fn a_sprite_that_ignores_the_auto_layout_hugs_its_art_again() {
     let (_, _, w, h) = page_box(&s, id);
     assert_eq!((w, h), (32.0, 32.0));
 }
+
+/// Art drawn on another frame, outside the box the layer shows, grows the box: closing the sprite
+/// must not cut it off (G16.9, one of the ways an edit seemed to "go back").
+#[test]
+fn art_drawn_on_another_frame_outside_the_shown_box_is_kept() {
+    let mut s = Session::new();
+    let id = board(&mut s, 32, 32, 4);
+    draw_block(&mut s, id);
+    ex(&mut s, "pixel.frame.add", json!({"id": id}));
+    assert_eq!(shown_box(&s, id), [4, 6, 8, 12]);
+    ex(&mut s, "pixel.stroke", json!({"id": id, "frame": 1, "points": [[25, 28]], "color": "#00ff00"}));
+    assert_eq!(shown_box(&s, id), [4, 6, 22, 23], "the box takes in the new frame's pixel");
+    assert_eq!(page_box(&s, id), (116.0, 74.0, 88.0, 92.0), "and the layer grew with it, the art where it was");
+}
+
+/// Selecting pixels is not an undo step: Ctrl+Z after a marquee or Esc takes back the stroke
+/// before it, so it never "does nothing visible" (G16.9). The selection still comes back with
+/// the strokes' own snapshots.
+#[test]
+fn selecting_pixels_is_not_an_undo_step() {
+    let mut s = Session::new();
+    let id = board(&mut s, 16, 16, 4);
+    ex(&mut s, "pixel.stroke", json!({"id": id, "points": [[2, 2], [5, 2]], "color": "#ff0000"}));
+    let steps = s.undo_depth().0;
+    ex(&mut s, "pixel.select", json!({"id": id, "kind": "rect", "from": [0, 0], "to": [3, 3]}));
+    ex(&mut s, "pixel.select", json!({"id": id, "kind": "all"}));
+    ex(&mut s, "pixel.select", json!({"id": id, "kind": "none"}));
+    assert_eq!(s.undo_depth().0, steps, "selecting records nothing");
+    ex(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.undo_depth().0, steps - 1, "undo took back the stroke");
+    let rows = board_rows(&mut s, id);
+    assert_eq!(rows[2][2], ".", "the stroke is gone");
+}
+
+/// The history cap drops the oldest steps and counts them, so Pixel mode can keep its undo floor
+/// in the right place (G16.9).
+#[test]
+fn the_history_cap_counts_the_steps_it_drops() {
+    let mut s = Session::new();
+    let id = board(&mut s, 16, 16, 4);
+    s.ds_mut().unwrap().history.limit = 3;
+    assert_eq!(crate::cmd::pixel::undo_evicted(&s), 0);
+    for x in 0..5 {
+        ex(&mut s, "pixel.stroke", json!({"id": id, "points": [[x, 0]], "color": "#ff0000"}));
+    }
+    assert_eq!(s.undo_depth().0, 3);
+    assert_eq!(crate::cmd::pixel::undo_evicted(&s), 3, "the sprite and five strokes, six steps, into a cap of three");
+}

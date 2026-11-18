@@ -26,7 +26,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "pixel.select",
             "Select pixels",
             "{id, kind: rect|lasso|wand|all|none|invert, from?/to? [x, y] (rect), points? [[x, y], …] (lasso), x?/y? (wand), op? (replace|add|subtract|intersect), contiguous? (wand, default true), tolerance? (0–255), layer?, frame?} → {count}",
-            true,
+            false,
             select
         ),
         spec!(

@@ -413,6 +413,12 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     if *key == Key::Escape && crate::colorpicker::close_if_open(app) {
         return true;
     }
+    // Ctrl+Z inside the sprite takes back its own steps and stops at the door (G16.9). It repeats
+    // while held, like the app's.
+    if (modifiers.command || modifiers.ctrl) && *key == Key::Z && !modifiers.shift && !modifiers.alt && editing {
+        undo(app);
+        return true;
+    }
     if modifiers.command || modifiers.ctrl {
         return editing && !*repeat && command_key(app, *key, modifiers.shift);
     }
@@ -482,6 +488,21 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
         _ => return false,
     }
     true
+}
+
+/// Ctrl+Z while a sprite is edited: a stroke or shape in progress is dropped and nothing else
+/// happens; otherwise the last step of the sprite is undone, down to the floor (G16.9), where it
+/// tells why nothing changed. It never undoes a step made before the sprite was opened, and
+/// never leaves Pixel mode.
+fn undo(app: &mut FigApp) {
+    if app.pixel.gesture.take().is_some() {
+        return;
+    }
+    if app.session.undo_depth().0 > super::undo_floor(app) {
+        app.run("edit.undo", json!({}));
+    } else {
+        app.toast("Nothing more to undo in this sprite");
+    }
 }
 
 /// The clipboard holds only a picture (as it does after copying pixels on the desktop, where Cmd/

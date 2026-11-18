@@ -1146,3 +1146,74 @@ fn a_stroke_closes_a_gesture_left_open_and_records_its_own_step() {
     assert_eq!(undo_labels(&u).len(), steps + 1, "the stroke is one undo step");
     assert_eq!(pixel(&mut u, id, 5, 5).as_deref(), Some("#1b1d29"));
 }
+
+/// Ctrl+Z (or Cmd+Z) as a key press, with the modifier held.
+fn undo_key(u: &mut Ui) {
+    let m = Modifiers { command: true, ctrl: true, ..Modifiers::NONE };
+    u.frame(vec![Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: m }]);
+    u.frame(vec![Event::Key { key: Key::Z, physical_key: None, pressed: false, repeat: false, modifiers: m }]);
+}
+
+/// A sprite with canvas edits made before it is opened: a rectangle moved and another made.
+fn with_canvas_edits() -> (Ui, u64, Pos2, u64) {
+    let (mut u, id, on_art) = closed();
+    let r = u.app.session.execute("shape.rectangle", &json!({"x": 400, "y": 40, "width": 60, "height": 60})).unwrap()["id"].as_u64().unwrap();
+    u.app.session.execute("select.set", &json!({"ids": [id]})).unwrap();
+    u.frame(vec![]);
+    (u, id, on_art, r)
+}
+
+/// Ctrl+Z in a sprite takes back the strokes and stops at the door (G16.9, the owner's "Ctrl+Z
+/// walks out into what I did on the canvas"): at the floor it does nothing, tells why, and never
+/// leaves Pixel mode or undoes canvas edits made before the sprite was opened.
+#[test]
+fn undo_in_a_sprite_stops_at_the_strokes_and_never_walks_out_into_canvas_edits() {
+    let (mut u, id, on_art, rect) = with_canvas_edits();
+    double_click(&mut u, on_art);
+    let at_entry = undo_labels(&u).len();
+    dot(&mut u, id, 10.0, 10.0);
+    dot(&mut u, id, 12.0, 10.0);
+    undo_key(&mut u);
+    assert_eq!(pixel(&mut u, id, 12, 10), None, "the last stroke is gone");
+    assert_eq!(pixel(&mut u, id, 10, 10).as_deref(), Some("#1b1d29"));
+    undo_key(&mut u);
+    assert_eq!(pixel(&mut u, id, 10, 10), None, "and the one before");
+    assert_eq!(undo_labels(&u).len(), at_entry);
+    // At the door: nothing more is undone, the sprite stays open, and he is told.
+    let canvas_art = pixel(&mut u, id, 4, 4);
+    undo_key(&mut u);
+    undo_key(&mut u);
+    assert_eq!(undo_labels(&u).len(), at_entry, "no canvas step was undone");
+    assert_eq!(u.app.pixel.mode, Mode::Edit(figcraft_doc::NodeId(id)), "still in Pixel mode");
+    assert!(u.app.session.doc().unwrap().node(figcraft_doc::NodeId(rect)).is_some(), "the rectangle made before is still there");
+    assert_eq!(pixel(&mut u, id, 4, 4), canvas_art, "the art from before is untouched");
+    assert!(u.app.ui.toast.as_ref().is_some_and(|(t, _)| t.contains("Nothing more to undo in this sprite")), "he is told why");
+}
+
+/// Esc, look, open it again with nothing else done: Ctrl+Z still takes the strokes back.
+#[test]
+fn undo_still_works_after_leaving_and_reopening_the_same_sprite() {
+    let (mut u, id, on_art, _) = with_canvas_edits();
+    double_click(&mut u, on_art);
+    dot(&mut u, id, 10.0, 10.0);
+    key(&mut u, Key::Escape, false);
+    u.frame(vec![]);
+    assert_eq!(u.app.pixel.mode, Mode::Off);
+    super::enter(&mut u.app, figcraft_doc::NodeId(id));
+    u.frame(vec![]);
+    undo_key(&mut u);
+    assert_eq!(pixel(&mut u, id, 10, 10), None, "the stroke made before leaving is taken back");
+}
+
+/// Leaving takes nothing away: the same document, the same undo steps.
+#[test]
+fn leaving_pixel_mode_changes_nothing_in_the_document() {
+    let (mut u, id) = editing();
+    dot(&mut u, id, 3.0, 3.0);
+    let (doc, depth) = (u.app.session.ds().unwrap().doc.clone(), u.app.session.undo_depth());
+    key(&mut u, Key::Escape, false);
+    u.frame(vec![]);
+    assert_eq!(u.app.pixel.mode, Mode::Off);
+    assert!(std::sync::Arc::ptr_eq(&doc, &u.app.session.ds().unwrap().doc), "the very same document");
+    assert_eq!(u.app.session.undo_depth(), depth);
+}
