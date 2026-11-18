@@ -19,6 +19,9 @@
     Tests (`game/pixel/tests.rs`): the drag is closed after the double-click, strokes are one undo
     step each, the art survives the pointer entering a panel, a press on the picker does not move
     the layer, and a stroke closes a gesture left open.
+  - **2. Regression tests for both reports** (`double_click_draw_pick_a_colour_press_esc_and_move_on_keeps_the_art_in_place`
+    and the item 0 tests): double-click open, draw, work inside the colour picker, Esc, move on to a
+    panel; the art and the layer stay, Ctrl+Z takes back only the stroke.
   - **1. Undo that stays inside the sprite.** One history (the document's), plus a floor. Ctrl+Z
     in Pixel mode is Pixel mode's own key (`input::undo`): mid-stroke it only drops the stroke;
     otherwise it undoes the sprite's last step, down to the floor (the undo depth when the sprite

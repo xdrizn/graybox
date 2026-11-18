@@ -1217,3 +1217,42 @@ fn leaving_pixel_mode_changes_nothing_in_the_document() {
     assert!(std::sync::Arc::ptr_eq(&doc, &u.app.session.ds().unwrap().doc), "the very same document");
     assert_eq!(u.app.session.undo_depth(), depth);
 }
+
+/// The owner's two reports end to end (G16.9): open the sprite by double-click, draw, change the
+/// colour in the picker, press Esc and move the mouse on. The art stays, the layer stays put, and
+/// Ctrl+Z takes back only the stroke.
+#[test]
+fn double_click_draw_pick_a_colour_press_esc_and_move_on_keeps_the_art_in_place() {
+    let (mut u, id, on_art) = closed();
+    double_click(&mut u, on_art);
+    assert!(u.app.session.ds().unwrap().interaction.is_none() && !u.app.canvas.dragging);
+    let steps = undo_labels(&u).len();
+    dot(&mut u, id, 10.0, 10.0);
+    let placed = placed_of(&u, id);
+    // The colour picker opens and the pointer works inside it.
+    u.app.open_picker(crate::colorpicker::PickerTarget::Pixel { which: 0 }, None);
+    for _ in 0..3 {
+        u.frame(vec![]);
+    }
+    let inside = u.app.canvas.rect.center();
+    u.frame(vec![Event::PointerMoved(inside)]);
+    press(&mut u, inside, PointerButton::Primary, true);
+    u.frame(vec![Event::PointerMoved(inside + egui::vec2(25.0, 15.0))]);
+    press(&mut u, inside + egui::vec2(25.0, 15.0), PointerButton::Primary, false);
+    // Esc closes the picker, then the pointer goes on to a panel.
+    key(&mut u, Key::Escape, false);
+    let panel = over_a_panel(&u);
+    u.frame(vec![Event::PointerMoved(panel)]);
+    u.frame(vec![Event::PointerMoved(panel + egui::vec2(0.0, 40.0))]);
+    u.frame(vec![]);
+    assert_eq!(pixel(&mut u, id, 10, 10).as_deref(), Some("#1b1d29"), "the stroke is still there");
+    assert_eq!(placed_of(&u, id), placed, "the layer did not move");
+    assert_eq!(undo_labels(&u).len(), steps + 1);
+    // Esc left Pixel mode (nothing else was open): opening the sprite again keeps its floor.
+    assert_eq!(u.app.pixel.mode, Mode::Off);
+    super::enter(&mut u.app, figcraft_doc::NodeId(id));
+    u.frame(vec![]);
+    undo_key(&mut u);
+    assert_eq!(pixel(&mut u, id, 10, 10), None, "Ctrl+Z took back the stroke");
+    assert_eq!(pixel(&mut u, id, 4, 4).as_deref(), Some("#00ff00"), "and only that");
+}
