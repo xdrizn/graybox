@@ -141,11 +141,12 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: figcraft_doc::NodeId
     }
     let outline = Stroke::new(1.0, t.accent);
     painter.add(Shape::closed_line(q.to_vec(), outline));
-    brush_preview(app, painter, xf, &d, zoom);
+    brush_preview(app, painter, xf, &d);
     selection_outline(app, painter, xf, &d);
     axes(app, painter, xf, w, h, &t);
     super::edges::draw(app, painter, id, &d.sprite);
     super::title::draw(app, painter, id, &d.sprite);
+    super::cursor::draw(app, painter, zoom);
 }
 
 /// The onion skin (G16.4): the frame before (red) and after (blue), faint, under the one drawn on.
@@ -255,14 +256,20 @@ fn grid(app: &FigApp, painter: &egui::Painter, xf: Affine, w: f64, h: f64, zoom:
 }
 
 /// The pixels the brush would paint under the pointer (mirror images too), in the colour.
-fn brush_preview(app: &FigApp, painter: &egui::Painter, xf: Affine, d: &super::Decoded, zoom: f32) {
-    if app.pixel.gesture.is_some() {
+fn brush_preview(app: &FigApp, painter: &egui::Painter, xf: Affine, d: &super::Decoded) {
+    // A mirror axis, a board side or a new sprite being dragged have no footprint. A stroke or shape
+    // in progress keeps its outline, so the pixel the pointer is on is always marked (G16.9).
+    if matches!(app.pixel.gesture, Some(Gesture::Axis(_) | Gesture::Board { .. } | Gesture::NewSprite { .. })) {
         return;
     }
+    let during = app.pixel.gesture.is_some();
     let Some(at) = app.pixel.hover else { return };
     // Alt shows the eyedropper's pixel, unless Alt + scroll is sizing the brush (G16.9).
     let alt = painter.ctx().input(|i| i.modifiers.alt) && !app.pixel.alt_sizing;
     let tool = if alt { Tool::Eyedropper } else { app.pixel.tool };
+    if tool == Tool::Move {
+        return;
+    }
     let single = matches!(tool, Tool::Bucket | Tool::Eyedropper);
     // Shade paints no colour of its own: the brush shows as outlines only.
     let shading = !alt && super::shade_step(&app.pixel, false, false) != 0;
@@ -273,7 +280,7 @@ fn brush_preview(app: &FigApp, painter: &egui::Painter, xf: Affine, d: &super::D
     }
     let cells = covered(&[at], &i, d.sprite.width, d.sprite.height);
     let fill: Rgba = i.color;
-    let tint = if tool == Tool::Eraser || single || shading {
+    let tint = if tool == Tool::Eraser || single || shading || during {
         Color32::TRANSPARENT
     } else {
         Color32::from_rgba_unmultiplied(fill[0], fill[1], fill[2], (u16::from(fill[3]) * 3 / 4) as u8)
@@ -290,9 +297,20 @@ fn brush_preview(app: &FigApp, painter: &egui::Painter, xf: Affine, d: &super::D
         if tint != Color32::TRANSPARENT {
             painter.add(Shape::convex_polygon(r.to_vec(), tint, Stroke::NONE));
         }
-        if single || shading || zoom >= 4.0 && cells.len() <= 4 {
-            painter.add(Shape::closed_line(r.to_vec(), shadow));
-            painter.add(Shape::closed_line(r.iter().map(|p| *p + egui::vec2(0.5, 0.5)).collect(), edge));
+    }
+    // The footprint's outline, always (G16.9): the one precise mark of the pixel the pointer is on.
+    let cells: Vec<(i64, i64)> = cells.iter().take(4096).copied().collect();
+    let set: std::collections::HashSet<(i64, i64)> = cells.iter().copied().collect();
+    let corner = |x: i64, y: i64| art_to_screen(app, xf, x as f64, y as f64);
+    for (x, y) in &cells {
+        // The sides of the cell no other cell of the footprint shares: (neighbour, from, to).
+        for (n, a, b) in [((0, -1), (0, 0), (1, 0)), ((1, 0), (1, 0), (1, 1)), ((0, 1), (0, 1), (1, 1)), ((-1, 0), (0, 0), (0, 1))] {
+            if set.contains(&(x + n.0, y + n.1)) {
+                continue;
+            }
+            let (p, q) = (corner(x + a.0, y + a.1), corner(x + b.0, y + b.1));
+            painter.line_segment([p, q], shadow);
+            painter.line_segment([p + egui::vec2(0.5, 0.5), q + egui::vec2(0.5, 0.5)], edge);
         }
     }
 }

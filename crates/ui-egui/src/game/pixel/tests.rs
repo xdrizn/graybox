@@ -1323,3 +1323,68 @@ fn alt_scroll_does_nothing_to_the_brush_outside_pixel_mode() {
     wheel(&mut u, p, 3.0, Modifiers { alt: true, ..Modifiers::NONE });
     assert_eq!(u.app.pixel.brush.size, 1);
 }
+
+/// The pointer egui was asked for this frame with the pointer at `p`.
+fn cursor_at(u: &mut Ui, p: Pos2) -> egui::CursorIcon {
+    let mut out = u.frame_output(vec![Event::PointerMoved(p)]);
+    let icon = out.platform_output.cursor_icon;
+    out.textures_delta.clear();
+    icon
+}
+
+/// In Pixel mode the pointer is the tool's, never whatever the canvas last showed (G16.9: it kept a
+/// text I-beam or a resize arrow). Over the board the system pointer is hidden and the tool draws
+/// its own (the brush footprint and a small glyph); off the board it is the plain arrow.
+#[test]
+fn the_pointer_in_pixel_mode_is_the_tools_not_whatever_the_canvas_showed_last() {
+    let (mut u, _) = editing();
+    // The canvas's tools last said "text": a stale cursor the editor must not show.
+    u.app.session.tool.overlay.cursor = figcraft_engine::tools::Cursor::Text;
+    let on_board = at(&u, 8.0, 8.0);
+    assert_eq!(cursor_at(&mut u, on_board), egui::CursorIcon::None, "over the board the tool draws its own");
+    assert_eq!(u.app.pixel.glyph.as_ref().map(|g| g.tool), Some(Tool::Pencil));
+    // Off the board (over the page) it is the plain arrow, whatever the canvas had.
+    let off = u.app.to_screen(300.0, 300.0);
+    assert_eq!(cursor_at(&mut u, off), egui::CursorIcon::Default, "off the board: the arrow");
+    assert!(u.app.pixel.glyph.is_none());
+    // Move: the move cursor. Marquee: a crosshair drawn by the editor, with + for Shift.
+    u.app.pixel.tool = Tool::Move;
+    assert_eq!(cursor_at(&mut u, on_board), egui::CursorIcon::Move);
+    u.app.pixel.tool = Tool::Marquee;
+    assert_eq!(cursor_at(&mut u, on_board), egui::CursorIcon::None);
+    assert_eq!(u.app.pixel.glyph.as_ref().and_then(|g| g.badge), None);
+    u.frame_with(vec![Event::PointerMoved(on_board)], Modifiers::SHIFT);
+    assert_eq!(u.app.pixel.glyph.as_ref().and_then(|g| g.badge), Some(super::cursor::Badge::Add), "Shift adds to a selection");
+    u.frame_with(vec![Event::PointerMoved(on_board)], Modifiers { alt: true, ..Modifiers::NONE });
+    assert_eq!(u.app.pixel.glyph.as_ref().and_then(|g| g.badge), Some(super::cursor::Badge::Subtract), "Alt takes away");
+}
+
+/// The eyedropper's pointer carries the colour it would take, also off the board (it picks
+/// anywhere on the page).
+#[test]
+fn the_eyedroppers_pointer_shows_the_colour_under_it() {
+    let (mut u, id) = editing();
+    u.app.session.execute("pixel.stroke", &json!({"id": id, "points": [[3, 3]], "color": "#ff8000"})).unwrap();
+    u.frame(vec![]);
+    u.app.pixel.tool = Tool::Eyedropper;
+    let on_it = at_board(&u, id, 3.0, 3.0);
+    cursor_at(&mut u, on_it);
+    assert_eq!(u.app.pixel.glyph.as_ref().and_then(|g| g.sample), Some([0xff, 0x80, 0x00, 255]));
+    let off = u.app.to_screen(300.0, 300.0);
+    cursor_at(&mut u, off);
+    assert_eq!(u.app.pixel.glyph.as_ref().map(|g| g.tool), Some(Tool::Eyedropper), "it stays off the board");
+}
+
+/// A new sprite is dragged out with a crosshair.
+#[test]
+fn dragging_out_a_new_sprite_shows_a_crosshair() {
+    let mut u = Ui::new(Session::new());
+    for _ in 0..3 {
+        u.frame(vec![]);
+    }
+    super::enter_from_switcher(&mut u.app);
+    u.frame(vec![]);
+    assert_eq!(u.app.pixel.mode, Mode::New);
+    let p = u.app.to_screen(100.0, 100.0);
+    assert_eq!(cursor_at(&mut u, p), egui::CursorIcon::Crosshair);
+}
