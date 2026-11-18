@@ -3,6 +3,22 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G16.9 (2026-11-18): Adriel's pixel feedback after daily use, one commit per item (decision memo
+  in the local `plan/2026-11-18-pixel-advisor-memo.md`).
+  - **0. A canvas drag left open when a sprite is opened by double-click.** Confirmed with tests
+    before the fix. The second press of the double-click starts the Move tool's drag (the engine
+    snapshots the document, `canvas.dragging` is true); Pixel mode takes the pointer on the release
+    and the canvas never sends its `Up`. While it stayed open: strokes recorded no undo step (so
+    Ctrl+Z walked out into the canvas edits before), the next time the pointer crossed into a panel
+    the canvas sent the overdue `Up`, which cancelled the drag and restored the snapshot (the art
+    "went back as if Ctrl+Z"), and a press on anything floating over the canvas (the colour picker,
+    the pill) became a `Move` that dragged the layer to the pointer ("a arte vai para onde está a
+    cor"). Fix in `game/pixel`: `enter` ends the press (`end_canvas_press`: drops the engine
+    gesture, clears `canvas.dragging`); `edit` hands the pointer back to the canvas while it has a
+    press of its own; `commit_stroke`, `commit_shape` and `on_cel` commit any open gesture first.
+    Tests (`game/pixel/tests.rs`): the drag is closed after the double-click, strokes are one undo
+    step each, the art survives the pointer entering a panel, a press on the picker does not move
+    the layer, and a stroke closes a gesture left open.
 - G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
   stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
   inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two
@@ -1695,6 +1711,8 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
     `replace_font_bytes` / `FontDb::replace_bytes` and their re-export in `crates/text/src/lib.rs`
     were deleted (upstream text is untouched again). The sprite's title reuses the engine's own
     `tools::labels` list from our module, so the canvas needed no change.
+  - G16.9: `crates/ui-egui/src/canvas.rs` `CanvasState::dragging` is `pub(crate)` (was private) so
+    Pixel mode can end the press a double-click left open.
 - G17 (3D rotation of layers): workspace `Cargo.toml` (`figcraft-tilt`), `xtask/src/layers.rs`
   (`tilt` at L0), `crates/doc/Cargo.toml` (depends on `figcraft-tilt`), `crates/doc/src/lib.rs`
   (`pub mod tilt`); `crates/doc/src/geometry.rs` `hit_rec` and `layers_at` (the point goes back

@@ -66,7 +66,8 @@ pub struct CanvasState {
     /// canvas texture (ms; the texture is uploaded when that frame is painted).
     pub preview_latency_ms: Option<f64>,
     pub refine_latency_ms: Option<f64>,
-    dragging: bool,
+    // Graybox: crate-visible so Pixel mode can end the press a double-click left open (G16.9).
+    pub(crate) dragging: bool,
     space_pan: bool,
     middle_pan: Option<(Pos2, f64, f64)>,
     /// The zoom tool (Z held): zooming out (Alt) or in, and where its drag started.

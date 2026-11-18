@@ -240,6 +240,11 @@ Pixel layers edited in place in a Pixel mode, Aseprite-style standard tools, sma
   copied vector pasted in as pixels, the eyedropper picking from the whole canvas (the colour
   picker's too), and the panel's Fill showing the two drawing colours with Selected colors between
   Fill and Stroke.
+- [ ] G16.9 Pixel feedback (2026-11-18), from daily use: 0 the stale canvas drag a double-click
+  left open (art reverting, the sprite jumping to the colour picker), 1 undo that stays inside the
+  sprite, 2 regression tests for both, 3 Alt + scroll sizes the brush, 4 a cursor for each tool,
+  5 colour replacement that is instant, 6 Esc applies a typed number, 7 one 9-slice workflow for
+  pixel art (while editing, after, on a frame).
 
 ### G17 — 3D rotation of frames (owner's request, 2026-11-13)
 Spec: [`specs/2026-11-13-frames-3d-design.md`](specs/2026-11-13-frames-3d-design.md). Diegetic, tilted HUD

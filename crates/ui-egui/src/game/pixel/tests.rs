@@ -1003,3 +1003,146 @@ fn the_fill_section_shows_the_drawing_colours_while_a_sprite_is_edited() {
     assert!(crate::game::pixel::colors::fill_swatches(&u.app).is_none());
     assert!(texts.iter().any(|t| t == "Image"), "the image fill again: {texts:?}");
 }
+
+/// A sprite that is not open yet: one 16×16 pixel layer selected, Pixel mode off, and the screen
+/// point on its art where a double-click opens it.
+fn closed() -> (Ui, u64, Pos2) {
+    let mut s = Session::new();
+    let id = s.execute("pixel.create", &json!({"x": 0, "y": 0, "width": 16, "height": 16, "scale": 8})).unwrap()["id"].as_u64().unwrap();
+    s.execute("pixel.stroke", &json!({"id": id, "points": [[4, 4], [7, 4]], "color": "#00ff00"})).unwrap();
+    s.execute("select.set", &json!({"ids": [id]})).unwrap();
+    let mut u = Ui::new(s);
+    for _ in 0..3 {
+        u.frame(vec![]);
+    }
+    // The layer hugs its art (a row of four pixels at 4,4), so aim at the art itself.
+    let on_art = u.app.to_screen(36.0, 36.0);
+    (u, id, on_art)
+}
+
+/// Double-clicks `p` the way a person does: two presses and two releases, each in its own frame.
+fn double_click(u: &mut Ui, p: Pos2) {
+    for _ in 0..2 {
+        press(u, p, PointerButton::Primary, true);
+        press(u, p, PointerButton::Primary, false);
+    }
+    u.frame(vec![]);
+}
+
+/// A point over a panel (the right-hand Design panel), off the canvas.
+fn over_a_panel(u: &Ui) -> Pos2 {
+    let r = u.app.canvas.rect;
+    Pos2::new(r.max.x + 40.0, r.center().y)
+}
+
+/// Opening a sprite with a double-click must not leave the canvas's own press (the Move tool's
+/// drag the second click started) open: it would swallow the strokes' undo steps, revert the art
+/// when the pointer later crossed into a panel, and drag the layer to wherever the pointer was
+/// pressed (G16.9, the owner's "volta como se desse Ctrl+Z" and "a arte vai para onde está a cor").
+#[test]
+fn opening_a_sprite_by_double_click_leaves_no_canvas_drag_open() {
+    let (mut u, id, on_art) = closed();
+    double_click(&mut u, on_art);
+    assert_eq!(u.app.pixel.mode, Mode::Edit(figcraft_doc::NodeId(id)), "it opens");
+    assert!(u.app.session.ds().unwrap().interaction.is_none(), "no gesture is left open in the document");
+    assert!(!u.app.canvas.dragging, "the canvas is not waiting for a release");
+}
+
+/// One pencil click on art pixel (`x`, `y`) of the open sprite.
+fn dot(u: &mut Ui, id: u64, x: f64, y: f64) {
+    let p = at_board(u, id, x, y);
+    u.frame(vec![Event::PointerMoved(p)]);
+    press(u, p, PointerButton::Primary, true);
+    press(u, p, PointerButton::Primary, false);
+    u.frame(vec![]);
+}
+
+/// The layer's place and size on the page.
+fn placed_of(u: &Ui, id: u64) -> (f64, f64, f64, f64) {
+    let doc = u.app.session.doc().unwrap();
+    let n = doc.node(figcraft_doc::NodeId(id)).unwrap();
+    let t = doc.world_transform(n.id).as_coeffs();
+    (t[4], t[5], n.width, n.height)
+}
+
+/// Ctrl+Z after opening by double-click takes back the stroke, one step each (G16.9). The stale
+/// canvas drag recorded no step, so undo walked out into the canvas edits made before.
+#[test]
+fn strokes_made_after_a_double_click_open_are_each_one_undo_step() {
+    let (mut u, id, on_art) = closed();
+    double_click(&mut u, on_art);
+    let steps = undo_labels(&u).len();
+    dot(&mut u, id, 10.0, 10.0);
+    dot(&mut u, id, 12.0, 10.0);
+    assert_eq!(undo_labels(&u).len(), steps + 2, "two strokes, two undo steps");
+    u.app.run("edit.undo", json!({}));
+    u.frame(vec![]);
+    assert_eq!(pixel(&mut u, id, 12, 10), None, "the last stroke is gone");
+    assert_eq!(pixel(&mut u, id, 10, 10).as_deref(), Some("#1b1d29"), "the one before stays");
+    assert_eq!(pixel(&mut u, id, 4, 4).as_deref(), Some("#00ff00"), "and the art from before opening");
+}
+
+/// The art must not vanish when the pointer later crosses into a panel (G16.9, "volta como se eu
+/// desse Ctrl+Z"): the stale drag's release, sent there, used to cancel it and restore the snapshot.
+#[test]
+fn moving_the_pointer_into_a_panel_after_a_double_click_open_keeps_the_art() {
+    let (mut u, id, on_art) = closed();
+    double_click(&mut u, on_art);
+    dot(&mut u, id, 10.0, 10.0);
+    let panel = over_a_panel(&u);
+    u.frame(vec![Event::PointerMoved(panel)]);
+    u.frame(vec![Event::PointerMoved(panel + egui::vec2(0.0, 30.0))]);
+    u.frame(vec![]);
+    assert_eq!(pixel(&mut u, id, 10, 10).as_deref(), Some("#1b1d29"), "the stroke is still there");
+    assert_eq!(u.app.pixel.mode, Mode::Edit(figcraft_doc::NodeId(id)));
+}
+
+/// A press on something floating over the canvas (the colour picker, the pill) must not drag the
+/// layer after a double-click open (G16.9, "a arte vai para onde está a cor").
+#[test]
+fn pressing_on_the_picker_after_a_double_click_open_does_not_move_the_sprite() {
+    let (mut u, id, on_art) = closed();
+    double_click(&mut u, on_art);
+    dot(&mut u, id, 10.0, 10.0);
+    let before = placed_of(&u, id);
+    u.app.open_picker(crate::colorpicker::PickerTarget::Pixel { which: 0 }, None);
+    for _ in 0..3 {
+        u.frame(vec![]);
+    }
+    // A point on the canvas that something floating covers.
+    let r = u.app.canvas.rect;
+    let mut found = None;
+    let mut y = r.min.y + 4.0;
+    while y < r.max.y && found.is_none() {
+        let mut x = r.min.x + 4.0;
+        while x < r.max.x && found.is_none() {
+            let p = Pos2::new(x, y);
+            if u.ctx.layer_id_at(p).is_some_and(|l| l.order != egui::Order::Background) {
+                found = Some(p);
+            }
+            x += 12.0;
+        }
+        y += 12.0;
+    }
+    let p = found.expect("the picker floats over the canvas");
+    u.frame(vec![Event::PointerMoved(p)]);
+    press(&mut u, p, PointerButton::Primary, true);
+    u.frame(vec![Event::PointerMoved(p + egui::vec2(20.0, 20.0))]);
+    u.frame(vec![Event::PointerMoved(p + egui::vec2(40.0, 30.0))]);
+    press(&mut u, p + egui::vec2(40.0, 30.0), PointerButton::Primary, false);
+    u.frame(vec![]);
+    assert_eq!(placed_of(&u, id), before, "the layer did not move");
+    assert_eq!(pixel(&mut u, id, 10, 10).as_deref(), Some("#1b1d29"), "the stroke is still there");
+}
+
+/// Whatever left a gesture of the canvas tools open, a stroke still records its own undo step.
+#[test]
+fn a_stroke_closes_a_gesture_left_open_and_records_its_own_step() {
+    let (mut u, id) = editing();
+    let steps = undo_labels(&u).len();
+    u.app.session.begin_interaction("Move").unwrap();
+    dot(&mut u, id, 5.0, 5.0);
+    assert!(u.app.session.ds().unwrap().interaction.is_none());
+    assert_eq!(undo_labels(&u).len(), steps + 1, "the stroke is one undo step");
+    assert_eq!(pixel(&mut u, id, 5, 5).as_deref(), Some("#1b1d29"));
+}

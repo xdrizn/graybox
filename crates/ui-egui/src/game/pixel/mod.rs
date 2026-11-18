@@ -333,6 +333,7 @@ pub(crate) fn enter(app: &mut FigApp, id: NodeId) {
     let same = app.pixel.mode == Mode::Edit(id);
     app.pixel.mode = Mode::Edit(id);
     app.pixel.gesture = None;
+    end_canvas_press(app);
     if !same {
         app.pixel.axis = [i64::from(sprite.width), i64::from(sprite.height)];
         app.pixel.layer = None;
@@ -348,6 +349,17 @@ pub(crate) fn enter(app: &mut FigApp, id: NodeId) {
     if app.session.selection() != vec![id] {
         app.run("select.set", serde_json::json!({"ids": [id.0]}));
     }
+}
+
+/// Ends the press the canvas's own tools may still have open (G16.9). The double-click that opens a
+/// sprite is two presses on the canvas: the second one starts the Move tool's drag, and Pixel mode
+/// takes the pointer on its release, so the tool never got its release. Left open, that drag
+/// snapshots the document (strokes record no undo step, and Ctrl+Z walks out into the canvas
+/// edits before), restores the snapshot when the pointer next crosses into a panel (the art goes
+/// back), and drags the layer to wherever the pointer is pressed over a floating panel.
+pub(crate) fn end_canvas_press(app: &mut FigApp) {
+    let _ = app.session.drop_gesture();
+    app.canvas.dragging = false;
 }
 
 /// Pixel mode on from the mode switcher: the selected pixel layer, or a new sprite to drag out.

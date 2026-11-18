@@ -88,6 +88,12 @@ fn edit(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2, id: f
     };
     let (pressed2, pressed, down, mods) =
         ui.input(|i| (i.pointer.secondary_pressed(), i.pointer.primary_pressed(), i.pointer.any_down(), i.modifiers));
+    // A press the canvas's own tools began (the title's drag, a press that started over a panel) is
+    // theirs until it ends: they get their release instead of Pixel mode taking the pointer (G16.9).
+    if app.canvas.dragging && app.pixel.gesture.is_none() {
+        app.pixel.hover = None;
+        return false;
+    }
     // The sprite's title above the board (G16.8): the canvas takes the press, finds the name label
     // the title registered and selects or drags the layer, like a frame's own label.
     if app.pixel.gesture.is_none() && super::title::hits(app, ui, id, &d.sprite, pos) {
@@ -323,7 +329,14 @@ fn ink_params(app: &FigApp, p: &mut Value, secondary: bool, erase: bool) {
     }
 }
 
+/// Finishes a gesture of the canvas tools that is still open, so the pixel command that follows is
+/// its own undo step (an open gesture holds the history back: G16.9).
+fn close_open_gesture(app: &mut FigApp) {
+    let _ = app.session.commit_interaction();
+}
+
 fn commit_stroke(app: &mut FigApp, id: figcraft_doc::NodeId, d: &super::Decoded, points: &[Pt], secondary: bool, erase: bool) {
+    close_open_gesture(app);
     let mut p = cel_params(id, d);
     ink_params(app, &mut p, secondary, erase);
     if let Some(o) = p.as_object_mut() {
@@ -342,6 +355,7 @@ fn commit_stroke(app: &mut FigApp, id: figcraft_doc::NodeId, d: &super::Decoded,
 }
 
 fn commit_shape(app: &mut FigApp, id: figcraft_doc::NodeId, d: &super::Decoded, from: Pt, to: Pt, secondary: bool, shift: bool) {
+    close_open_gesture(app);
     let mut p = cel_params(id, d);
     ink_params(app, &mut p, secondary, false);
     let kind = match app.pixel.tool {
@@ -578,6 +592,7 @@ fn commit_select(app: &mut FigApp, id: figcraft_doc::NodeId, tool: Tool, points:
 pub(crate) fn on_cel(app: &mut FigApp, command: &str, params: Value) {
     let Mode::Edit(id) = app.pixel.mode else { return };
     let Some(d) = decode(app, id) else { return };
+    close_open_gesture(app);
     let mut p = cel_params(id, &d);
     if let (Some(o), Some(extra)) = (p.as_object_mut(), params.as_object()) {
         o.extend(extra.clone());
