@@ -139,6 +139,7 @@ Death are only *examples* in the starter kit, never required.
   static. Spec: [`specs/2026-11-06-crt-effect-design.md`](specs/2026-11-06-crt-effect-design.md).
 - [x] Corner styles: the corner radius draws Round, Chamfer, Scoop, Notch or V-notch corners
   (per corner sizes, strokes, clipping, hit testing, SVG/PDF); a Corner style picker in Design.
+- [x] A cut-corner shape squashed very short no longer shows a white triangle through its border.
 - [x] Shift-click adds the layer at the selected layer's depth (frames in different auto layouts).
 - [x] Frame selection on one rectangle turns it into the frame.
 - [x] Right-click an image in a frame: Set as frame background.

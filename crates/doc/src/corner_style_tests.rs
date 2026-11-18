@@ -191,3 +191,99 @@ fn hit_testing_follows_the_cut_corner() {
     let path = crate::geometry::shape_path(d.node(r).unwrap()).unwrap();
     assert!(close(area(&path), W * H - 1600.0, 1e-6));
 }
+
+// A box squashed far below its corner size, with a stroke as thick as the box allows: the inner
+// edge of the ring must still be a simple outline (it used to fold over itself at the sharp tip of
+// a cut corner, and the fold showed as a hole in the stroke).
+
+/// How many pairs of non-neighbouring edges of `p` properly cross each other.
+fn crossings(p: &BezPath) -> usize {
+    let mut polys: Vec<Vec<Point>> = Vec::new();
+    figcraft_geom::kurbo::flatten(p.elements().iter().copied(), 0.01, |el| match el {
+        figcraft_geom::kurbo::PathEl::MoveTo(q) => polys.push(vec![q]),
+        figcraft_geom::kurbo::PathEl::LineTo(q) => {
+            if let Some(last) = polys.last_mut() {
+                last.push(q);
+            }
+        }
+        _ => {}
+    });
+    let side = |a: Point, b: Point, c: Point| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let mut n = 0;
+    for poly in &polys {
+        let mut pts = poly.clone();
+        pts.dedup_by(|a, b| (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9);
+        if pts.len() > 1 && pts.first() == pts.last() {
+            pts.pop();
+        }
+        let m = pts.len();
+        for i in 0..m {
+            for j in i + 2..m {
+                if i == 0 && j == m - 1 {
+                    continue;
+                }
+                let (a, b, c, d) = (pts[i], pts[(i + 1) % m], pts[j], pts[(j + 1) % m]);
+                let (s1, s2, s3, s4) = (side(a, b, c), side(a, b, d), side(c, d, a), side(c, d, b));
+                let eps = 1e-7;
+                if s1 * s2 < -eps && s3 * s4 < -eps {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn a_thick_inner_edge_of_a_squashed_cut_corner_never_folds_over_itself() {
+    // (width, height, inset): the inset goes from thin to nearly half the height.
+    for style in CornerStyle::ALL {
+        for (w, h) in [(300.0_f64, 60.0_f64), (60.0, 300.0), (327.0, 327.0), (200.0, 40.0)] {
+            for k in [0.1, 0.3, 0.5, 0.7, 0.9, 0.99] {
+                let s = w.min(h) / 2.0 * k;
+                let p = offset_outline(w, h, [1000.0; 4], style, [s; 4]);
+                assert_eq!(crossings(&p), 0, "{style:?} {w} x {h} inset {s}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_inner_edge_of_a_squashed_chamfer_comes_to_a_sharp_tip() {
+    // 300 x 60 with corners at the clamped maximum (30): both cuts on the left meet in a point at
+    // (0, 30). Moved in by 20, that tip is at (20 √2, 30) and the inner outline is a hexagon.
+    let p = offset_outline(300.0, 60.0, [1000.0; 4], CornerStyle::Chamfer, [20.0; 4]);
+    let tip = 20.0 * std::f64::consts::SQRT_2;
+    assert!(inside(&p, tip + 0.5, 30.0) && !inside(&p, tip - 0.5, 30.0), "the tip");
+    assert!(inside(&p, 300.0 - tip - 0.5, 30.0) && !inside(&p, 300.0 - tip + 0.5, 30.0), "the right tip");
+    // The strip 20..40 high, its ends cut at 45°: 223.43 x 20 plus two 10 x 20 triangles.
+    let strip = 300.0 - 2.0 * (30.0 + 20.0 * std::f64::consts::SQRT_2 - 20.0);
+    assert!(close(area(&p), strip * 20.0 + 200.0, 1e-6), "{}", area(&p));
+}
+
+#[test]
+fn a_stroke_thicker_than_the_box_leaves_no_inner_outline() {
+    for style in CornerStyle::ALL {
+        for (w, h) in [(300.0, 60.0), (60.0, 300.0)] {
+            let ring = side_strokes(w, h, [1000.0; 4], style, [40.0; 4], StrokeAlign::Inside);
+            assert_eq!(ring, offset_outline(w, h, [1000.0; 4], style, [0.0; 4]), "{style:?} {w} x {h}: only the outer edge is left");
+        }
+    }
+}
+
+#[test]
+fn squashed_scoop_v_notch_and_notch_meet_in_one_edge_when_moved_in() {
+    // 300 x 60 with corners at the clamped maximum (30), moved in by 3.
+    // V-notch: the two V cuts on the left cross, leaving one tip at (33.35, 30).
+    let p = offset_outline(300.0, 60.0, [1000.0; 4], CornerStyle::VNotch, [3.0; 4]);
+    assert!(inside(&p, 34.0, 30.0) && !inside(&p, 32.5, 30.0) && inside(&p, 100.0, 30.0));
+    assert!(inside(&p, 266.0, 30.0) && !inside(&p, 267.5, 30.0));
+    // Scoop: the two circles round (0,0) and (0,60) overlap; their arcs meet at x = sqrt(33² - 30²).
+    let p = offset_outline(300.0, 60.0, [1000.0; 4], CornerStyle::Scoop, [3.0; 4]);
+    assert!(inside(&p, 14.0, 30.0) && !inside(&p, 13.5, 30.0) && inside(&p, 100.0, 30.0));
+    // Notch: the squares overlap, so the left side is the squares' edge, 30 + 3 from the box.
+    let p = offset_outline(300.0, 60.0, [1000.0; 4], CornerStyle::Notch, [3.0; 4]);
+    assert!(inside(&p, 34.0, 30.0) && !inside(&p, 32.0, 30.0) && inside(&p, 34.0, 4.0) && inside(&p, 34.0, 56.0));
+    // A notch that fills the whole box leaves nothing.
+    assert!(offset_outline(327.0, 327.0, [1000.0; 4], CornerStyle::Notch, [10.0; 4]).elements().is_empty());
+}

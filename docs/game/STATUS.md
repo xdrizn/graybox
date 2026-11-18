@@ -3,6 +3,17 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
+  stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
+  inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two
+  corner cuts, and when the cuts reach each other (a corner size clamped to half the height) that
+  side ran backwards, so the inner edge folded over itself and the fold was a hole in the ring.
+  Fix, all in `crates/doc/src/corner_style.rs` (ours, no upstream hook): Chamfer and Notch edges are
+  built exactly (the box cut by each corner's moved diagonal; the box row by row), so they come to a
+  sharp tip or to nothing; Scoop and V-notch cuts that cross are trimmed at the crossing. Round
+  corners were never affected. Tests: `corner_style_tests.rs` (no edge crosses itself for every
+  style, several sizes and insets; exact tip positions; a stroke thicker than the box leaves no
+  inner edge).
 - G9 owner's batch (2026-11-13): nine reports from the owner.
   - **Pen**: with Shift held, the Pen never curves. Every segment is straight and snapped to 45°, both
     when drawing and in vector edit mode. The 8 px click wobble is now measured from where the press

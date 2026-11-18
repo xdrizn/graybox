@@ -13,7 +13,7 @@
 //! are (at most half the shorter side), so every style takes the same room. Corner smoothing only
 //! shapes round corners.
 
-use figcraft_geom::kurbo::{Affine, Arc, BezPath, PathEl, Point, Vec2};
+use figcraft_geom::kurbo::{Affine, Arc, BezPath, PathEl, Point, Shape, Vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::StrokeAlign;
@@ -95,6 +95,12 @@ pub fn offset_outline(w: f64, h: f64, radii: [f64; 4], style: CornerStyle, inset
     let max_r = w.min(h) / 2.0;
     let radii = radii.map(|r| finite(r).clamp(0.0, max_r));
     let [t, r, b, l] = inset.map(finite);
+    if style == CornerStyle::Chamfer {
+        return chamfer_outline(w, h, radii, [t, r, b, l]);
+    }
+    if style == CornerStyle::Notch {
+        return notch_outline(w, h, radii, [t, r, b, l]);
+    }
     // Each corner: its size, the insets of its vertical and horizontal sides, where it sits, and
     // whether the outline (clockwise) reaches it along its vertical side (then its local corner,
     // drawn from the horizontal side to the vertical one, is walked backwards).
@@ -104,17 +110,266 @@ pub fn offset_outline(w: f64, h: f64, radii: [f64; 4], style: CornerStyle, inset
         (radii[2], r, b, Affine::new([-1.0, 0.0, 0.0, -1.0, w, h]), true),
         (radii[3], l, b, Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, h]), false),
     ];
-    for (size, a, bb, at, backwards) in corners {
-        let mut piece = at * corner(style, size, a, bb);
-        if backwards {
-            piece = piece.reverse_subpaths();
-        }
+    let pieces = corners.map(|(size, a, bb, at, backwards)| {
+        let piece = at * corner(style, size, a, bb);
+        if backwards { piece.reverse_subpaths() } else { piece }
+    });
+    if pieces_overlap(&pieces)
+        && let Some(trimmed) = trimmed_outline(&pieces)
+    {
+        return trimmed;
+    }
+    for piece in &pieces {
         for el in piece.elements() {
             match *el {
                 PathEl::MoveTo(p) if path.elements().is_empty() => path.move_to(p),
                 PathEl::MoveTo(p) => path.line_to(p),
                 other => path.push(other),
             }
+        }
+    }
+    path.close_path();
+    path
+}
+
+/// Where a corner piece starts and ends.
+fn piece_ends(piece: &BezPath) -> Option<(Point, Point)> {
+    let start = match piece.elements().first()? {
+        PathEl::MoveTo(p) => *p,
+        _ => return None,
+    };
+    let end = match piece.elements().last()? {
+        PathEl::MoveTo(p) | PathEl::LineTo(p) | PathEl::QuadTo(_, p) | PathEl::CurveTo(_, _, p) => *p,
+        PathEl::ClosePath => start,
+    };
+    Some((start, end))
+}
+
+/// The direction the clockwise outline walks along the side after each corner (top, right, bottom,
+/// left), which is where the next corner must start.
+const SIDE_DIRS: [Vec2; 4] = [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(-1.0, 0.0), Vec2::new(0.0, -1.0)];
+
+/// Whether the corner after side `i` (counting from the one before it) may overlap the next: it
+/// ends past where the next starts (walking the side would run backwards), or their boxes overlap
+/// (a V-shaped cut can reach over the side's end).
+fn may_overlap(pieces: &[BezPath; 4], i: usize) -> bool {
+    let j = (i + 1) % 4;
+    if let (Some((_, end)), Some((start, _))) = (piece_ends(&pieces[i]), piece_ends(&pieces[j]))
+        && (start - end).dot(SIDE_DIRS[i]) < -1e-9
+    {
+        return true;
+    }
+    let (a, b) = (pieces[i].bounding_box(), pieces[j].bounding_box());
+    let (w, h) = (a.x1.min(b.x1) - a.x0.max(b.x0), a.y1.min(b.y1) - a.y0.max(b.y0));
+    w > 1e-9 && h > 1e-9
+}
+
+/// Whether some corner may overlap its neighbour: two cuts that reach each other (a box squashed
+/// below its corner size, or a stroke moved in far) would fold the outline over itself.
+fn pieces_overlap(pieces: &[BezPath; 4]) -> bool {
+    (0..4).any(|i| may_overlap(pieces, i))
+}
+
+/// The outline of overlapping corner `pieces`, as a polygon: where two neighbouring cuts cross, each
+/// is cut off at the crossing, so the cuts meet in one point and the side between them is gone.
+/// `None` if no cuts cross after all.
+fn trimmed_outline(pieces: &[BezPath; 4]) -> Option<BezPath> {
+    let mut lines: Vec<Vec<Point>> = pieces
+        .iter()
+        .map(|piece| {
+            let mut pts: Vec<Point> = Vec::new();
+            figcraft_geom::kurbo::flatten(piece.elements().iter().copied(), 0.005, |el| match el {
+                PathEl::MoveTo(p) | PathEl::LineTo(p) => pts.push(p),
+                _ => {}
+            });
+            pts
+        })
+        .collect();
+    let mut trimmed = false;
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let (Some(&end), Some(&start)) = (lines[i].last(), lines[j].first()) else { continue };
+        if !may_overlap(pieces, i) {
+            continue;
+        }
+        // The outermost crossing, so the whole overlap goes: the first cut's earliest one, with the
+        // second cut's latest. Cuts that only meet at the side's two ends (a side of no length)
+        // are not overlapping.
+        let near = |p: Point, q: Point| (p.x - q.x).abs() < 1e-9 && (p.y - q.y).abs() < 1e-9;
+        let found = (0..lines[i].len().saturating_sub(1)).find_map(|a| {
+            (0..lines[j].len().saturating_sub(1)).rev().find_map(|b| {
+                let x = segment_cross(lines[i][a], lines[i][a + 1], lines[j][b], lines[j][b + 1])?;
+                (!(near(x, end) && near(x, start))).then_some((a, b, x))
+            })
+        });
+        if let Some((a, b, x)) = found {
+            lines[i].truncate(a + 1);
+            lines[i].push(x);
+            lines[j].drain(..=b);
+            lines[j].insert(0, x);
+            trimmed = true;
+        }
+    }
+    if !trimmed {
+        return None;
+    }
+    let mut path = BezPath::new();
+    let mut last: Option<Point> = None;
+    for p in lines.into_iter().flatten() {
+        if last.is_some_and(|q| (q.x - p.x).abs() < 1e-9 && (q.y - p.y).abs() < 1e-9) {
+            continue;
+        }
+        if last.is_none() {
+            path.move_to(p);
+        } else {
+            path.line_to(p);
+        }
+        last = Some(p);
+    }
+    path.close_path();
+    Some(path)
+}
+
+/// Where segment `a`–`b` meets `c`–`d` (ends included), unless they are parallel.
+fn segment_cross(a: Point, b: Point, c: Point, d: Point) -> Option<Point> {
+    let (r, s) = (b - a, d - c);
+    let den = r.cross(s);
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let t = (c - a).cross(s) / den;
+    let u = (c - a).cross(r) / den;
+    let eps = 1e-9;
+    ((-eps..=1.0 + eps).contains(&t) && (-eps..=1.0 + eps).contains(&u)).then(|| a + r * t.clamp(0.0, 1.0))
+}
+
+/// The notched box (corner sizes already clamped) moved in by `[top, right, bottom, left]`: the
+/// box's moved sides with a square cut out of each corner, row by row. Every row of such a shape is
+/// one span (the squares sit in the corners), so notches that reach each other, or the far side,
+/// simply leave a narrower shape, or none.
+fn notch_outline(w: f64, h: f64, radii: [f64; 4], inset: [f64; 4]) -> BezPath {
+    let [t, r, b, l] = inset;
+    let (top, bottom, left, right) = (t, h - b, l, w - r);
+    if right - left <= 0.0 || bottom - top <= 0.0 {
+        return BezPath::new();
+    }
+    // Per corner (tl, tr, br, bl), where its square ends: across (x) and down or up (y).
+    let (tl, tr, br, bl) =
+        ((radii[0] + l, radii[0] + t), (w - radii[1] - r, radii[1] + t), (w - radii[2] - r, h - radii[2] - b), (radii[3] + l, h - radii[3] - b));
+    let mut ys = vec![top, bottom];
+    for (size, y) in [(radii[0], tl.1), (radii[1], tr.1), (radii[2], br.1), (radii[3], bl.1)] {
+        if size > 0.0 && y > top && y < bottom {
+            ys.push(y);
+        }
+    }
+    ys.sort_by(f64::total_cmp);
+    ys.dedup();
+    // The span of each row: (top y, bottom y, left x, right x), for rows that have one.
+    let mut rows: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for pair in ys.windows(2) {
+        let (y0, y1) = (pair[0], pair[1]);
+        let mid = (y0 + y1) / 2.0;
+        let mut x0 = left;
+        let mut x1 = right;
+        if radii[0] > 0.0 && mid < tl.1 {
+            x0 = x0.max(tl.0);
+        }
+        if radii[3] > 0.0 && mid > bl.1 {
+            x0 = x0.max(bl.0);
+        }
+        if radii[1] > 0.0 && mid < tr.1 {
+            x1 = x1.min(tr.0);
+        }
+        if radii[2] > 0.0 && mid > br.1 {
+            x1 = x1.min(br.0);
+        }
+        if x1 - x0 > 1e-9 {
+            rows.push((y0, y1, x0, x1));
+        }
+    }
+    // Rows that follow each other make one piece: down its right side, up its left.
+    let mut path = BezPath::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let mut j = i + 1;
+        while j < rows.len() && (rows[j].0 - rows[j - 1].1).abs() < 1e-9 {
+            j += 1;
+        }
+        let run = &rows[i..j];
+        let mut pts: Vec<Point> = Vec::new();
+        for &(y0, y1, _, x1) in run {
+            pts.extend([Point::new(x1, y0), Point::new(x1, y1)]);
+        }
+        for &(y0, y1, x0, _) in run.iter().rev() {
+            pts.extend([Point::new(x0, y1), Point::new(x0, y0)]);
+        }
+        pts.dedup_by(|p, q| (p.x - q.x).abs() < 1e-9 && (p.y - q.y).abs() < 1e-9);
+        if pts.len() > 1 && pts.first() == pts.last() {
+            pts.pop();
+        }
+        for (k, p) in pts.into_iter().enumerate() {
+            if k == 0 {
+                path.move_to(p);
+            } else {
+                path.line_to(p);
+            }
+        }
+        path.close_path();
+        i = j;
+    }
+    path
+}
+
+/// The chamfered box (corner sizes already clamped) moved in by `[top, right, bottom, left]`, as a
+/// convex polygon: the box's moved sides cut by each corner's moved diagonal. Cutting the box (not
+/// walking its edges) keeps the result sound when the cuts meet or cross: a box squashed so that
+/// two cuts reach each other comes to a sharp tip, and one moved in past its own size is empty.
+fn chamfer_outline(w: f64, h: f64, radii: [f64; 4], inset: [f64; 4]) -> BezPath {
+    let [t, r, b, l] = inset;
+    let mut poly = vec![Point::new(l, t), Point::new(w - r, t), Point::new(w - r, h - b), Point::new(l, h - b)];
+    if w - r - l <= 0.0 || h - b - t <= 0.0 {
+        return BezPath::new();
+    }
+    // Per corner (tl, tr, br, bl): the sides' insets, and the diagonal as `nx * x + ny * y >= k`
+    // (the cut x' + y' = c in the corner's own frame, moved inward by the mean of the insets).
+    let cuts = [
+        (radii[0], l, t, [1.0, 1.0], 0.0),
+        (radii[1], r, t, [-1.0, 1.0], -w),
+        (radii[2], r, b, [-1.0, -1.0], -w - h),
+        (radii[3], l, b, [1.0, -1.0], -h),
+    ];
+    for (size, a, bb, n, shift) in cuts {
+        if size <= 0.0 {
+            continue;
+        }
+        let c = size + (a + bb) / 2.0 * std::f64::consts::SQRT_2;
+        let f = |p: Point| n[0] * p.x + n[1] * p.y - (c + shift);
+        let mut next = Vec::with_capacity(poly.len() + 1);
+        for (i, &p) in poly.iter().enumerate() {
+            let q = poly[(i + 1) % poly.len()];
+            let (fp, fq) = (f(p), f(q));
+            if fp >= 0.0 {
+                next.push(p);
+            }
+            if (fp >= 0.0) != (fq >= 0.0) {
+                next.push(p + (q - p) * (fp / (fp - fq)));
+            }
+        }
+        poly = next;
+        if poly.len() < 3 {
+            return BezPath::new();
+        }
+    }
+    poly.dedup_by(|p, q| (p.x - q.x).abs() < 1e-9 && (p.y - q.y).abs() < 1e-9);
+    if poly.len() > 1 && poly.first() == poly.last() {
+        poly.pop();
+    }
+    let mut path = BezPath::new();
+    for (i, p) in poly.into_iter().enumerate() {
+        if i == 0 {
+            path.move_to(p);
+        } else {
+            path.line_to(p);
         }
     }
     path.close_path();
