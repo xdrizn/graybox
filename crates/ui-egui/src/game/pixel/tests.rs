@@ -468,7 +468,7 @@ fn the_standard_picker_edits_the_pixel_colours_and_a_style_painted_with_is_remem
     let paint = super::colors::picker_paint(&u.app, 0).unwrap();
     assert_eq!(paint.solid_color().unwrap().to_rgba8(), [0x1b, 0x1d, 0x29, 255]);
     let red = figcraft_color::Paint::solid(figcraft_color::Color::from_rgba8(0xff, 0, 0, 255));
-    super::colors::picker_write(&mut u.app, 0, &red);
+    super::colors::picker_write(&mut u.app, 0, &red, false);
     assert_eq!(u.app.pixel.colors[0], [0xff, 0, 0, 255]);
     assert_eq!(u.app.pixel.links[0], None, "set by hand");
     // Painted from a colour style, the sprite remembers where the colour came from.
@@ -1387,4 +1387,87 @@ fn dragging_out_a_new_sprite_shows_a_crosshair() {
     assert_eq!(u.app.pixel.mode, Mode::New);
     let p = u.app.to_screen(100.0, 100.0);
     assert_eq!(cursor_at(&mut u, p), egui::CursorIcon::Crosshair);
+}
+
+/// The colours of art pixel (`x`, `y`) as the engine reports them.
+fn art(u: &mut Ui, id: u64, x: i64, y: i64) -> Option<String> {
+    pixel(u, id, x, y).map(|c| c.to_lowercase())
+}
+
+fn paint_of(hex: &str) -> figcraft_color::Paint {
+    let c = figcraft_color::Color::from_hex(hex).unwrap();
+    figcraft_color::Paint::solid(c)
+}
+
+/// A sprite with green pixels and one red one, selected, and the swap of green open in the picker.
+fn swapping_green() -> (Ui, u64) {
+    let (mut u, id, _) = closed();
+    u.app.session.execute("pixel.stroke", &json!({"id": id, "points": [[12, 12]], "color": "#ff0000"})).unwrap();
+    u.frame(vec![]);
+    super::colors::open_swap(&mut u.app, [0x00, 0xff, 0x00, 255], vec![figcraft_doc::NodeId(id)]);
+    u.frame(vec![]);
+    (u, id)
+}
+
+/// G16.9: a colour change in "Selected colors" shows in the art while the picker is dragged, and
+/// the whole drag is one undo step. There is no Replace button.
+#[test]
+fn swapping_a_colour_shows_in_the_art_at_once_and_is_one_undo_step() {
+    let (mut u, id) = swapping_green();
+    let steps = undo_labels(&u).len();
+    super::colors::picker_write(&mut u.app, super::colors::SWAP, &paint_of("#0000ff"), true);
+    assert_eq!(art(&mut u, id, 4, 4).as_deref(), Some("#0000ff"), "the art follows the drag");
+    super::colors::picker_write(&mut u.app, super::colors::SWAP, &paint_of("#ffff00"), true);
+    assert_eq!(art(&mut u, id, 4, 4).as_deref(), Some("#ffff00"));
+    assert_eq!(undo_labels(&u).len(), steps, "nothing is recorded while dragging");
+    super::colors::picker_write(&mut u.app, super::colors::SWAP, &paint_of("#ff00ff"), false);
+    u.frame(vec![]);
+    assert_eq!(art(&mut u, id, 7, 4).as_deref(), Some("#ff00ff"));
+    assert_eq!(undo_labels(&u).len(), steps + 1, "the drag is one undo step");
+    assert!(u.app.session.ds().unwrap().interaction.is_none(), "no gesture is left open");
+    assert!(!painted_texts(&mut u).iter().any(|t| t == "Replace"), "no Replace button");
+    u.app.session.undo().unwrap();
+    assert_eq!(art(&mut u, id, 4, 4).as_deref(), Some("#00ff00"), "undo brings the green back");
+}
+
+/// Dragging through a colour the art already has never merges the two (G16.9): every tick starts
+/// from the colour the art had when the drag began.
+#[test]
+fn dragging_a_swap_through_a_colour_the_art_has_does_not_merge_them() {
+    let (mut u, id) = swapping_green();
+    super::colors::picker_write(&mut u.app, super::colors::SWAP, &paint_of("#ff0000"), true);
+    super::colors::picker_write(&mut u.app, super::colors::SWAP, &paint_of("#0000ff"), false);
+    u.frame(vec![]);
+    assert_eq!(art(&mut u, id, 12, 12).as_deref(), Some("#ff0000"), "the red pixel stayed red");
+    assert_eq!(art(&mut u, id, 4, 4).as_deref(), Some("#0000ff"));
+}
+
+/// A typed hex or a swatch (one write, not a drag) is one step, and a second change on the same
+/// open swap continues from the first.
+#[test]
+fn a_typed_colour_is_one_step_and_the_swap_stays_open_for_the_next() {
+    let (mut u, id) = swapping_green();
+    let steps = undo_labels(&u).len();
+    super::colors::picker_write(&mut u.app, super::colors::SWAP, &paint_of("#0000ff"), false);
+    u.frame(vec![]);
+    super::colors::picker_write(&mut u.app, super::colors::SWAP, &paint_of("#ffff00"), false);
+    u.frame(vec![]);
+    assert_eq!(art(&mut u, id, 5, 4).as_deref(), Some("#ffff00"));
+    assert_eq!(undo_labels(&u).len(), steps + 2, "one step per typed colour");
+    u.app.session.undo().unwrap();
+    assert_eq!(art(&mut u, id, 5, 4).as_deref(), Some("#0000ff"));
+}
+
+/// A drag whose last write never came (the picker closed under it) still ends as a choice.
+#[test]
+fn a_drag_cut_short_by_the_picker_closing_keeps_its_colour_as_one_step() {
+    let (mut u, id) = swapping_green();
+    let steps = undo_labels(&u).len();
+    super::colors::picker_write(&mut u.app, super::colors::SWAP, &paint_of("#0000ff"), true);
+    crate::colorpicker::close(&mut u.app);
+    u.frame(vec![]);
+    u.frame(vec![]);
+    assert_eq!(art(&mut u, id, 4, 4).as_deref(), Some("#0000ff"));
+    assert!(u.app.session.ds().unwrap().interaction.is_none());
+    assert_eq!(undo_labels(&u).len(), steps + 1);
 }

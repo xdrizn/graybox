@@ -104,13 +104,23 @@ pub(crate) fn link_name(doc: &Document, link: &str) -> Option<String> {
 
 /// A swap the Selected colors section has open in the picker: the colour, what it becomes, the
 /// layers it changes and (one component selected) the component it can become a variant of.
+/// The art follows the picker at once (G16.9): `from` is the colour the art had when the current
+/// change began, `to` the colour it has now.
 #[derive(Clone, Debug)]
 pub(crate) struct Swap {
     pub(crate) from: Rgba,
     pub(crate) to: Rgba,
     layers: Vec<NodeId>,
     component: Option<NodeId>,
+    /// A change is being previewed (a drag in the picker): the document holds an open gesture.
+    live: bool,
+    /// "As a new variant": the art stays as it was until Create.
+    as_variant: bool,
 }
+
+/// Above this many pixels (all layers, frames and sprites) a change is shown on release only: each
+/// tick would encode every cel again.
+const LIVE_PIXELS: u64 = 1_000_000;
 
 fn swap_open(app: &FigApp) -> bool {
     matches!(app.ui.picker, Some(PickerTarget::Pixel { which: SWAP }))
@@ -179,7 +189,8 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &
     }
     let t = Tokens::get(ui.ctx());
     widgets::section_header(ui, "Selected colors", &[], false);
-    // A swap whose picker closed (a click elsewhere) is over.
+    // A swap whose picker closed (a click elsewhere) is over, and keeps what it did.
+    settle_swap(app, ui.ctx());
     if !swap_open(app) {
         app.pixel.swap = None;
     }
@@ -195,8 +206,10 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             for c in colors.iter().take(MAX_ROWS) {
                 let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                let editing = open.as_ref().is_some_and(|s| s.from == *c);
-                let shown = open.as_ref().filter(|s| s.from == *c).map_or(*c, |s| s.to);
+                // The art already has the swap's colour (the change is live), unless it is "As a
+                // new variant", which leaves the art alone until Create.
+                let editing = open.as_ref().is_some_and(|s| if s.as_variant { s.from == *c } else { s.to == *c });
+                let shown = open.as_ref().filter(|s| s.as_variant && s.from == *c).map_or(*c, |s| s.to);
                 ui.painter().rect_filled(r, CornerRadius::same(4), c32(shown));
                 ui.painter().rect_stroke(
                     r,
@@ -209,7 +222,7 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &
                     if editing {
                         crate::colorpicker::close(app);
                     } else {
-                        app.pixel.swap = Some(Swap { from: *c, to: *c, layers: layers.clone(), component });
+                        app.pixel.swap = Some(Swap { from: *c, to: *c, layers: layers.clone(), component, live: false, as_variant: false });
                         app.pixel.links[SWAP] = linked.get(c).cloned();
                         app.open_picker(PickerTarget::Pixel { which: SWAP }, Some(r));
                     }
@@ -256,10 +269,75 @@ pub(crate) fn picker_paint(app: &FigApp, which: usize) -> Option<Paint> {
 }
 
 /// The picker set pixel colour `which` by hand: it no longer comes from a style or variable.
-pub(crate) fn picker_write(app: &mut FigApp, which: usize, paint: &Paint) {
+/// `live`: part of a drag, not yet a choice.
+pub(crate) fn picker_write(app: &mut FigApp, which: usize, paint: &Paint, live: bool) {
     let Some(c) = paint.solid_color() else { return };
     let a = (c.a * paint.opacity).clamp(0.0, 1.0);
-    set(app, which, c.with_alpha(a).to_rgba8(), None);
+    let c = c.with_alpha(a).to_rgba8();
+    set(app, which, c, None);
+    if which == SWAP {
+        apply_swap(app, c, !live);
+    }
+}
+
+/// The swap's colour became `c` (G16.9): the art follows at once. A drag (`last` false) only
+/// previews, from the colour the art had when the drag began (so passing through a colour the art
+/// already has never merges the two); the end of it, a typed hex or a swatch is one undo step.
+fn apply_swap(app: &mut FigApp, c: Rgba, last: bool) {
+    let Some(mut s) = app.pixel.swap.clone() else { return };
+    s.to = c;
+    if !s.as_variant && (last || !heavy(app, &s.layers)) {
+        if s.live {
+            let _ = app.session.cancel_interaction();
+        }
+        if app.session.begin_interaction("Replace colour").is_ok() {
+            s.live = true;
+            if s.from != s.to {
+                let ids: Vec<u64> = s.layers.iter().map(|id| id.0).collect();
+                let link = app.pixel.links.get(SWAP).cloned().flatten();
+                app.run("pixel.replaceColor", json!({"ids": ids, "from": canvas::to_hex(s.from), "to": canvas::to_hex(s.to), "link": link}));
+            }
+        }
+    }
+    if last {
+        end_live(app, &mut s);
+    }
+    app.pixel.swap = Some(s);
+}
+
+/// Ends the swap's preview as one undo step: what the art has now is the swap's colour.
+fn end_live(app: &mut FigApp, s: &mut Swap) {
+    if s.live {
+        let _ = app.session.commit_interaction();
+        s.live = false;
+        if !s.as_variant {
+            s.from = s.to;
+        }
+    }
+}
+
+/// A preview whose drag ended without a last write (the picker closed, the pointer let go off it)
+/// still counts as a choice.
+fn settle_swap(app: &mut FigApp, ctx: &egui::Context) {
+    let Some(mut s) = app.pixel.swap.take() else { return };
+    let open = swap_open(app);
+    let pointer_down = ctx.input(|i| i.pointer.any_down());
+    if s.live && (!open || !pointer_down) {
+        end_live(app, &mut s);
+    }
+    app.pixel.swap = Some(s);
+}
+
+/// Whether the swap would encode too many pixels to follow every tick of a drag.
+fn heavy(app: &FigApp, layers: &[NodeId]) -> bool {
+    let Ok(doc) = app.session.doc() else { return false };
+    let total: u64 = layers
+        .iter()
+        .filter_map(|id| doc.node(*id))
+        .filter_map(|n| store::load(&n.plugin_data))
+        .map(|s| u64::from(s.width) * u64::from(s.height) * s.layers.len() as u64 * s.frames.len() as u64)
+        .sum();
+    total > LIVE_PIXELS
 }
 
 /// Pixel colour `which` becomes `c`, from `link` (a colour style or variable) or by hand.
@@ -319,7 +397,7 @@ fn variable_choices(doc: &Document) -> Vec<Choice> {
 }
 
 /// The picker's extra rows for pixel colour `which`: the file's colour styles (by folder), its
-/// colour variables, the sprite's own colours, and for a swap its Replace / As variant / Cancel.
+/// colour variables, the sprite's own colours, and for a swap its As a new variant.
 pub(crate) fn picker_rows(app: &mut FigApp, ui: &mut Ui, which: usize, t: &Tokens) {
     let (styles, vars) = match app.session.doc() {
         Ok(doc) => (style_choices(doc), variable_choices(doc)),
@@ -364,52 +442,41 @@ pub(crate) fn picker_rows(app: &mut FigApp, ui: &mut Ui, which: usize, t: &Token
     row(ui, "In this sprite", &own);
     if let Some((c, link)) = picked {
         set(app, which, c, link);
+        if which == SWAP {
+            apply_swap(app, c, true);
+        }
     }
     if which == SWAP {
         swap_buttons(app, ui, t);
     }
 }
 
-/// Replace, As variant (one component selected) and Cancel under a swap's picker.
+/// Under a swap's picker, with one component selected: "As a new variant" (the art stays as it is
+/// until Create). The change itself needs no button: the art follows the picker.
 fn swap_buttons(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     let Some(swap) = app.pixel.swap.clone() else { return };
-    let (mut replace, mut variant, mut cancel) = (false, false, false);
+    if swap.component.is_none() || (!swap.as_variant && swap.from != swap.to) {
+        return;
+    }
+    let (mut toggle, mut create) = (false, false);
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 4)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-            let button = |ui: &mut Ui, label: &str, w: f32, main: bool| {
-                let (r, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
-                let fill = match (main, resp.hovered()) {
-                    (true, false) => t.accent,
-                    (true, true) => t.accent.gamma_multiply(0.85),
-                    (false, true) => t.hover,
-                    (false, false) => t.field,
-                };
-                ui.painter().rect_filled(r, CornerRadius::same(5), fill);
-                let ink = if main { Color32::WHITE } else { t.text };
-                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), ink);
-                resp.clicked()
-            };
-            replace = button(ui, "Replace", 72.0, true);
-            if swap.component.is_some() {
-                variant = button(ui, "As variant", 78.0, false);
-            }
-            cancel = button(ui, "Cancel", 60.0, false);
-        });
+        toggle = widgets::checkbox(ui, swap.as_variant, "As a new variant");
+        if swap.as_variant {
+            let (r, resp) = ui.allocate_exact_size(vec2(96.0, 24.0), Sense::click());
+            let fill = if resp.hovered() { t.accent.gamma_multiply(0.85) } else { t.accent };
+            ui.painter().rect_filled(r, CornerRadius::same(5), fill);
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Create variant", crate::theme::semibold(11.5), Color32::WHITE);
+            create = resp.clicked();
+        }
     });
-    let link = app.pixel.links.get(SWAP).cloned().flatten();
-    if replace && swap.from != swap.to {
-        let ids: Vec<u64> = swap.layers.iter().map(|id| id.0).collect();
-        let (from, to) = (canvas::to_hex(swap.from), canvas::to_hex(swap.to));
-        app.run("pixel.replaceColor", json!({"ids": ids, "from": from, "to": to, "link": link}));
+    if toggle && let Some(s) = app.pixel.swap.as_mut() {
+        s.as_variant = !s.as_variant;
     }
-    if let (true, Some(id)) = (variant, swap.component)
-        && swap.from != swap.to
-    {
-        let (from, to) = (canvas::to_hex(swap.from), canvas::to_hex(swap.to));
-        app.run("pixel.paletteVariant", json!({"id": id.0, "value": to.clone(), "swap": [[from, to]]}));
-    }
-    if replace || variant || cancel {
+    if let (true, Some(id)) = (create, swap.component) {
+        if swap.from != swap.to {
+            let (from, to) = (canvas::to_hex(swap.from), canvas::to_hex(swap.to));
+            app.run("pixel.paletteVariant", json!({"id": id.0, "value": to.clone(), "swap": [[from, to]]}));
+        }
         app.pixel.swap = None;
         crate::colorpicker::close(app);
     }
@@ -480,4 +547,11 @@ pub(crate) fn follow_links(app: &mut FigApp) {
             None => {}
         }
     }
+}
+
+/// Opens the Selected colors swap of `from` on `layers` the way a click on its swatch does (tests).
+#[cfg(test)]
+pub(crate) fn open_swap(app: &mut FigApp, from: Rgba, layers: Vec<NodeId>) {
+    app.pixel.swap = Some(Swap { from, to: from, layers, component: None, live: false, as_variant: false });
+    app.open_picker(PickerTarget::Pixel { which: SWAP }, None);
 }

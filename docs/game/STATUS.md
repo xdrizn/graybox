@@ -48,6 +48,17 @@
     add a + / - badge). Off the board it is the plain arrow (the eyedropper keeps its glyph), Move
     uses the system move arrow, dragging out a new sprite is a crosshair. No images: the glyphs are
     the editor's own icons, so desktop and web match. Tests in `game/pixel/tests.rs`.
+  - **5. Instant colour replacement** (`game/pixel/colors.rs`). Changing a colour in Selected colors
+    changes the art while the picker is dragged; the Replace and Cancel buttons are gone. A drag
+    opens an engine gesture ("Replace colour") and each tick cancels it and re-applies
+    original-colour → current, so passing through a colour the art already has never merges the two;
+    release (or a typed hex, or a swatch) commits one undo step, and the swap then continues from
+    the new colour. A drag cut short (picker closed) still ends as one step (`settle_swap`). Sprites
+    above 1M pixels (layers × frames × size) show the change on release only. "As variant" is now a
+    checkbox "As a new variant" chosen before the first change (the art stays as it is) plus a
+    "Create variant" button. Differs from the memo: no new engine function (`replace_in`) was
+    needed — the existing `pixel.replaceColor` command runs inside the gesture. Upstream hook:
+    `widgets/colorpicker.rs` `write` passes `live` to `picker_write`.
 - G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
   stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
   inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two
@@ -1725,7 +1736,7 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   - G16.5: `engine/src/tests.rs`: `pixel.export` in the junk-sweep skip list (it writes files);
     `crates/pixel/Cargo.toml` (ours) uses the workspace `image` for GIFs.
   - G16.6: `icons.rs` / `icons/draw.rs`: `Shade` (in `draw_pixel_art`).
-    Follow-ups: `widgets/colorpicker.rs`: `PickerTarget::Pixel {which}` (`current_paint`, `write`,
+    Follow-ups: `widgets/colorpicker.rs`: `PickerTarget::Pixel {which}` (`current_paint`, `write` passes `live` to `picker_write` (G16.9),
     no paint-type or blend rows, `game::pixel::colors::picker_rows` before "On this page");
     `icons.rs` / `icons/draw.rs`: `Timeline`.
   - G16.7: `panels/layout_panel.rs` `dimensions`: `game::pixel::board::dims_row` (a board's W and H

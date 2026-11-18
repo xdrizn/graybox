@@ -85,7 +85,7 @@ with **Done**, `Esc` or `Enter`.
   the layer's image fill ("image 100 %" says nothing while drawing). Click either swatch for the
   standard colour picker — a plain colour, one of the file's colour styles or a colour variable, and
   the link to it is kept; the header's swap button and `X` swap them. They stay in the pill too.
-  **Selected colors** (the colours the art is drawn with, where one can be replaced everywhere) sits
+  **Selected colors** (the colours the art is drawn with; changing one changes it everywhere, live) sits
   between Fill and Stroke.
 - Mirror left/right and up/down, with pink handles past the top and left sides to drag each axis
   (the pointer turns into a resize arrow over them); with both on, the ring where they cross drags
@@ -137,7 +137,7 @@ with **Done**, `Esc` or `Enter`.
   stays on the page. By command: `pixel.paste {id, source}` for a layer in the file, or
   `pixel.paste {id, clipboard: true}`; `threshold` (0–100 %) changes where the alpha is cut, and 0
   keeps it as drawn.
-- **Palette swap**: in Selected colors, pick a colour, then **As variant** makes a new variant
+- **Colour swap**: in Selected colors, click a colour and change it in the picker: the art follows at once while you drag, and the whole drag is one `Ctrl+Z`. There is no Replace button. **Palette swap**: tick **As a new variant** before changing it (the art stays as it is), then **Create variant** makes a new variant
   ("Palette=Red") with the colours swapped.
 
 ## Animation

@@ -180,7 +180,7 @@ fn write(app: &mut FigApp, target: &PickerTarget, paint: &Paint, live: bool) {
     }
     // Graybox: a Pixel mode colour is the editor's, not the document's (G16.6).
     if let PickerTarget::Pixel { which } = target {
-        crate::game::pixel::colors::picker_write(app, *which, paint);
+        crate::game::pixel::colors::picker_write(app, *which, paint, live);
         if !live && let Some(c) = paint.solid_color() {
             remember_recent(app, c);
         }
