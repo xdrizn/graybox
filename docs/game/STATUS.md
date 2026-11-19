@@ -1796,6 +1796,11 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
     where the cap drops the oldest step) so Pixel mode's undo floor follows the cap.
   - G16.9: `crates/ui-egui/src/canvas/input.rs` `input`: one line after `wheel_zoom` calls
     `game::pixel::alt_wheel` (Alt + scroll sizes the brush in Pixel mode and takes that wheel).
+  - G16.9: `crates/ui-egui/src/widgets/colorpicker.rs` `write`: passes `live` to
+    `game::pixel::colors::picker_write` (a Selected colors change follows the drag).
+  - G16.9: `crates/ui-egui/src/widgets.rs` `number_field_impl`: Esc applies the typed number like
+    Enter (`// Graybox:`); upstream test `field_tests` updated to match.
+  - G16.9: `crates/ui-egui/src/icons.rs` / `icons/draw.rs`: `NineSlice` (drawn in `draw_pixel_art`).
 - G17 (3D rotation of layers): workspace `Cargo.toml` (`figcraft-tilt`), `xtask/src/layers.rs`
   (`tilt` at L0), `crates/doc/Cargo.toml` (depends on `figcraft-tilt`), `crates/doc/src/lib.rs`
   (`pub mod tilt`); `crates/doc/src/geometry.rs` `hit_rec` and `layers_at` (the point goes back
