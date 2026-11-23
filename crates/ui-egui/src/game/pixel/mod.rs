@@ -16,7 +16,6 @@ use crate::icons::Icon;
 
 pub(crate) mod board;
 pub(crate) mod colors;
-pub(crate) mod cursor;
 mod draw;
 mod edges;
 mod export;
@@ -201,8 +200,6 @@ pub struct Editor {
     /// The pointer Pixel mode asked for this frame (over a mirror axis handle or a board side), so
     /// the canvas leaves it instead of showing the tool's (G16.7).
     pub(crate) cursor: Option<egui::CursorIcon>,
-    /// The pointer Pixel mode draws itself this frame: the tool's glyph, hiding the system's (G16.9).
-    pub(crate) glyph: Option<cursor::Glyph>,
     pub(crate) tile: bool,
     pub(crate) filled: bool,
     pub(crate) contiguous: bool,
@@ -285,7 +282,6 @@ impl Default for Editor {
             mirror: [false, false],
             axis: [0, 0],
             cursor: None,
-            glyph: None,
             tile: false,
             filled: false,
             contiguous: true,

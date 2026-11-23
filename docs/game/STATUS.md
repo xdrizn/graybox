@@ -40,14 +40,13 @@
     and Shift+wheel the sideways scroll, so Alt is the free key. From the first tick until Alt is
     let go the brush footprint stays shown (and Alt-click draws) instead of the Alt eyedropper
     preview (`Editor::alt_sizing`).
-  - **4. The pointer is the tool's.** `game/pixel/cursor.rs` (ours, no new upstream hook). Over the
-    board the system pointer is hidden (`CursorIcon::None`) and the editor draws its own: the
-    brush footprint (outlined at any size now), a two-tone crosshair when the footprint is under
-    8 points or the tool points at a spot, and a 16 px code-drawn glyph of the tool to the lower
-    right (the eyedropper adds a ring in the colour it would take; Shift/Alt on the selection tools
-    add a + / - badge). Off the board it is the plain arrow (the eyedropper keeps its glyph), Move
-    uses the system move arrow, dragging out a new sprite is a crosshair. No images: the glyphs are
-    the editor's own icons, so desktop and web match. Tests in `game/pixel/tests.rs`.
+  - **4. The pointer is never stale.** `game/pixel/input.rs` (ours, no new upstream hook). Over the
+    board every tool gets egui's plain `CursorIcon::Crosshair` (a system cursor, so desktop and web
+    match), with the brush footprint outlined at any size. Off the board it is the normal arrow, the
+    eyedropper keeps the crosshair (it picks anywhere), dragging out a new sprite is a crosshair.
+    The first version drew a code-drawn glyph of the tool beside the pointer (and hid the system
+    one); Adriel did not like it, so it was removed (`pixel/cursor.rs` is gone). Tests in
+    `game/pixel/tests.rs`.
   - **5. Instant colour replacement** (`game/pixel/colors.rs`). Changing a colour in Selected colors
     changes the art while the picker is dragged; the Replace and Cancel buttons are gone. A drag
     opens an engine gesture ("Replace colour") and each tick cancels it and re-applies

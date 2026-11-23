@@ -23,7 +23,6 @@ pub(super) const BOTH_AXES: usize = 2;
 pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2) -> bool {
     settle(app);
     app.pixel.cursor = None;
-    app.pixel.glyph = None;
     app.pixel.pointer = Some(pos);
     match app.pixel.mode {
         Mode::Off => {
@@ -108,7 +107,6 @@ fn new_sprite(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2)
     let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
     let page = app.to_page(pos);
     if resp.hovered() {
-        app.pixel.glyph = None;
         super::set_cursor(app, ui.ctx(), egui::CursorIcon::Crosshair);
     }
     if pressed && resp.hovered() {
@@ -189,14 +187,12 @@ fn edit(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2, id: f
     if let Some(which) = axis {
         super::set_cursor(app, ui.ctx(), axis_cursor(which));
     } else if resp.hovered() && !matches!(app.pixel.gesture, Some(Gesture::Axis(_))) {
-        // The tool's own pointer, never the one the canvas last showed (G16.9).
+        // A plain crosshair over the board for every tool, never the pointer the canvas last showed
+        // (G16.9). Off the board it is the normal arrow, except the eyedropper, which picks anywhere.
         let (w, h) = (i64::from(d.sprite.width), i64::from(d.sprite.height));
-        if (0..w).contains(&at.0) && (0..h).contains(&at.1) || app.pixel.gesture.is_some() {
-            let sample = (tool == Tool::Eyedropper).then(|| sample_at(&d, at)).flatten();
-            super::cursor::over_board(app, ui.ctx(), tool, pos, sample, mods);
-        } else {
-            super::cursor::off_board(app, ui.ctx(), tool, pos);
-        }
+        let over = (0..w).contains(&at.0) && (0..h).contains(&at.1) || app.pixel.gesture.is_some();
+        let icon = if over || tool == Tool::Eyedropper { egui::CursorIcon::Crosshair } else { egui::CursorIcon::Default };
+        super::set_cursor(app, ui.ctx(), icon);
     }
     if picking {
         let secondary = pressed2 && !pressed;
@@ -688,10 +684,4 @@ pub(crate) fn on_cel(app: &mut FigApp, command: &str, params: Value) {
         o.extend(extra.clone());
     }
     app.run(command, p);
-}
-
-/// The colour the eyedropper would take at art pixel `at`: the first painted pixel from the top
-/// (layers above, the current one, those below).
-fn sample_at(d: &super::Decoded, at: Pt) -> Option<figcraft_pixel::Rgba> {
-    [&d.above, &d.cel, &d.below].into_iter().find_map(|c| c.get(at.0, at.1).filter(|p| p[3] > 0))
 }
