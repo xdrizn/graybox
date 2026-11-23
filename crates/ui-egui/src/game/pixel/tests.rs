@@ -454,6 +454,29 @@ fn the_actions_palette_finds_the_timeline_toggle() {
     assert!(rows.contains(&"command:pixel.timeline".to_string()), "{rows:?}");
 }
 
+/// The picker's opacity slider sets the opacity under the pointer (G16.9: the colour's alpha was
+/// multiplied by the paint's opacity a second time, so 50% under the pointer gave 25% and the knob
+/// jumped back). The picker writes a solid paint with alpha 1 and the slider's value as its opacity.
+#[test]
+fn the_opacity_slider_sets_the_value_under_the_pointer() {
+    let (mut u, id) = editing();
+    for (pct, byte) in [(0, 0u8), (25, 64), (50, 128), (75, 191), (100, 255)] {
+        for which in [0, super::colors::SWAP] {
+            if which == super::colors::SWAP {
+                super::colors::open_swap(&mut u.app, [0x1b, 0x1d, 0x29, 255], vec![figcraft_doc::NodeId(id)]);
+            }
+            let mut paint = figcraft_color::Paint::solid(figcraft_color::Color::from_rgba8(0x1b, 0x1d, 0x29, 255));
+            paint.opacity = pct as f32 / 100.0;
+            super::colors::picker_write(&mut u.app, which, &paint, false);
+            let shown = super::colors::picker_paint(&u.app, which).and_then(|p| p.solid_color()).map(|c| c.to_rgba8());
+            assert_eq!(shown, Some([0x1b, 0x1d, 0x29, byte]), "{pct}% on colour {which}: the knob shows what was set");
+            if which == 0 {
+                assert_eq!(u.app.pixel.colors[0][3], byte);
+            }
+        }
+    }
+}
+
 /// A colour style named `name` with colour `hex`; its link (`style:<id>`).
 fn style(u: &mut Ui, name: &str, hex: &str) -> String {
     let r = u.app.session.execute("style.create", &json!({"type": "paint", "name": name, "value": hex})).unwrap();

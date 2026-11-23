@@ -272,8 +272,9 @@ pub(crate) fn picker_paint(app: &FigApp, which: usize) -> Option<Paint> {
 /// `live`: part of a drag, not yet a choice.
 pub(crate) fn picker_write(app: &mut FigApp, which: usize, paint: &Paint, live: bool) {
     let Some(c) = paint.solid_color() else { return };
-    let a = (c.a * paint.opacity).clamp(0.0, 1.0);
-    let c = c.with_alpha(a).to_rgba8();
+    // `solid_color` already folds the paint's opacity into the alpha: multiplying by it again made
+    // the opacity slider land at the square of the value under the pointer (50% gave 25%).
+    let c = c.to_rgba8();
     set(app, which, c, None);
     if which == SWAP {
         apply_swap(app, c, !live);

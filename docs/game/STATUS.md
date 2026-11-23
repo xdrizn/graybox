@@ -97,6 +97,14 @@
       "disabled" greyed look beyond the explanatory line. Upstream hooks: `icons.rs` /
       `icons/draw.rs` (`NineSlice`, the Checkerboard/Shade pattern). Tests: `game/pixel/tests.rs`
       (pill button, tab drag, one section, auto-layout note), `pill.rs` fit.
+  - **After Adriel's test (2026-11-23):** (a) the code-drawn tool glyphs are gone; Pixel mode's
+    pointer is egui's plain crosshair over the board (see item 4). (b) **The opacity slider follows
+    the pointer.** Only Pixel mode's picker was off (the app's normal picker was fine): it reads
+    through `colors::picker_write`, which multiplied the colour's alpha by the paint's opacity a
+    second time (`Paint::solid_color` already folds it in), so 50% under the pointer was stored as
+    25% and the knob jumped back. No upstream hook needed (our file). Checked in the app on both the
+    pill's colours and Selected colors at 0, 25, 50 and 100%. Test:
+    `game/pixel/tests.rs::the_opacity_slider_sets_the_value_under_the_pointer`.
 - G9 fix (2026-11-18): a shape with cut corners squashed far below its corner size, with an inside
   stroke, showed a white triangle breaking through the border at the sharp tip. Cause: the stroke's
   inner edge (`corner_style::offset_outline`, moved in by the weight) walked each side between two
