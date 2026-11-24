@@ -461,6 +461,73 @@ fn copied_layers_paste_into_a_sprite_as_pixels_in_one_undo_step() {
     assert!(refused(&mut s, "pixel.paste", json!({"id": id, "clipboard": true})).contains("copied"));
 }
 
+/// G16.10: a pasted picture is brought to the size asked, from the original every time, nearest
+/// pixel; a size alone is never taken, and past the limits is refused.
+#[test]
+fn a_pasted_picture_is_resized_from_its_original_with_the_nearest_pixel() {
+    let (mut s, id) = sprite();
+    ex(&mut s, "pixel.stroke", json!({"id": id, "points": [[0, 0]], "color": "#ff0000"}));
+    ex(&mut s, "pixel.stroke", json!({"id": id, "points": [[1, 0]], "color": "#0000ff"}));
+    ex(&mut s, "pixel.select", json!({"id": id, "kind": "rect", "from": [0, 0], "to": [1, 0]}));
+    let c = ex(&mut s, "pixel.copy", json!({"id": id}));
+    ex(&mut s, "pixel.clear", json!({"id": id}));
+    // 2 × 1 to 4 × 2: every source pixel becomes a flat 2 × 2 square.
+    let r = ex(&mut s, "pixel.paste", json!({"id": id, "png": c["png"], "x": 2, "y": 3, "width": 4, "height": 2}));
+    assert_eq!((r["width"].as_u64(), r["height"].as_u64()), (Some(4), Some(2)));
+    let rows = picture(&mut s, id);
+    assert_eq!(rows[3..5], ["..####..", "..####.."], "{rows:?}");
+    for (x, want) in [(2, "#ff0000"), (3, "#ff0000"), (4, "#0000ff"), (5, "#0000ff")] {
+        for y in [3, 4] {
+            assert_eq!(ex(&mut s, "pixel.pick", json!({"id": id, "x": x, "y": y}))["color"], want, "({x}, {y})");
+        }
+    }
+    // The same picture at its own size afterwards is the original, not a copy of the stretched one:
+    // the original is what each paste starts from.
+    ex(&mut s, "pixel.clear", json!({"id": id}));
+    ex(&mut s, "pixel.paste", json!({"id": id, "png": c["png"], "x": 0, "y": 0, "width": 2, "height": 1}));
+    assert_eq!(ex(&mut s, "pixel.pick", json!({"id": id, "x": 0, "y": 0}))["color"], "#ff0000");
+    assert_eq!(ex(&mut s, "pixel.pick", json!({"id": id, "x": 1, "y": 0}))["color"], "#0000ff");
+    assert_eq!(ex(&mut s, "pixel.pick", json!({"id": id, "x": 0, "y": 1}))["color"], Value::Null);
+    // One undo step, whatever the size.
+    ex(&mut s, "edit.undo", json!({}));
+    assert_eq!(ex(&mut s, "pixel.pick", json!({"id": id, "x": 0, "y": 0}))["color"], Value::Null);
+    // The size comes whole or not at all.
+    assert!(refused(&mut s, "pixel.paste", json!({"id": id, "png": c["png"], "width": 4})).contains("together"));
+    assert!(refused(&mut s, "pixel.paste", json!({"id": id, "png": c["png"], "width": 0, "height": 2})).contains("`width`"));
+    assert!(refused(&mut s, "pixel.paste", json!({"id": id, "png": c["png"], "width": 2, "height": 5000})).contains("`height`"));
+}
+
+/// G16.10: a vector is drawn again at the size asked, so it stays crisp however far it is stretched,
+/// and the size is exactly the one asked, not fitted to the board.
+#[test]
+fn a_vector_is_drawn_again_at_the_size_asked_and_stays_crisp() {
+    let (mut s, id) = sprite();
+    let rect = ex(&mut s, "shape.rectangle", json!({"x": 200, "y": 0, "width": 8, "height": 8}))["id"].as_u64().unwrap();
+    ex(&mut s, "node.set", json!({"ids": [rect], "props": {"fill": "#00ff00"}}));
+    let r = ex(&mut s, "pixel.paste", json!({"id": id, "source": rect, "x": 1, "y": 2, "width": 6, "height": 3}));
+    assert_eq!((r["width"].as_u64(), r["height"].as_u64()), (Some(6), Some(3)), "its natural size was 2 × 2");
+    let rows = picture(&mut s, id);
+    assert_eq!(rows[2..5], [".######.", ".######.", ".######."], "{rows:?}");
+    assert_eq!(rows[1], "........");
+    // A circle at an odd size keeps one flat colour: no fringe.
+    let (mut s, id) = sprite();
+    let round = ex(&mut s, "shape.ellipse", json!({"x": 200, "y": 0, "width": 24, "height": 24}))["id"].as_u64().unwrap();
+    ex(&mut s, "node.set", json!({"ids": [round], "props": {"fill": "#ff0000"}}));
+    for (w, h) in [(7, 5), (8, 8), (3, 8)] {
+        ex(&mut s, "pixel.clear", json!({"id": id}));
+        ex(&mut s, "pixel.select", json!({"id": id, "kind": "none"}));
+        ex(&mut s, "pixel.paste", json!({"id": id, "source": round, "width": w, "height": h}));
+        let rows = ex(&mut s, "pixel.get", json!({"id": id, "pixels": true, "frame": 0}))["pictures"][0]["rows"].clone();
+        let painted: Vec<&str> =
+            rows.as_array().unwrap().iter().flat_map(|r| r.as_array().unwrap()).filter_map(Value::as_str).filter(|c| *c != ".").collect();
+        assert!(!painted.is_empty(), "{w}x{h} came in");
+        assert!(painted.iter().all(|c| *c == "#ff0000"), "{w}x{h}: one flat colour, no faded edge: {painted:?}");
+    }
+    // Bigger than the board: the size asked is the size pasted, and what overhangs is cut.
+    let r = ex(&mut s, "pixel.paste", json!({"id": id, "source": round, "width": 40, "height": 30, "x": -10, "y": -5}));
+    assert_eq!((r["width"].as_u64(), r["height"].as_u64()), (Some(40), Some(30)));
+}
+
 /// G16.8: the colour the page shows at a point, for the eyedropper: any layer, not only pixel art.
 #[test]
 fn the_canvas_colour_at_a_point_is_whatever_is_drawn_there() {

@@ -60,7 +60,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         spec!(
             "pixel.paste",
             "Paste pixels",
-            "{id, png? (base64 PNG) | source? (id of any layer) | clipboard? (what Copy took: layers, vector or not), x?, y? (art pixels, default 0), threshold? (0–100 %, default 50: alpha under it is left out and the rest comes in solid, so edges stay sharp; 0 keeps the alpha as drawn), layer?, frame?}  a layer is drawn at the sprite's scale, made smaller if it wouldn't fit the board; the pasted pixels become the selection → {width, height}",
+            "{id, png? (base64 PNG) | source? (id of any layer) | clipboard? (what Copy took: layers, vector or not), x?, y? (art pixels, default 0), width?/height? (art pixels, both: the size to bring it to, a picture resized from the original nearest pixel and a layer drawn again at that size, so it stays crisp; default its own size), threshold? (0–100 %, default 50: alpha under it is left out and the rest comes in solid, so edges stay sharp; 0 keeps the alpha as drawn), layer?, frame?}  a layer is drawn at the sprite's scale, made smaller if it wouldn't fit the board; the pasted pixels become the selection → {width, height}",
             true,
             paste
         ),
@@ -312,19 +312,25 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
     let id = req_id(cmd, p, "id")?;
     let sprite = sprite_of(cmd, s.doc()?, id)?;
     let cut = threshold_of(cmd, p)?;
+    let size = size_of(cmd, p)?;
     let picture = match (get(p, "png").and_then(Value::as_str), opt_id(cmd, p, "source")?) {
         (Some(text), _) => {
             if text.len() > MAX_PASTE_BYTES {
                 return Err(bad(cmd, "that picture is too big to paste"));
             }
             let bytes = base64::engine::general_purpose::STANDARD.decode(text.trim()).map_err(|_| bad(cmd, "`png` must be a base64 PNG"))?;
-            Canvas::from_png(&bytes).ok_or_else(|| bad(cmd, "`png` isn't a picture a sprite can take (PNG, at most 1024 a side)"))?
+            let picture = Canvas::from_png(&bytes).ok_or_else(|| bad(cmd, "`png` isn't a picture a sprite can take (PNG, at most 1024 a side)"))?;
+            // A picture is resized from the original, nearest pixel: pixels stay flat squares (G16.10).
+            match size {
+                Some((w, h)) => picture.scaled_nearest(w, h).ok_or_else(|| bad(cmd, "that size can't be pasted"))?,
+                None => picture,
+            }
         }
         (None, Some(source)) => {
             let doc = s.doc()?;
-            drawn_picture(doc, &[source], &sprite, cut).ok_or_else(|| bad(cmd, "that layer can't be drawn as pixels"))?
+            drawn_picture(doc, &[source], &sprite, cut, size).ok_or_else(|| bad(cmd, "that layer can't be drawn as pixels"))?
         }
-        (None, None) if boolean(p, "clipboard").unwrap_or(false) => clipboard_picture(s, &sprite, cut)?,
+        (None, None) if boolean(p, "clipboard").unwrap_or(false) => clipboard_picture(s, &sprite, cut, size)?,
         (None, None) => return Err(bad(cmd, "give `png`, `source` or `clipboard`")),
     };
     let (x, y) = (whole(cmd, p, "x", 0)?, whole(cmd, p, "y", 0)?);
@@ -337,6 +343,27 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
     store::put_selection(&mut n.plugin_data, Some(&covered));
     show(doc, id, &sprite);
     Ok(json!({"width": picture.width(), "height": picture.height()}))
+}
+
+/// The `width` and `height` params (art pixels, both or neither): the size the pasted picture is
+/// brought to (G16.10).
+fn size_of(cmd: &str, p: &Value) -> Result<Option<(u32, u32)>> {
+    let side = |key: &str| -> Result<Option<u32>> {
+        match get(p, key).filter(|v| !v.is_null()) {
+            None => Ok(None),
+            Some(v) => v
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| (1..=Canvas::MAX_SIDE).contains(n))
+                .map(Some)
+                .ok_or_else(|| bad(cmd, format!("`{key}` must be a whole number from 1 to {}", Canvas::MAX_SIDE))),
+        }
+    };
+    match (side("width")?, side("height")?) {
+        (Some(w), Some(h)) => Ok(Some((w, h))),
+        (None, None) => Ok(None),
+        _ => Err(bad(cmd, "give `width` and `height` together")),
+    }
 }
 
 /// The `threshold` param as an alpha 0–255: a pixel at least this opaque comes in solid, a fainter
@@ -355,10 +382,23 @@ fn threshold_of(cmd: &str, p: &Value) -> Result<u8> {
 /// drawing comes in at its own size in art pixels, made smaller (keeping its shape) when that
 /// wouldn't fit the board. With `cut` above 0 the alpha is cut at it instead of feathered: a pixel
 /// that opaque comes in solid and a fainter one not at all, so the edges stay sharp pixel art.
-fn drawn_picture(doc: &figcraft_doc::Document, ids: &[NodeId], sprite: &Sprite, cut: u8) -> Option<Canvas> {
+///
+/// With `size` (G16.10) the drawing is made again at exactly that many art pixels, not fitted: it is
+/// drawn at least that large, straight from the vector, and averaged down to the size, so a shape
+/// pasted bigger or smaller stays crisp and never comes from pixels that were already scaled.
+fn drawn_picture(doc: &figcraft_doc::Document, ids: &[NodeId], sprite: &Sprite, cut: u8, size: Option<(u32, u32)>) -> Option<Canvas> {
     let b = ids.iter().filter_map(|id| figcraft_render::export_bounds(doc, *id)).reduce(|a, b| a.union(b))?;
     if !(b.width().is_finite() && b.height().is_finite()) || b.width() <= 0.0 || b.height() <= 0.0 {
         return None;
+    }
+    if let Some((tw, th)) = size {
+        let k = (f64::from(tw) / b.width()).max(f64::from(th) / b.height());
+        let pm = figcraft_render::render_area(doc, ids, b, k)?;
+        let mut px = average_down(&pm, tw, th, cut);
+        if cut > 0 {
+            snap_near_colours(&mut px);
+        }
+        return Canvas::from_pixels(tw, th, px);
     }
     let mut k = 1.0 / f64::from(sprite.scale.max(1));
     // Fitted to the board: a drawing wider or taller than the sprite comes in at the size that fits.
@@ -389,6 +429,40 @@ fn drawn_picture(doc: &figcraft_doc::Document, ids: &[NodeId], sprite: &Sprite, 
         snap_near_colours(&mut px);
     }
     Canvas::from_pixels(pm.width(), pm.height(), px)
+}
+
+/// `pm` brought to `tw` × `th` pixels: each new pixel is the average of the block of the drawing it
+/// covers (premultiplied, so a soft edge averages properly), then cut at `cut` like any paste. A
+/// drawing smaller than the target (the renderer stops at 64 times) takes the nearest pixel.
+fn average_down(pm: &figcraft_render::Pixmap, tw: u32, th: u32, cut: u8) -> Vec<Rgba> {
+    let (sw, sh) = (u64::from(pm.width()), u64::from(pm.height()));
+    let (tw64, th64) = (u64::from(tw), u64::from(th));
+    let src = pm.pixels();
+    let mut out = Vec::with_capacity(tw as usize * th as usize);
+    for y in 0..th64 {
+        let (y0, y1) = ((y * sh / th64).min(sh - 1), (((y + 1) * sh).div_ceil(th64)).clamp(1, sh));
+        for x in 0..tw64 {
+            let (x0, x1) = ((x * sw / tw64).min(sw - 1), (((x + 1) * sw).div_ceil(tw64)).clamp(1, sw));
+            let (mut r, mut g, mut b, mut a, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+            for sy in y0..y1.max(y0 + 1) {
+                for sx in x0..x1.max(x0 + 1) {
+                    if let Some(c) = src.get((sy * sw + sx) as usize) {
+                        (r, g, b, a, n) =
+                            (r + u64::from(c.red()), g + u64::from(c.green()), b + u64::from(c.blue()), a + u64::from(c.alpha()), n + 1);
+                    }
+                }
+            }
+            let n = n.max(1);
+            let a = (a + n / 2) / n;
+            let un = |c: u64| (((c + n / 2) / n) * 255 + a / 2).checked_div(a).map_or(0, |v| v.min(255) as u8);
+            out.push(match cut {
+                0 => [un(r), un(g), un(b), a.min(255) as u8],
+                _ if a >= u64::from(cut) => [un(r), un(g), un(b), 255],
+                _ => [0, 0, 0, 0],
+            });
+        }
+    }
+    out
 }
 
 /// Rounding where the drawing was anti-aliased leaves an edge pixel a shade off its own colour
@@ -424,14 +498,14 @@ fn snap_near_colours(px: &mut [Rgba]) {
 /// What Copy took, drawn as pixels (G16.8): the copied layers are put on the page, drawn, and taken
 /// straight back out, so vector work copied anywhere in the file can be pasted into a sprite and
 /// then edited pixel by pixel. One undo step, like any other paste.
-fn clipboard_picture(s: &mut Session, sprite: &Sprite, cut: u8) -> Result<Canvas> {
+fn clipboard_picture(s: &mut Session, sprite: &Sprite, cut: u8, size: Option<(u32, u32)>) -> Result<Canvas> {
     let cmd = "pixel.paste";
     if s.clipboard.nodes.is_empty() {
         return Err(bad(cmd, "nothing was copied to paste"));
     }
     let page = s.page()?;
     let ids = crate::cmd::edit::paste_into(s, page, None)?;
-    let picture = drawn_picture(s.doc()?, &ids, sprite, cut);
+    let picture = drawn_picture(s.doc()?, &ids, sprite, cut, size);
     let doc = s.doc_mut()?;
     for id in &ids {
         let _ = doc.remove(*id);
