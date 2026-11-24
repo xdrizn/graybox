@@ -3,6 +3,35 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G16.10 (2026-11-24): a pasted image or shape floats over the sprite and can be resized before
+  it lands (Adriel: "quando eu colar uma imagem/forma dentro de um frame de pixel art me permita
+  aumentar e diminuir o tamanho do objeto colado"). No upstream hook: it is all in our files.
+  - **Engine** (`cmd/pixel/edit.rs`): `pixel.paste` takes `width` + `height` (art pixels, 1 to
+    1024, together). A PNG is resized from the original with the nearest pixel
+    (`Canvas::scaled_nearest`); a copied layer is rendered again from the vector at least that large
+    and averaged down to the size (premultiplied), then the alpha is cut like any vector paste, so
+    it stays crisp and is never taken from scaled pixels. The renderer is untouched (it only scales
+    uniformly, so a stretched vector is drawn at the larger factor and averaged).
+  - **Box maths** (`crates/pixel/src/float.rs`, pure, tested): `resize` (handle `(hx, hy)`, drag in art
+    pixels, the opposite side stays, whole pixels, 1 to 1024, Shift locks to the picture's own
+    ratio led by the side dragged furthest; an edge handle scales the other axis about its middle) and
+    `moved`.
+  - **Editor** (`game/pixel/floating.rs`): the paste is one engine gesture held open
+    (`begin_interaction("Paste")`); each change cancels it and pastes again from the source (the
+    original PNG, or the copied layers), so what shows is the real art and Enter is one undo step
+    and Esc/Delete/Ctrl+Z (`cancel_interaction`) leave the art as it was. There was no floating
+    state in the Move tool to reuse (it moves the selection straight on the cel), so this is new.
+    Lands on: Enter, a press outside the box on the board or off the canvas, another tool, another
+    layer or frame, the colour picker opening, any pixel command (`close_open_gesture`), Done. Arrows
+    move it. If the gesture can't be opened it pastes at once as before. A paste that changes nothing
+    (pasted onto the same pixels) records no step.
+  - Differs from the request: an image that comes from outside the app (another program's clipboard)
+    is still not pasted into a sprite (it never was: it makes a layer on the page); an image layer
+    copied on the canvas is drawn again from its fill like any layer.
+  - Tests: `crates/pixel/src/float.rs` (snapping, limits, aspect lock, resampling from the source),
+    `pixel_tests.rs` (resize from the original, crisp vector, bad sizes), `game/pixel/tests.rs`
+    (floats, corner/inside/arrow drags, Shift, down-and-up, Enter = one step, Esc/Delete/Ctrl+Z, click
+    outside, tool, command, Done, vector).
 - G16.9 (2026-11-18): Adriel's pixel feedback after daily use, one commit per item (decision memo
   in the local `plan/2026-11-18-pixel-advisor-memo.md`).
   - **0. A canvas drag left open when a sprite is opened by double-click.** Confirmed with tests

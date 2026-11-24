@@ -19,6 +19,13 @@ const GRID_FROM: f32 = 6.0;
 /// Pixel mode's drawing over the canvas.
 pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) {
     settle(app);
+    // A press anywhere off the canvas (a panel) lands a floating paste (G16.10).
+    if app.pixel.float.is_some() {
+        let rect = app.canvas.rect;
+        if painter.ctx().input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p))) {
+            super::floating::commit(app);
+        }
+    }
     // A copy goes on the system clipboard too (as a picture other apps can paste).
     if let Some(c) = app.pixel.to_system.take() {
         crate::services::egui_copy_png(painter.ctx(), c.width(), c.height(), &c.to_bytes());
@@ -147,6 +154,7 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: figcraft_doc::NodeId
     super::slice::draw(app, painter, id, &d.sprite);
     super::edges::draw(app, painter, id, &d.sprite);
     super::title::draw(app, painter, id, &d.sprite);
+    super::floating::draw(app, painter, id, &d.sprite);
 }
 
 /// The onion skin (G16.4): the frame before (red) and after (blue), faint, under the one drawn on.
@@ -259,7 +267,10 @@ fn grid(app: &FigApp, painter: &egui::Painter, xf: Affine, w: f64, h: f64, zoom:
 fn brush_preview(app: &FigApp, painter: &egui::Painter, xf: Affine, d: &super::Decoded) {
     // A mirror axis, a board side or a new sprite being dragged have no footprint. A stroke or shape
     // in progress keeps its outline, so the pixel the pointer is on is always marked (G16.9).
-    if matches!(app.pixel.gesture, Some(Gesture::Axis(_) | Gesture::Board { .. } | Gesture::Cut { .. } | Gesture::NewSprite { .. })) {
+    if matches!(
+        app.pixel.gesture,
+        Some(Gesture::Axis(_) | Gesture::Board { .. } | Gesture::Cut { .. } | Gesture::NewSprite { .. } | Gesture::Float { .. })
+    ) {
         return;
     }
     let during = app.pixel.gesture.is_some();

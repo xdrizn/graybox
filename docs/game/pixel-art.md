@@ -14,6 +14,14 @@ Graybox desenha pixel art direto no canvas, para UI de jogo:
 - **Vetor virando pixel**: copie uma camada ou grupo no canvas (`Ctrl+C`), abra um sprite e cole
   (`Ctrl+V`): vira pixel na hora, no tamanho dele em pixels de arte, cabendo no quadro, com a borda
   cortada (sem franja transparente) e pronta para editar pixel a pixel.
+- **Colar flutuante**: o que você cola num sprite (pixels copiados ou um vetor copiado) aparece
+  flutuando, com uma caixa e 8 alças. Arraste uma alça para aumentar ou diminuir (o tamanho encaixa
+  em pixels de arte inteiros e um rótulo mostra "L × A px"); `Shift` mantém as proporções da imagem;
+  arrastar por dentro move; as setas movem 1 pixel (`Shift`: 10). `Enter`, um clique fora da caixa,
+  trocar de ferramenta ou qualquer outro comando fixa a colagem no sprite, num único `Ctrl+Z`. `Esc`,
+  `Delete` ou `Ctrl+Z` cancelam e deixam a arte como estava. A colagem sempre é refeita a partir do
+  original: uma imagem usa o pixel mais próximo (quadrados nítidos) e um vetor é desenhado de novo no
+  tamanho novo, então diminuir e voltar a aumentar não estraga nada.
 - **Painel com o sprite aberto**: a seção Fill vira as duas cores do desenho (não "image 100%"), e
   **Selected colors** (as cores da arte) fica entre Fill e Stroke. O conta-gotas pega cor de
   qualquer ponto do canvas, não só de dentro do quadro.
@@ -162,8 +170,17 @@ with **Done**, `Esc` or `Enter`.
   transparent fringe round the shape, and every pixel can then be edited like any other. The pasted
   pixels arrive selected with the Move tool, ready to be put where they belong. The vector itself
   stays on the page. By command: `pixel.paste {id, source}` for a layer in the file, or
-  `pixel.paste {id, clipboard: true}`; `threshold` (0–100 %) changes where the alpha is cut, and 0
+  `pixel.paste {id, clipboard: true}`; `width` and `height` (art pixels, together) bring it to that size; `threshold` (0–100 %) changes where the alpha is cut, and 0
   keeps it as drawn.
+- **Floating paste** (G16.10): what is pasted into a sprite (copied pixels or a copied vector) floats
+  over it with a box and eight handles, as in Aseprite. Drag a handle to resize it (the size snaps to
+  whole art pixels, with a "W × H px" label while it changes); `Shift` keeps the picture's own
+  proportions; dragging inside moves it; the arrows move it a pixel (`Shift`: ten). `Enter`, a click
+  outside the box, picking another tool or any other command lands it on the cel in one undo step;
+  `Esc`, `Delete` or `Ctrl+Z` take it back and leave the art as it was. It is always made again from
+  the original, never from pixels already scaled: a picture takes the nearest pixel (flat squares), a
+  vector is drawn again at the new size, so going down and back up loses nothing. The paste is one
+  engine gesture held open (the same `pixel.paste`, which now takes `width` and `height`).
 - **Colour swap**: in Selected colors, click a colour and change it in the picker: the art follows at once while you drag, and the whole drag is one `Ctrl+Z`. There is no Replace button. **Palette swap**: tick **As a new variant** before changing it (the art stays as it is), then **Create variant** makes a new variant
   ("Palette=Red") with the colours swapped.
 

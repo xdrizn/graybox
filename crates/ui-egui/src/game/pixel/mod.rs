@@ -19,6 +19,7 @@ pub(crate) mod colors;
 mod draw;
 mod edges;
 mod export;
+mod floating;
 mod input;
 pub(crate) mod panel;
 mod pill;
@@ -154,6 +155,9 @@ pub(crate) enum Gesture {
     /// Dragging a 9-slice cut's tab (G16.9): which cut (0 top, 1 right, 2 bottom, 3 left) and where the
     /// pointer is on screen.
     Cut { side: usize, to: Pos2 },
+    /// Dragging the floating paste (G16.10): the handle (None: the whole box moves), the box when the
+    /// drag began and the art point (fractional) the pointer pressed on.
+    Float { handle: Option<(i8, i8)>, start: figcraft_pixel::float::Placed, from: (f64, f64) },
 }
 
 /// The sprite being edited, decoded: the current layer's cel and what lies below and above it.
@@ -238,6 +242,8 @@ pub struct Editor {
     pub(crate) to_system: Option<Canvas>,
     /// This frame pasted with the V key (the paste event a browser sends with it is then not a second paste).
     pub(crate) pasted: bool,
+    /// The paste floating over the sprite until it is stamped or taken back (G16.10).
+    pub(crate) float: Option<floating::Floating>,
     /// Alt + scroll is sizing the brush (G16.9): the brush footprint stays shown, not the
     /// eyedropper's, until Alt is let go; and the part of a notch not yet a whole size step.
     pub(crate) alt_sizing: bool,
@@ -303,6 +309,7 @@ impl Default for Editor {
             clip_layers: 0,
             to_system: None,
             pasted: false,
+            float: None,
             alt_sizing: false,
             wheel_acc: 0.0,
             cut: false,
@@ -369,6 +376,7 @@ pub(crate) fn enter(app: &mut FigApp, id: NodeId) {
         return;
     };
     let same = app.pixel.mode == Mode::Edit(id);
+    floating::commit(app);
     app.pixel.mode = Mode::Edit(id);
     app.pixel.gesture = None;
     end_canvas_press(app);
@@ -423,6 +431,8 @@ pub(crate) fn enter_from_switcher(app: &mut FigApp) {
 
 /// Pixel mode off (back to Design).
 pub(crate) fn leave(app: &mut FigApp) {
+    // A picture still floating lands first (G16.10).
+    floating::commit(app);
     // Leaving changes nothing in the document; it only remembers the floor (G16.9).
     if let (Mode::Edit(id), Some(f)) = (app.pixel.mode, app.pixel.floor.take())
         && f.id == id
@@ -471,6 +481,8 @@ pub(crate) fn settle(app: &mut FigApp) {
             leave(app);
             return;
         }
+        // Another tool, layer or frame, or the colour picker, lands a floating paste (G16.10).
+        floating::settle(app);
         // Colours taken from a style follow it (G16.6).
         colors::follow_links(app);
         // Another layer selected (Layers panel, select all, undo): another sprite is edited in

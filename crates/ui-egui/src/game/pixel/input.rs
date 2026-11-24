@@ -152,6 +152,11 @@ fn edit(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2, id: f
         app.pixel.hover = None;
         return false;
     }
+    // A picture floating after a paste (G16.10) takes the pointer on its box and handles; a press
+    // outside lands it.
+    if app.ui.picker.is_none() && super::floating::pointer(app, ui, resp, pos, id, &d.sprite, pressed, down) {
+        return true;
+    }
     // The 9-slice cuts' tabs (G16.9) sit outside the board and come before its sides.
     if app.ui.picker.is_none() && super::slice::pointer(app, ui, resp, pos, id, &d.sprite, pressed, down) {
         return true;
@@ -264,7 +269,7 @@ fn edit(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2, id: f
                 }
             }
         }
-        Some(Gesture::NewSprite { .. } | Gesture::Board { .. } | Gesture::Cut { .. }) | None => {}
+        Some(Gesture::NewSprite { .. } | Gesture::Board { .. } | Gesture::Cut { .. } | Gesture::Float { .. }) | None => {}
     }
     resp.hovered() || app.pixel.gesture.is_some()
 }
@@ -397,6 +402,8 @@ fn ink_params(app: &FigApp, p: &mut Value, secondary: bool, erase: bool) {
 /// Finishes a gesture of the canvas tools that is still open, so the pixel command that follows is
 /// its own undo step (an open gesture holds the history back: G16.9).
 fn close_open_gesture(app: &mut FigApp) {
+    // A floating paste lands before another command runs (G16.10).
+    super::floating::commit(app);
     let _ = app.session.commit_interaction();
 }
 
@@ -477,6 +484,17 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     // Esc with a colour picker open closes the picker only.
     if *key == Key::Escape && crate::colorpicker::close_if_open(app) {
         return true;
+    }
+    // A floating paste (G16.10): Enter lands it; Esc, Delete and Ctrl+Z take it back; the arrows
+    // move it. Held keys other than the arrows are not repeated into the next thing.
+    if editing && super::floating::active(app) {
+        let arrow = matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown);
+        if (!*repeat || arrow) && super::floating::key(app, *key, *modifiers) {
+            return true;
+        }
+        if *repeat && !arrow {
+            return true;
+        }
     }
     // Ctrl+Z inside the sprite takes back its own steps and stops at the door (G16.9). It repeats
     // while held, like the app's.
@@ -560,6 +578,11 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
 /// tells why nothing changed. It never undoes a step made before the sprite was opened, and
 /// never leaves Pixel mode.
 fn undo(app: &mut FigApp) {
+    // A floating paste is not a step yet: Ctrl+Z takes it back (G16.10).
+    if super::floating::active(app) {
+        super::floating::cancel(app);
+        return;
+    }
     if app.pixel.gesture.take().is_some() {
         return;
     }
@@ -592,6 +615,10 @@ fn selection(app: &mut FigApp) -> Option<figcraft_pixel::Mask> {
 /// Cmd/Ctrl with `key` while a sprite is edited: select all, deselect, invert, copy, cut and
 /// paste work on its pixels. True when it was one of those.
 fn command_key(app: &mut FigApp, key: Key, shift: bool) -> bool {
+    // A floating paste lands before these act on the sprite (G16.10); a paste starts a new one.
+    if matches!(key, Key::A | Key::D | Key::I | Key::C | Key::X) && !(key == Key::X && app.pixel.cut) {
+        super::floating::commit(app);
+    }
     match key {
         Key::A if !shift => on_cel(app, "pixel.select", json!({"kind": "all"})),
         Key::D if !shift => on_cel(app, "pixel.select", json!({"kind": "none"})),
@@ -607,15 +634,23 @@ fn command_key(app: &mut FigApp, key: Key, shift: bool) -> bool {
             }
         }
         Key::V if !shift => {
+            // The paste floats over the sprite, to resize and place before it lands (G16.10); where
+            // that can't be, it is stamped at once as before.
             match app.pixel.clipboard.clone() {
                 Some((picture, x, y)) => {
                     let Some(png) = picture.to_png() else { return true };
                     let png = base64::engine::general_purpose::STANDARD.encode(png);
-                    on_cel(app, "pixel.paste", json!({"png": png, "x": x, "y": y}));
+                    if !super::floating::start(app, super::floating::Source::Png(png.clone()), x, y) {
+                        on_cel(app, "pixel.paste", json!({"png": png, "x": x, "y": y}));
+                    }
                 }
                 // Layers copied on the canvas (a vector, a group, anything drawn) come in as
                 // pixels, at their own size in art pixels, fitted to the board (G16.8).
-                None if super::copied_layers(app) > 0 => on_cel(app, "pixel.paste", json!({"clipboard": true})),
+                None if super::copied_layers(app) > 0 => {
+                    if !super::floating::start(app, super::floating::Source::Layers, 0, 0) {
+                        on_cel(app, "pixel.paste", json!({"clipboard": true}));
+                    }
+                }
                 None => return false,
             }
             app.pixel.pasted = true;

@@ -315,9 +315,13 @@ fn copy_and_paste_events_copy_and_paste_pixels_once() {
     u.frame(vec![]);
     u.frame(vec![Event::Copy]);
     assert!(u.app.pixel.clipboard.is_some());
+    // Pasting over itself changes nothing and so is no step: take the pixel away first.
+    u.app.session.execute("pixel.clear", &json!({"id": id})).unwrap();
     let before = undo_labels(&u).len();
     let v = Event::Key { key: Key::V, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
     u.frame(vec![v, Event::Paste(String::new())]);
+    assert!(super::floating::active(&u.app), "the paste floats first");
+    key(&mut u, Key::Enter, false);
     assert_eq!(undo_labels(&u).len(), before + 1, "the key and the browser's paste event paste once");
     assert_eq!(u.app.pixel.tool, Tool::Move, "the paste is ready to move");
     u.frame(vec![Event::Cut]);
@@ -345,6 +349,7 @@ fn an_image_paste_after_copying_pixels_pastes_them_into_the_sprite_not_onto_the_
     let before = undo_labels(&u).len();
     u.frame(vec![Event::PasteImage(std::sync::Arc::default())]);
     assert_eq!(u.app.session.doc().unwrap().nodes().count(), layers, "no new image layer");
+    key(&mut u, Key::Enter, false);
     assert_eq!(undo_labels(&u).len(), before + 1, "one paste into the sprite");
     assert!(selected(&mut u, id).is_some(), "the pasted pixels are selected");
 }
@@ -906,6 +911,8 @@ fn a_copied_vector_pastes_into_the_sprite_as_pixels() {
     let before = undo_labels(&u).len();
     let v = Event::Key { key: Key::V, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
     u.frame(vec![v]);
+    assert!(super::floating::active(&u.app), "it floats until it lands");
+    key(&mut u, Key::Enter, false);
     assert_eq!(undo_labels(&u).len(), before + 1, "one undo step");
     assert_eq!(pixel(&mut u, id, 0, 0).as_deref(), Some("#00ff00"), "32 page units at scale 8: 4 art pixels");
     assert_eq!(pixel(&mut u, id, 3, 3).as_deref(), Some("#00ff00"));
@@ -1630,4 +1637,251 @@ fn an_auto_layout_frame_shows_how_to_get_a_9_slice() {
         figcraft_pixel::store::is_pixel(&u.app.session.doc().unwrap().node(figcraft_doc::NodeId(f)).unwrap().plugin_data),
         "the frame took the sprite"
     );
+}
+
+// G16.10: a paste floats over the sprite and can be resized before it lands.
+
+/// A 6 × 6 block (the left half red, the right half blue) copied, cleared and pasted back with Ctrl+V:
+/// floating, not yet landed. With the number of undo steps before the paste.
+fn floating_block() -> (Ui, u64, usize) {
+    let (mut u, id) = editing();
+    for y in 0..6 {
+        for x in 0..6 {
+            let color = if x < 3 { "#ff0000" } else { "#0000ff" };
+            u.app.session.execute("pixel.stroke", &json!({"id": id, "points": [[x, y]], "color": color})).unwrap();
+        }
+    }
+    u.app.session.execute("pixel.select", &json!({"id": id, "kind": "rect", "from": [0, 0], "to": [5, 5]})).unwrap();
+    u.frame(vec![]);
+    u.frame(vec![Event::Copy]);
+    u.app.session.execute("pixel.clear", &json!({"id": id})).unwrap();
+    u.frame(vec![]);
+    let before = undo_labels(&u).len();
+    let v = Event::Key { key: Key::V, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    u.frame(vec![v]);
+    (u, id, before)
+}
+
+/// The art pixels `0..w` × `0..h` as letters: `r` red, `b` blue, `g` green, `.` empty, `?` any other.
+fn grid(u: &mut Ui, id: u64, w: i64, h: i64) -> Vec<String> {
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| match pixel(u, id, x, y).as_deref() {
+                    None => '.',
+                    Some("#ff0000") => 'r',
+                    Some("#0000ff") => 'b',
+                    Some("#00ff00") => 'g',
+                    Some(_) => '?',
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn handle(u: &Ui, id: u64, h: (i8, i8)) -> Pos2 {
+    let node = u.app.session.doc().unwrap().node(figcraft_doc::NodeId(id)).unwrap().clone();
+    let sprite = store::load(&node.plugin_data).unwrap();
+    super::floating::handle_point(&u.app, figcraft_doc::NodeId(id), &sprite, h).unwrap()
+}
+
+/// Presses at `a`, drags to `b` in steps and lets go, with Shift held when asked (held a frame early).
+fn drag_by(u: &mut Ui, a: Pos2, b: Pos2, shift: bool) {
+    let m = if shift { Modifiers::SHIFT } else { Modifiers::NONE };
+    u.frame_with(vec![Event::PointerMoved(a)], m);
+    u.frame_with(vec![Event::PointerMoved(a), Event::PointerButton { pos: a, button: PointerButton::Primary, pressed: true, modifiers: m }], m);
+    for i in 1..=4 {
+        u.frame_with(vec![Event::PointerMoved(a + (b - a) * (i as f32 / 4.0))], m);
+    }
+    u.frame_with(vec![Event::PointerButton { pos: b, button: PointerButton::Primary, pressed: false, modifiers: m }], m);
+    u.frame_with(vec![], m);
+}
+
+/// Presses `k` with `m` held, in its own frames.
+fn key_with(u: &mut Ui, k: Key, m: Modifiers) {
+    u.frame_with(vec![Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m }], m);
+    u.frame_with(vec![Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: m }], m);
+}
+
+fn placed(u: &Ui) -> Option<(i64, i64, u32, u32)> {
+    super::floating::placed(&u.app).map(|p| (p.x, p.y, p.w, p.h))
+}
+
+const BLOCK: [&str; 6] = ["rrrbbb"; 6];
+
+#[test]
+fn a_paste_floats_over_the_sprite_and_lands_with_enter_in_one_undo_step() {
+    let (mut u, id, before) = floating_block();
+    assert_eq!(placed(&u), Some((0, 0, 6, 6)), "a box the size of the picture, where it was copied from");
+    assert_eq!(u.app.pixel.tool, Tool::Move);
+    assert_eq!(grid(&mut u, id, 6, 6), BLOCK, "it shows on the sprite while it floats");
+    assert_eq!(undo_labels(&u).len(), before, "nothing is a step yet");
+    key(&mut u, Key::Enter, false);
+    assert!(!super::floating::active(&u.app), "Enter lands it");
+    assert_eq!(u.app.pixel.mode, Mode::Edit(figcraft_doc::NodeId(id)), "and does not leave Pixel mode");
+    assert_eq!(undo_labels(&u).len(), before + 1, "one undo step");
+    assert_eq!(grid(&mut u, id, 6, 6), BLOCK);
+    assert!(selected(&mut u, id).is_some(), "the landed pixels are selected, as before");
+    key_with(&mut u, Key::Z, Modifiers::COMMAND);
+    assert_eq!(grid(&mut u, id, 6, 6), ["......"; 6], "that one step takes it all back");
+}
+
+#[test]
+fn dragging_a_corner_resizes_from_the_original_in_whole_art_pixels() {
+    let (mut u, id, before) = floating_block();
+    let px = art_px(&u, id);
+    let corner = handle(&u, id, (1, 1));
+    // Two pixels out and a bit: it snaps to whole art pixels (8 × 8).
+    drag_by(&mut u, corner, corner + egui::vec2(2.2 * px, 1.8 * px), false);
+    assert_eq!(placed(&u), Some((0, 0, 8, 8)));
+    let g = grid(&mut u, id, 10, 10);
+    assert_eq!(g[0], "rrrrbbbb..", "every source pixel is a flat block: nearest pixel, nothing blended");
+    assert_eq!(g[7], "rrrrbbbb..");
+    assert_eq!(g[8], "..........");
+    assert_eq!(undo_labels(&u).len(), before, "resizing is still not a step");
+    // Down to 2 × 2 and back up: always from the original, so nothing is lost.
+    let corner = handle(&u, id, (1, 1));
+    drag_by(&mut u, corner, corner - egui::vec2(6.0 * px, 6.0 * px), false);
+    assert_eq!(placed(&u), Some((0, 0, 2, 2)));
+    let corner = handle(&u, id, (1, 1));
+    drag_by(&mut u, corner, corner + egui::vec2(4.0 * px, 4.0 * px), false);
+    assert_eq!(placed(&u), Some((0, 0, 6, 6)));
+    let back = grid(&mut u, id, 7, 7);
+    assert_eq!(back.iter().map(|r| r[..6].to_string()).take(6).collect::<Vec<_>>(), BLOCK, "down and back up is exactly the original");
+    assert_eq!(back[6], ".......", "and the smaller sizes left nothing behind");
+    key(&mut u, Key::Enter, false);
+    assert_eq!(undo_labels(&u).len(), before + 1, "however long it was resized, landing is one step");
+}
+
+#[test]
+fn dragging_inside_moves_and_the_top_left_handle_keeps_the_opposite_corner_in_place() {
+    let (mut u, id, _) = floating_block();
+    let px = art_px(&u, id);
+    let inside = at_board(&u, id, 3.0, 3.0);
+    drag_by(&mut u, inside, inside + egui::vec2(3.0 * px, 3.0 * px), false);
+    assert_eq!(placed(&u), Some((3, 3, 6, 6)), "dragging inside moves it in whole pixels");
+    let top_left = handle(&u, id, (-1, -1));
+    drag_by(&mut u, top_left, top_left - egui::vec2(2.0 * px, 2.0 * px), false);
+    assert_eq!(placed(&u), Some((1, 1, 8, 8)), "the bottom right stays at 9, 9");
+}
+
+#[test]
+fn shift_keeps_the_proportions() {
+    let (mut u, id, _) = floating_block();
+    let px = art_px(&u, id);
+    // The right side alone stretches the width.
+    let side = handle(&u, id, (1, 0));
+    drag_by(&mut u, side, side + egui::vec2(2.0 * px, 0.0), false);
+    assert_eq!(placed(&u), Some((0, 0, 8, 6)));
+    // With Shift the height follows (the picture is 6 × 6, so it is square again).
+    let side = handle(&u, id, (1, 0));
+    drag_by(&mut u, side, side + egui::vec2(2.0 * px, 0.0), true);
+    let p = placed(&u).unwrap();
+    assert_eq!((p.2, p.3), (10, 10), "Shift restores the picture's own proportions: {p:?}");
+}
+
+#[test]
+fn escape_delete_and_ctrl_z_take_the_paste_back_and_leave_the_art_as_it_was() {
+    for how in 0..3 {
+        let (mut u, id, before) = floating_block();
+        let px = art_px(&u, id);
+        let corner = handle(&u, id, (1, 1));
+        drag_by(&mut u, corner, corner + egui::vec2(3.0 * px, 3.0 * px), false);
+        assert_eq!(placed(&u), Some((0, 0, 9, 9)));
+        match how {
+            0 => key(&mut u, Key::Escape, false),
+            1 => key(&mut u, Key::Delete, false),
+            _ => key_with(&mut u, Key::Z, Modifiers::COMMAND),
+        }
+        assert!(!super::floating::active(&u.app), "{how}: cancelled");
+        assert_eq!(grid(&mut u, id, 10, 10), vec![".........."; 10], "{how}: the art is as it was before the paste");
+        assert_eq!(undo_labels(&u).len(), before, "{how}: no step was left behind");
+        assert_eq!(u.app.pixel.mode, Mode::Edit(figcraft_doc::NodeId(id)), "{how}: still in Pixel mode");
+    }
+}
+
+#[test]
+fn a_click_outside_the_box_another_tool_or_another_command_lands_the_paste() {
+    // A click outside: it lands, and is not also a stroke.
+    let (mut u, id, before) = floating_block();
+    let outside = at_board(&u, id, 12.0, 12.0);
+    press(&mut u, outside, PointerButton::Primary, true);
+    press(&mut u, outside, PointerButton::Primary, false);
+    assert!(!super::floating::active(&u.app));
+    assert_eq!(undo_labels(&u).len(), before + 1, "one step: the paste, not a stroke as well");
+    assert_eq!(pixel(&mut u, id, 12, 12), None);
+    assert_eq!(grid(&mut u, id, 6, 6), BLOCK);
+    // Another tool.
+    let (mut u, id, before) = floating_block();
+    u.app.pixel.tool = Tool::Pencil;
+    u.frame(vec![]);
+    assert!(!super::floating::active(&u.app), "picking a tool lands it");
+    assert_eq!(undo_labels(&u).len(), before + 1);
+    assert_eq!(grid(&mut u, id, 6, 6), BLOCK);
+    // Another command on the sprite: select all.
+    let (mut u, _, before) = floating_block();
+    key_with(&mut u, Key::A, Modifiers::COMMAND);
+    assert!(!super::floating::active(&u.app));
+    assert_eq!(undo_labels(&u).len(), before + 1, "the paste lands as its own step");
+    // Leaving Pixel mode lands it too.
+    let (mut u, id, before) = floating_block();
+    super::leave(&mut u.app);
+    assert_eq!(undo_labels(&u).len(), before + 1);
+    assert_eq!(grid(&mut u, id, 6, 6), BLOCK);
+}
+
+#[test]
+fn the_arrows_move_the_floating_paste_a_pixel_and_shift_ten() {
+    let (mut u, id, _) = floating_block();
+    key(&mut u, Key::ArrowRight, false);
+    key(&mut u, Key::ArrowDown, false);
+    assert_eq!(placed(&u), Some((1, 1, 6, 6)));
+    key_with(&mut u, Key::ArrowLeft, Modifiers::SHIFT);
+    assert_eq!(placed(&u), Some((-9, 1, 6, 6)), "it may hang over the edge; the overhang is cut when it lands");
+    key(&mut u, Key::Escape, false);
+    assert_eq!(grid(&mut u, id, 3, 3), vec!["..."; 3]);
+}
+
+#[test]
+fn a_pasted_vector_is_drawn_again_at_each_size_so_it_stays_crisp() {
+    let (mut u, id) = editing();
+    // A 48 × 48 red circle on the page (6 art pixels at scale 8), copied.
+    let round = u.app.session.execute("shape.ellipse", &json!({"x": 400, "y": 0, "width": 48, "height": 48})).unwrap()["id"].as_u64().unwrap();
+    u.app.session.execute("node.set", &json!({"ids": [round], "props": {"fill": "#ff0000"}})).unwrap();
+    u.app.session.execute("edit.copy", &json!({"ids": [round]})).unwrap();
+    u.app.run("pixel.mode", json!({"id": id}));
+    for _ in 0..2 {
+        u.frame(vec![]);
+    }
+    let before = undo_labels(&u).len();
+    let v = Event::Key { key: Key::V, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    u.frame(vec![v]);
+    assert_eq!(placed(&u), Some((0, 0, 6, 6)), "its own size in art pixels");
+    let painted = |u: &mut Ui| -> Vec<String> {
+        let rows = u.app.session.execute("pixel.get", &json!({"id": id, "pixels": true, "frame": 0})).unwrap()["pictures"][0]["rows"].clone();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r.as_array().unwrap())
+            .filter_map(|c| c.as_str())
+            .filter(|c| *c != ".")
+            .map(str::to_string)
+            .collect()
+    };
+    let small = painted(&mut u).len();
+    let px = art_px(&u, id);
+    for grow in [4.0, 2.0] {
+        let corner = handle(&u, id, (1, 1));
+        drag_by(&mut u, corner, corner + egui::vec2(grow * px, grow * px), false);
+        let p = painted(&mut u);
+        assert!(p.len() > small, "bigger, there is more of the circle: {} then {}", small, p.len());
+        assert!(p.iter().all(|c| c == "#ff0000"), "drawn again from the vector: one flat colour, no soft edge");
+    }
+    // Back to the first size: the very same pixels, drawn from the vector, not scaled back down.
+    let corner = handle(&u, id, (1, 1));
+    drag_by(&mut u, corner, corner - egui::vec2(6.0 * px, 6.0 * px), false);
+    assert_eq!(placed(&u), Some((0, 0, 6, 6)));
+    assert_eq!(painted(&mut u).len(), small);
+    key(&mut u, Key::Enter, false);
+    assert_eq!(undo_labels(&u).len(), before + 1);
 }
