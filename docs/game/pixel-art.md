@@ -22,6 +22,12 @@ Graybox desenha pixel art direto no canvas, para UI de jogo:
   `Delete` ou `Ctrl+Z` cancelam e deixam a arte como estava. A colagem sempre é refeita a partir do
   original: uma imagem usa o pixel mais próximo (quadrados nítidos) e um vetor é desenhado de novo no
   tamanho novo, então diminuir e voltar a aumentar não estraga nada.
+  Uma imagem copiada em **outro programa** (imagem do navegador, print de tela, cópia do
+  Photoshop; PNG com transparência vale) também entra assim no sprite aberto, no meio da prancha, e
+  não vira camada na página. Se for maior que a prancha, começa do maior tamanho que cabe, com a
+  proporção mantida; a imagem original continua sendo a fonte ao redimensionar (acima de 1024 px de
+  lado ela é primeiro reduzida a 1024, o máximo que um sprite guarda). Área de transferência vazia ou
+  ilegível: não acontece nada. Fora do modo Pixel, nada muda.
 - **Painel com o sprite aberto**: a seção Fill vira as duas cores do desenho (não "image 100%"), e
   **Selected colors** (as cores da arte) fica entre Fill e Stroke. O conta-gotas pega cor de
   qualquer ponto do canvas, não só de dentro do quadro.
@@ -181,6 +187,17 @@ with **Done**, `Esc` or `Enter`.
   the original, never from pixels already scaled: a picture takes the nearest pixel (flat squares), a
   vector is drawn again at the new size, so going down and back up loses nothing. The paste is one
   engine gesture held open (the same `pixel.paste`, which now takes `width` and `height`).
+  A picture copied in **another program** (a browser image, a screenshot, a Photoshop copy; PNG
+  with alpha included) pastes into the open sprite the same way instead of making a layer on the
+  page. It is read through the app's clipboard services (`clipboard_get_png`, else
+  `clipboard_get_image`), so the desktop and the wasm build behave alike. It starts centred on the
+  board, at its own size or, when bigger, the largest size that fits with its proportions kept
+  (`float::start_on_board`); the clipboard's picture stays the source of every later size, only a
+  side over 1024 is first brought down to 1024 (smooth), the most `pixel.paste` takes. A picture the
+  editor itself put on the clipboard (a `Ctrl+C` of pixels) is recognised, with the clipboard's
+  rounding allowed, and pastes where it was copied from; one copied afterwards elsewhere wins over
+  pixels copied earlier. An empty, unreadable or too big (over 100 M pixels) clipboard picture pastes
+  nothing. Outside Pixel mode the app's own paste is unchanged.
 - **Colour swap**: in Selected colors, click a colour and change it in the picker: the art follows at once while you drag, and the whole drag is one `Ctrl+Z`. There is no Replace button. **Palette swap**: tick **As a new variant** before changing it (the art stays as it is), then **Create variant** makes a new variant
   ("Palette=Red") with the colours swapped.
 

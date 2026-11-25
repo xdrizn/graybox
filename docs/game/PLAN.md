@@ -249,7 +249,8 @@ Pixel layers edited in place in a Pixel mode, Aseprite-style standard tools, sma
   sprite floats with a box and eight handles before it lands. Drag a handle to resize (whole art
   pixels, size label, Shift keeps the proportions), drag inside to move; Enter, a click outside or
   another tool lands it in one undo step; Esc, Delete or Ctrl+Z take it back. Always made again from
-  the original (nearest pixel for a picture, the vector drawn again), so it never degrades.
+  the original (nearest pixel for a picture, the vector drawn again), so it never degrades. A
+  picture copied in another program (browser, screenshot, Photoshop) floats the same way (2026-11-25).
 
 ### G17 — 3D rotation of frames (owner's request, 2026-11-13)
 Spec: [`specs/2026-11-13-frames-3d-design.md`](specs/2026-11-13-frames-3d-design.md). Diegetic, tilted HUD

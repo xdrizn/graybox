@@ -594,10 +594,11 @@ fn undo(app: &mut FigApp) {
 }
 
 /// The clipboard holds only a picture (as it does after copying pixels on the desktop, where Cmd/
-/// Ctrl+V then comes as an image paste and not as a key): while a sprite is edited, the copied
-/// pixels go into it, not onto the page as a new layer. What is left for the app's own paste.
+/// Ctrl+V then comes as an image paste and not as a key): while a sprite is edited, the picture
+/// goes into it, not onto the page as a new layer. That is the copied pixels, or a picture copied in
+/// another program (G16.10); with nothing readable there nothing is pasted at all.
 pub(crate) fn paste_events(app: &mut FigApp, paste: crate::shortcuts::PasteEvents) -> crate::shortcuts::PasteEvents {
-    if !paste.image || !matches!(app.pixel.mode, Mode::Edit(_)) || app.pixel.clipboard.is_none() {
+    if !paste.image || !matches!(app.pixel.mode, Mode::Edit(_)) {
         return paste;
     }
     if !app.pixel.pasted {
@@ -636,8 +637,16 @@ fn command_key(app: &mut FigApp, key: Key, shift: bool) -> bool {
         Key::V if !shift => {
             // The paste floats over the sprite, to resize and place before it lands (G16.10); where
             // that can't be, it is stamped at once as before.
-            match app.pixel.clipboard.clone() {
-                Some((picture, x, y)) => {
+            // A picture copied in another program is newer than ours when it is not the one the
+            // editor put on the clipboard itself (G16.10).
+            let outside = super::outside::read(app).filter(|o| !o.ours);
+            match (outside, app.pixel.clipboard.clone()) {
+                (Some(o), _) => {
+                    if !super::floating::start_outside(app, o.png.clone()) {
+                        on_cel(app, "pixel.paste", json!({"png": o.png, "x": 0, "y": 0}));
+                    }
+                }
+                (None, Some((picture, x, y))) => {
                     let Some(png) = picture.to_png() else { return true };
                     let png = base64::engine::general_purpose::STANDARD.encode(png);
                     if !super::floating::start(app, super::floating::Source::Png(png.clone()), x, y) {
@@ -646,12 +655,12 @@ fn command_key(app: &mut FigApp, key: Key, shift: bool) -> bool {
                 }
                 // Layers copied on the canvas (a vector, a group, anything drawn) come in as
                 // pixels, at their own size in art pixels, fitted to the board (G16.8).
-                None if super::copied_layers(app) > 0 => {
+                (None, None) if super::copied_layers(app) > 0 => {
                     if !super::floating::start(app, super::floating::Source::Layers, 0, 0) {
                         on_cel(app, "pixel.paste", json!({"clipboard": true}));
                     }
                 }
-                None => return false,
+                (None, None) => return false,
             }
             app.pixel.pasted = true;
             // The pasted pixels are selected: the Move tool takes them where they should go.

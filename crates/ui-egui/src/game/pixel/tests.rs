@@ -1885,3 +1885,157 @@ fn a_pasted_vector_is_drawn_again_at_each_size_so_it_stays_crisp() {
     key(&mut u, Key::Enter, false);
     assert_eq!(undo_labels(&u).len(), before + 1);
 }
+
+// A picture copied in another program pastes into the open sprite as the floating paste (G16.10).
+
+/// What the system clipboard holds in these tests: an encoded picture and/or raw RGBA.
+#[derive(Default, Clone)]
+struct Held {
+    png: Option<Vec<u8>>,
+    raw: Option<(u32, u32, Vec<u8>)>,
+}
+
+struct Desktop(std::rc::Rc<std::cell::RefCell<Held>>);
+
+impl crate::Services for Desktop {
+    fn clipboard_get_png(&mut self) -> Option<Vec<u8>> {
+        self.0.borrow().png.clone()
+    }
+    fn clipboard_get_image(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        self.0.borrow().raw.clone()
+    }
+}
+
+/// The sprite editor with `held` on the system clipboard; the handle changes what it holds.
+fn editing_with_clipboard(held: Held) -> (Ui, u64, std::rc::Rc<std::cell::RefCell<Held>>) {
+    let (mut u, id) = editing();
+    let clip = std::rc::Rc::new(std::cell::RefCell::new(held));
+    u.app.services = Box::new(Desktop(clip.clone()));
+    (u, id, clip)
+}
+
+/// A `w` × `h` picture of one colour with the top left pixel clear, as PNG bytes.
+fn png_of(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba(rgba));
+    img.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+fn paste_image(u: &mut Ui) {
+    u.frame(vec![Event::PasteImage(std::sync::Arc::default())]);
+}
+
+fn layer_count(u: &Ui) -> usize {
+    u.app.session.doc().unwrap().nodes().count()
+}
+
+#[test]
+fn a_picture_from_another_program_floats_in_the_middle_of_the_sprite_and_lands_in_one_undo_step() {
+    // 4 × 2, red, the top left pixel clear (a PNG with alpha), on a 16 × 16 board.
+    let (mut u, id, _) = editing_with_clipboard(Held { png: Some(png_of(4, 2, [255, 0, 0, 255])), raw: None });
+    let (layers, before) = (layer_count(&u), undo_labels(&u).len());
+    paste_image(&mut u);
+    assert!(super::floating::active(&u.app), "it floats first");
+    assert_eq!(layer_count(&u), layers, "not a new layer on the page");
+    assert_eq!(super::floating::placed(&u.app).map(|p| (p.x, p.y, p.w, p.h)), Some((6, 7, 4, 2)), "its own size, centred");
+    assert_eq!(pixel(&mut u, id, 6, 7), None, "the clear pixel stays clear");
+    assert_eq!(pixel(&mut u, id, 7, 7).as_deref(), Some("#ff0000"));
+    key(&mut u, Key::Enter, false);
+    assert!(!super::floating::active(&u.app));
+    assert_eq!(undo_labels(&u).len(), before + 1, "one undo step");
+    assert_eq!(pixel(&mut u, id, 9, 8).as_deref(), Some("#ff0000"));
+    assert_eq!(layer_count(&u), layers);
+}
+
+#[test]
+fn raw_clipboard_pixels_work_where_the_platform_has_no_png() {
+    let (mut u, id, _) = editing_with_clipboard(Held { png: None, raw: Some((2, 1, vec![0, 255, 0, 255, 0, 255, 0, 255])) });
+    paste_image(&mut u);
+    assert_eq!(super::floating::placed(&u.app).map(|p| (p.w, p.h)), Some((2, 1)));
+    key(&mut u, Key::Enter, false);
+    assert_eq!(pixel(&mut u, id, 7, 7).as_deref(), Some("#00ff00"));
+}
+
+#[test]
+fn a_big_picture_starts_to_fit_the_board_and_resizes_from_the_original() {
+    // 64 × 32 on the 16 × 16 board starts 16 × 8, in the middle.
+    let (mut u, id, _) = editing_with_clipboard(Held { png: Some(png_of(64, 32, [0, 0, 255, 255])), raw: None });
+    paste_image(&mut u);
+    assert_eq!(super::floating::placed(&u.app).map(|p| (p.x, p.y, p.w, p.h)), Some((0, 4, 16, 8)));
+    // Drag the bottom right handle 8 pixels down and right: bigger again, now from the 64 × 32
+    // original, so the clear corner pixel is still just one pixel.
+    let node = u.app.session.doc().unwrap().node(figcraft_doc::NodeId(id)).unwrap().clone();
+    let sprite = store::load(&node.plugin_data).unwrap();
+    let from = super::floating::handle_point(&u.app, figcraft_doc::NodeId(id), &sprite, (1, 1)).unwrap();
+    let to = at_board(&u, id, 23.5, 19.5);
+    u.frame(vec![Event::PointerMoved(from)]);
+    press(&mut u, from, PointerButton::Primary, true);
+    u.frame(vec![Event::PointerMoved(from + (to - from) * 0.5)]);
+    u.frame(vec![Event::PointerMoved(to)]);
+    press(&mut u, to, PointerButton::Primary, false);
+    let placed = super::floating::placed(&u.app).unwrap();
+    assert!(placed.w > 16 && placed.h > 8, "it grew: {placed:?}");
+    key(&mut u, Key::Enter, false);
+    assert_eq!(pixel(&mut u, id, 8, 6).as_deref(), Some("#0000ff"));
+}
+
+#[test]
+fn a_picture_over_a_thousand_pixels_wide_still_pastes_and_fits() {
+    let (mut u, _, _) = editing_with_clipboard(Held { png: Some(png_of(2000, 1000, [10, 20, 30, 255])), raw: None });
+    paste_image(&mut u);
+    assert_eq!(super::floating::placed(&u.app).map(|p| (p.x, p.y, p.w, p.h)), Some((0, 4, 16, 8)));
+    key(&mut u, Key::Enter, false);
+    assert!(!super::floating::active(&u.app));
+}
+
+#[test]
+fn an_empty_or_unreadable_clipboard_pastes_nothing_and_does_not_crash() {
+    for held in [
+        Held::default(),
+        Held { png: Some(b"not a picture".to_vec()), raw: None },
+        Held { png: None, raw: Some((3, 3, vec![1, 2, 3])) },
+        Held { png: None, raw: Some((0, 0, vec![])) },
+    ] {
+        let (mut u, _, _) = editing_with_clipboard(held);
+        let (layers, before) = (layer_count(&u), undo_labels(&u).len());
+        paste_image(&mut u);
+        u.frame(vec![]);
+        assert!(!super::floating::active(&u.app));
+        assert_eq!((layer_count(&u), undo_labels(&u).len()), (layers, before), "nothing changed");
+        assert!(matches!(u.app.pixel.mode, Mode::Edit(_)), "still editing");
+    }
+}
+
+#[test]
+fn a_picture_from_another_program_wins_over_pixels_copied_earlier_in_the_editor() {
+    let (mut u, id, clip) = editing_with_clipboard(Held::default());
+    u.app.session.execute("pixel.stroke", &json!({"id": id, "points": [[1, 1]], "color": "#00ff00"})).unwrap();
+    u.frame(vec![]);
+    u.frame(vec![Event::Copy]);
+    assert!(u.app.pixel.clipboard.is_some());
+    // Something else is copied afterwards, in another program.
+    *clip.borrow_mut() = Held { png: Some(png_of(3, 3, [255, 0, 0, 255])), raw: None };
+    paste_image(&mut u);
+    assert_eq!(super::floating::placed(&u.app).map(|p| (p.w, p.h)), Some((3, 3)), "the newer picture, not the 1 × 1 copy");
+    key(&mut u, Key::Enter, false);
+    assert_eq!(pixel(&mut u, id, 8, 7).as_deref(), Some("#ff0000"));
+}
+
+#[test]
+fn the_editors_own_copy_on_the_system_clipboard_pastes_where_it_was_copied_from() {
+    let (mut u, id, clip) = editing_with_clipboard(Held::default());
+    u.app.session.execute("pixel.stroke", &json!({"id": id, "points": [[3, 5]], "color": "#00ff00"})).unwrap();
+    u.app.session.execute("pixel.select", &json!({"id": id, "kind": "rect", "from": [3, 5], "to": [3, 5]})).unwrap();
+    u.frame(vec![]);
+    u.frame(vec![Event::Copy]);
+    // What the editor put on the system clipboard comes back as the platform gives it.
+    let (piece, _, _) = u.app.pixel.clipboard.clone().unwrap();
+    *clip.borrow_mut() = Held { png: None, raw: Some((piece.width(), piece.height(), piece.to_bytes())) };
+    u.app.session.execute("pixel.clear", &json!({"id": id})).unwrap();
+    paste_image(&mut u);
+    assert_eq!(super::floating::placed(&u.app).map(|p| (p.x, p.y, p.w, p.h)), Some((3, 5, 1, 1)), "its own place, not the middle");
+    key(&mut u, Key::Enter, false);
+    assert_eq!(pixel(&mut u, id, 3, 5).as_deref(), Some("#00ff00"));
+}

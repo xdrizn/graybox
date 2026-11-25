@@ -86,6 +86,23 @@ pub fn resize(start: Placed, handle: (i8, i8), dx: f64, dy: f64, lock: Option<(u
     Placed::new(x, y, w, h)
 }
 
+/// Where a picture of `native` size starts when pasted onto a board of `board` size: its own size
+/// when it fits, else shrunk (proportions kept, never under a pixel) to the biggest that fits, and
+/// centred on the board either way. The picture itself is not touched: this is only its first box.
+pub fn start_on_board(board: (u32, u32), native: (u32, u32)) -> Placed {
+    let (bw, bh) = (board.0.max(1), board.1.max(1));
+    let (nw, nh) = (native.0.max(1), native.1.max(1));
+    let (w, h) = if nw <= bw && nh <= bh {
+        (nw, nh)
+    } else {
+        // Whole numbers throughout, so 1000 × 2000 on 32 × 32 is exactly 16 × 32.
+        let (bw, bh, nw, nh) = (u64::from(bw), u64::from(bh), u64::from(nw), u64::from(nh));
+        let (w, h) = if bw * nh <= bh * nw { (bw, (nh * bw + nw / 2) / nw) } else { ((nw * bh + nh / 2) / nh, bh) };
+        (w.clamp(1, bw) as u32, h.clamp(1, bh) as u32)
+    };
+    Placed::new((i64::from(bw) - i64::from(w)).div_euclid(2), (i64::from(bh) - i64::from(h)).div_euclid(2), w, h)
+}
+
 /// `v` rounded to a whole number of pixels (0 for NaN, capped far out).
 fn whole(v: f64) -> i64 {
     if v.is_finite() { v.round().clamp(-(FAR as f64), FAR as f64) as i64 } else { 0 }
@@ -117,6 +134,24 @@ mod tests {
     use super::*;
 
     const B: Placed = Placed { x: 10, y: 20, w: 8, h: 4 };
+
+    #[test]
+    fn a_picture_that_fits_the_board_starts_at_its_own_size_in_the_middle() {
+        assert_eq!(start_on_board((32, 16), (8, 4)), Placed { x: 12, y: 6, w: 8, h: 4 });
+        assert_eq!(start_on_board((32, 16), (32, 16)), Placed { x: 0, y: 0, w: 32, h: 16 });
+    }
+
+    #[test]
+    fn a_big_picture_starts_as_big_as_fits_the_board_with_its_proportions_kept() {
+        // 2000 × 1000 on 32 × 32: the width leads, 32 × 16.
+        assert_eq!(start_on_board((32, 32), (2000, 1000)), Placed { x: 0, y: 8, w: 32, h: 16 });
+        // 1000 × 2000: the height leads.
+        assert_eq!(start_on_board((32, 32), (1000, 2000)), Placed { x: 8, y: 0, w: 16, h: 32 });
+        // Wide on a tall board, and never under a pixel.
+        assert_eq!(start_on_board((4, 64), (1024, 2)), Placed { x: 0, y: 31, w: 4, h: 1 });
+        // A picture brought down to 1024 wide keeps its ratio to the pixel: 3000 × 2000 → 1024 × 683.
+        assert_eq!(start_on_board((24, 16), (1024, 683)), Placed { x: 0, y: 0, w: 24, h: 16 });
+    }
 
     #[test]
     fn dragging_the_bottom_right_corner_grows_the_box_and_keeps_the_top_left() {

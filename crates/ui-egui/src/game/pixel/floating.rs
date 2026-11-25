@@ -71,6 +71,23 @@ pub(super) fn start(app: &mut FigApp, source: Source, x: i64, y: i64) -> bool {
     true
 }
 
+/// Starts floating a picture that comes from outside the app (it has no place of its own): in the
+/// middle of the board, at its own size or, when it is bigger than the board, the biggest size that
+/// fits with its proportions kept. The PNG stays the source of every later size. False when it could
+/// not start (nothing has changed then).
+pub(super) fn start_outside(app: &mut FigApp, png: String) -> bool {
+    if !start(app, Source::Png(png), 0, 0) {
+        return false;
+    }
+    let (Mode::Edit(id), Some(f)) = (app.pixel.mode, app.pixel.float.clone()) else { return true };
+    if let Some(d) = super::decode(app, id) {
+        let at = figcraft_pixel::float::start_on_board((d.sprite.width, d.sprite.height), f.native);
+        set(app, at);
+    }
+    // `set` drops the float when the picture can't go there: the art is as it was then.
+    active(app)
+}
+
 /// The `pixel.paste` params for `f`, at `at` and its size when given (else the picture's own).
 fn params(id: NodeId, f: &Floating, sized: Option<Placed>) -> Value {
     let at = sized.unwrap_or(f.at);

@@ -25,9 +25,22 @@
     layer or frame, the colour picker opening, any pixel command (`close_open_gesture`), Done. Arrows
     move it. If the gesture can't be opened it pastes at once as before. A paste that changes nothing
     (pasted onto the same pixels) records no step.
-  - Differs from the request: an image that comes from outside the app (another program's clipboard)
-    is still not pasted into a sprite (it never was: it makes a layer on the page); an image layer
-    copied on the canvas is drawn again from its fill like any layer.
+  - Pictures from other programs (2026-11-25, Adriel: "Sim, faz isso"): while a sprite is open, a
+    bitmap copied elsewhere (browser image, screenshot, Photoshop) floats in the sprite the same way
+    instead of becoming a page layer. `game/pixel/outside.rs` reads it through the existing
+    `Services::clipboard_get_png`, else `clipboard_get_image` (desktop arboard and the web build's
+    pasted file both already come through these, so wasm is covered), as straight RGBA with alpha.
+    Starts centred, at its own size or the largest that fits the board with the proportions kept
+    (`float::start_on_board`, pure and tested); the PNG stays the source of every later size, except a
+    side over 1024 is first brought down to 1024 (smooth), the most `pixel.paste` takes. The editor's
+    own `Ctrl+C` picture is recognised by comparing it with the clipboard (rounding allowed) and still
+    pastes where it was copied from; an outside picture copied after wins over older copied pixels.
+    Empty, broken or over 100 M pixels: nothing is pasted. **No new upstream hook**: the existing
+    `shortcuts.rs` → `game::pixel::paste_events` (G16.2) now takes every image paste while a sprite is
+    open, with or without copied pixels. Outside Pixel mode nothing changed. A clipboard that
+    carries text and an image arrives as a text paste on the desktop; Pixel mode's paste reads the
+    picture in that case too.
+  - Image layers copied on the canvas are drawn again from their fill like any layer.
   - Tests: `crates/pixel/src/float.rs` (snapping, limits, aspect lock, resampling from the source),
     `pixel_tests.rs` (resize from the original, crisp vector, bad sizes), `game/pixel/tests.rs`
     (floats, corner/inside/arrow drags, Shift, down-and-up, Enter = one step, Esc/Delete/Ctrl+Z, click
@@ -1800,7 +1813,8 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   - `crates/ui-egui/src/icons.rs` and `icons/draw.rs`: `PixelArt`, `PixelPerfect`, `Tiles` (drawn in code).
   - G16.2: `panels/right.rs`: `game::pixel::colors::section` after Selection colours;
     `shortcuts.rs`: `game::pixel::paste_events` after the key filter (an image paste while a sprite
-    is edited pastes its copied pixels); `icons.rs` / `icons/draw.rs`: `Marquee`, `MagicWand`,
+    is edited pastes its copied pixels, and from G16.10 a picture copied in another program too);
+    `icons.rs` / `icons/draw.rs`: `Marquee`, `MagicWand`,
     `Outline`, `ReplaceColor`, and the pixel icons moved into `draw_pixel_art` (one arm in `draw`).
   - G16.3: `render/src/draw.rs` `draw_layer`: the 9-slice hook now calls `pixel::layer` (Pixel
     text, then `nine_slice::draw`); `render/src/nine_slice.rs` (ours) leaves pixel layers to

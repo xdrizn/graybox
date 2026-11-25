@@ -21,6 +21,7 @@ mod edges;
 mod export;
 mod floating;
 mod input;
+mod outside;
 pub(crate) mod panel;
 mod pill;
 mod slice;
