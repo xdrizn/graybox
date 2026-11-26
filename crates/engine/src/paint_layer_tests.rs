@@ -590,3 +590,68 @@ fn a_paint_layer_has_no_corner_radius_handles() {
     assert_eq!(crate::shape_handles::handles(doc, &[NodeId(rect)], 1.0).len(), 4, "a rectangle has one a corner");
     assert!(crate::shape_handles::handles(doc, &[NodeId(id)], 1.0).is_empty());
 }
+
+/// A renderer with a library of two sets, one of them imported.
+struct Shelved;
+
+impl Rasterizer for Shelved {
+    fn stroke(&mut self, _: &Raster, _: &Stroke) -> Result<Option<Patch>, String> {
+        Ok(None)
+    }
+
+    fn brushes(&self) -> Vec<String> {
+        vec!["Round Pen".into(), "Soft Pencil".into(), "My Inks/Fine".into()]
+    }
+
+    fn brush_sets(&self) -> Vec<(String, Vec<String>)> {
+        vec![("Sketching".into(), vec!["Round Pen".into(), "Soft Pencil".into()]), ("My Inks".into(), vec!["My Inks/Fine".into()])]
+    }
+}
+
+#[test]
+fn brushes_lists_the_library_set_by_set() {
+    let mut s = Session::new();
+    // no renderer here (a browser, the command line): it says so
+    set_test_rasterizer(None);
+    assert!(refused(&mut s, "paint.brushes", json!({})).contains("brush renderer"));
+    set_test_rasterizer(Some(Box::new(Shelved)));
+    let listed = ex(&mut s, "paint.brushes", json!({}));
+    assert_eq!(
+        listed,
+        json!({"count": 3, "sets": [
+            {"name": "Sketching", "brushes": ["Round Pen", "Soft Pencil"]},
+            {"name": "My Inks", "brushes": ["My Inks/Fine"]},
+        ]})
+    );
+    // a brush of an imported set is one `paint.brush` takes, by the name the list gives it
+    assert_eq!(ex(&mut s, "paint.brush", json!({"brush": "My Inks/Fine"})), json!({"brush": "My Inks/Fine"}));
+    // only the sets whose name or brushes hold the words asked for
+    let found = ex(&mut s, "paint.brushes", json!({"search": "soft"}));
+    assert_eq!(found, json!({"count": 1, "sets": [{"name": "Sketching", "brushes": ["Soft Pencil"]}]}));
+    assert!(!refused(&mut s, "paint.brushes", json!({"search": 7})).is_empty());
+    set_test_rasterizer(None);
+}
+
+#[test]
+fn importing_and_removing_brushes_is_asked_of_the_app() {
+    let mut s = Session::new();
+    s.ui_requests.clear();
+    // a file by its path: the app reads it (and keeps a copy with the person's settings)
+    assert_eq!(ex(&mut s, "paint.brush.import", json!({"path": "C:/brushes/Inks.brushset"})), json!({"asked": true}));
+    let asked = s.ui_requests.iter().find(|r| r.kind == "paint.brush.import").expect("the app is asked");
+    assert_eq!(asked.data, json!({"path": "C:/brushes/Inks.brushset"}));
+    // no path: the app asks for the file
+    s.ui_requests.clear();
+    ex(&mut s, "paint.brush.import", json!({}));
+    assert_eq!(s.ui_requests.iter().find(|r| r.kind == "paint.brush.import").map(|r| r.data.clone()), Some(json!({})));
+    for junk in [json!({"path": 7}), json!({"path": ""}), json!({"path": "notes.txt"}), json!({"path": "x".repeat(5000) + ".abr"})] {
+        assert!(!refused(&mut s, "paint.brush.import", junk.clone()).is_empty(), "{junk}");
+    }
+    // an imported file is taken out by the name it is kept under
+    s.ui_requests.clear();
+    assert_eq!(ex(&mut s, "paint.brush.remove", json!({"file": "Inks.brushset"})), json!({"asked": true}));
+    assert_eq!(s.ui_requests.iter().find(|r| r.kind == "paint.brush.remove").map(|r| r.data.clone()), Some(json!({"file": "Inks.brushset"})));
+    for junk in [json!({}), json!({"file": 3}), json!({"file": ""}), json!({"file": "../Inks.brushset"}), json!({"file": r"a\b.abr"})] {
+        assert!(!refused(&mut s, "paint.brush.remove", junk.clone()).is_empty(), "{junk}");
+    }
+}

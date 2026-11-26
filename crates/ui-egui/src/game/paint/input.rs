@@ -311,6 +311,10 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     if *key == Key::Escape && crate::colorpicker::close_if_open(app) {
         return true;
     }
+    // And with the brush list open, the list.
+    if *key == Key::Escape && super::brushes::close_if_open(app) {
+        return true;
+    }
     let editing = matches!(app.paint.mode, Mode::Edit(_));
     if modifiers.command || modifiers.ctrl {
         // Ctrl+Z under a stroke being drawn drops the stroke; undo, redo, save and the zoom keys

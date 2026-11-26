@@ -3,6 +3,50 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.3 (2026-11-26): Brushes. The pill has a **brush button** (the brush of the tool in hand, by
+  name) that opens the **brush list** over it: the sets in a column, each brush as a row with its
+  name and a stroke painted with it, a search over every set, and **Recent** (the eight brushes
+  painted with last).
+  - **What ships**: ProCraft's own library, **204 brushes in 21 sets** (Sketching, Inking, Drawing,
+    Painting, Watercolour, Calligraphy, Airbrushing, Spray Paint, Charcoals, Textures, Abstract,
+    Elements, Vintage, Luminance, Industrial, Organic, Nature, Effects, Touchups, Retro, Pixel),
+    defined in code in `procraft-engine`, their shapes and grains drawn in code. No brush file or
+    image is in this repository. See Decisions for why ProCraft's larger "stock" library is not in.
+  - **The list**: a click on a brush gives it to the tool in hand and the list stays; a double
+    click, or Enter in the search, takes the brush and closes it; Esc or a press anywhere else
+    closes it (the press goes on to the canvas, so painting starts at once). It opens on the set
+    of the brush in hand. Brush, eraser and smudge **each remember their own brush**.
+  - **Previews** are painted by the real brush engine on a thread of its own, only for the rows
+    in view, and kept for the session: the list never waits for one.
+  - **Import**: `Import…` in the list (or `paint.brush.import`) takes Procreate's `.brush` and
+    `.brushset` and Photoshop's `.abr`. Each file becomes a set of its own under "Imported", with a
+    small × to take it out again. The app keeps **a copy of the file as it was** in the `Brushes`
+    folder beside its preferences (`%APPDATA%\FigCraft\Brushes` on Windows) and reads that folder
+    in the background at each start: imported brushes are the person's data, never in the app or
+    the repository, and an update of the app leaves them alone.
+  - **Kept between sessions**: each tool's brush, size and opacity and the Recent list, in the
+    app's preferences.
+  - **The pill no longer changes** with the tool: the colour, the options' room and Done are in
+    the same place for all five tools (the fill shows its tolerance there, the eyedropper a hint).
+    The smudge's icon was redrawn as large and as heavy as the other four.
+  - **Commands**: `paint.brushes {search?}` lists the library; `paint.brush.import {path?}` and
+    `paint.brush.remove {file}` ask the app.
+  - **Measured** (release build, this machine, Direct3D 12): the list opens in 0.8 to 2.7 ms (23
+    sets); the previews in view are all there 30 to 120 ms later, the first time; 5 imported
+    brushes of 2 files are read at start in 5 ms, off the interface's thread.
+  - **Checked in the app** (scratch file, scratch `APPDATA`): the pill and the icons; the list,
+    several sets, the search and Enter; a stroke with the brush picked; three files of this
+    repository's own making imported (`.brushset`, `.abr`, `.brush`) and a stroke with an
+    imported tip; a file that is no brush file refused with a sentence; the app closed and opened
+    again (the imports and the last brush are back); a set removed (gone from the list and the
+    folder).
+  - **Not checked**: a real file from Procreate or Photoshop (none may be in the repository, and
+    the tests make their own); the owner importing one of his is the real test. ProCraft's own
+    tests cover Photoshop's newer `.abr` form (version 6 and on); ours make the older one.
+  - **Known limits**: a dual brush paints with its first part; a brush file can't be dragged
+    onto the window yet; the list has no arrow keys; every imported file is held in memory whole
+    (a very large set costs its size at each start); the `paint.stroke` command of the command
+    line tool knows the app's own brushes only.
 - G18.2 (2026-11-26): Paint mode. The toolbar's mode switcher reads **Paint · Pixel · Design**
   (Draw is gone); Paint is brushes on a paint layer, with a small **Pixel / Vector** switch over
   the pill that goes to the vector pencil and back. The pill has five tools, the colour, and the
@@ -1395,6 +1439,37 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.3 (2026-11-26), taken without the owner (what a Procreate user would expect):
+  - **Only ProCraft's original library ships** (204 brushes, 21 sets, `procraft_engine::library`:
+    "designed for ProCraft"). ProCraft also has a 394-brush "stock" library in 37 sets, which its
+    own `docs/stock-brushes.md`, `NOTICE` and `ATTRIBUTION.md` describe as variants of another
+    app's default brushes, their settings "modelled on that type" and then moved by 1% to 3%.
+    This repository's asset rule forbids a preset library taken from another product, lookalikes
+    included, and says that unclear provenance means "don't add it". So it stays out **until the
+    owner says otherwise** (asked through the orchestrator on 2026-11-26, no answer yet). It is
+    data only: adding it later changes no code here but `Library::stock`.
+  - **Imported brushes are the person's own data**: kept as the files they were in
+    `<settings>/Brushes`, read again at each start. Nothing imported is written into a document
+    (a painting stores pixels), so a file painted with an imported brush opens anywhere.
+  - A brush is named by a **key**: its name for the app's own (`Round Pen`), `file/name` for an
+    imported one (`My Inks/Fine`); a name twice in one file gets a number. `paint.brush`,
+    `paint.stroke` and the preferences use the key.
+  - The files are read by ProCraft's own readers (`brushfile`, `abr`); what turns a file's
+    settings into a brush lives in `procraft-core`, which Graybox does not depend on, so those
+    two files are **copied** into `crates/paint-gpu/src/procraft/` with their licence header
+    (`NOTICE` says so). They are kept in ProCraft's formatting (`rustfmt::skip`).
+  - The list **stays open after a click** (to try brushes one after another, as the brush library
+    of a painting app does) and a press on the canvas closes it and paints.
+  - **Recent** holds the brushes actually painted with, not the ones only clicked.
+  - A tool whose brush is **no longer in the library** (its set removed) paints with the default
+    brush; it is not an error.
+  - Removing an imported set asks nothing: only the app's copy goes, the person's file stays
+    where it was, and importing it again brings it back.
+  - Paint mode's settings are kept in the preferences under `plugin_settings["graybox.paint"]`
+    (the plugins' own corner of the preferences file): no new upstream hook, and it goes through
+    the app's own saving on every platform.
+  - The pill is **as wide for every tool** (the options have one fixed room), in place of
+    G18.2's "as Pixel mode's does": the owner's pointer finds the colour and Done in one place.
 - G18.2 (2026-11-26), taken without the owner (what a Procreate user would expect; the
   orchestrator's points of that day are in):
   - **With smoothing at zero the stroke's tip is under the pointer.** A delay is only the visible
@@ -1788,6 +1863,11 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.3 Brushes: `crates/ui-egui/src/app/commands.rs` UI requests (`"paint.brush.import"` and
+  `"paint.brush.remove"` → `game::paint::library_request`); `crates/ui-egui/src/icons/draw.rs`
+  `draw_painting` (the smudge redrawn). Everything else is in our own files
+  (`crates/paint-gpu`, `crates/paint`, `crates/engine/src/cmd/paint_layer.rs`,
+  `crates/ui-egui/src/game/paint/`).
 - G18.2 Paint mode: `crates/ui-egui/src/toolbar.rs` `mode_switcher` (the first mode is
   `(Icon::PaintBrush, "Paint")` in place of Draw; comments) and `pick_mode` (mode 0 calls
   `game::paint::enter_from_switcher` and returns); `crates/ui-egui/src/icons.rs` (`PaintBrush`,

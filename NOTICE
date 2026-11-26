@@ -24,7 +24,12 @@ similar permissive licenses); see each crate's metadata.
 Graybox painting (G18): the brushes, the stroke engine and the GPU brush renderer are ProCraft's
 (https://github.com/artcraft-android/procraft, crates procraft-engine and procraft-gpu, MIT OR
 Apache-2.0), used unmodified as a Cargo git dependency pinned to commit
-cab1062d358e5628650ea581151c2f0e0e858a1c. No ProCraft source file is copied into this repository.
+cab1062d358e5628650ea581151c2f0e0e858a1c. Two ProCraft source files are copied into this
+repository, from the same commit: crates/paint-gpu/src/procraft/files.rs (from ProCraft's
+crates/core/src/brush_files.rs: what turns a brush file's settings into a brush) and
+crates/paint-gpu/src/procraft/stand_ins.rs (from crates/core/src/stand_ins.rs), Copyright (c) 2026
+ArtCraft Team and the ProCraft contributors, MIT OR Apache-2.0; each file's header says what was
+left out. The brushes Graybox ships are ProCraft's own library (procraft-engine, library.rs).
 
 Linux Wayland window decorations
 -------------------------------

@@ -377,11 +377,13 @@ fn draw_painting(p: &P, icon: Icon) {
             p.line(7.6, 6.4, 9.6, 8.4);
             p.fill(&[(7.3, 6.7), (9.3, 8.7), (8.6, 11.6), (5.6, 13.2), (2.4, 13.6), (2.8, 10.4), (4.4, 7.4)]);
         }
-        // Graybox: a blot with what was dragged out of it: two trails that thin and fade.
+        // Graybox: a blot of paint dragged across the box: its solid trail thins to a point, with
+        // a streak of what the drag left on either side. As large and as heavy as the brush.
         Smudge => {
-            p.dot(11.2, 4.8, 2.7);
-            p.shade(&[(9.4, 3.0, 0.9), (12.8, 6.8, 0.9), (2.0, 12.6, 0.0)], &[0, 1, 2]);
-            p.shade(&[(11.6, 7.4, 0.55), (13.4, 8.6, 0.55), (6.2, 14.2, 0.0)], &[0, 1, 2]);
+            p.dot(10.6, 5.4, 3.1);
+            p.fill(&[(8.4, 3.2), (12.8, 7.6), (2.4, 13.6)]);
+            p.line(2.6, 9.4, 5.4, 6.6);
+            p.line(6.6, 13.4, 9.4, 10.6);
         }
         _ => {}
     }

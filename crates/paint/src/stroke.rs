@@ -85,4 +85,8 @@ pub trait Rasterizer: Send {
 
     /// The names of the brushes it knows, in library order.
     fn brushes(&self) -> Vec<String>;
+    /// The brush sets it knows, in library order: each set's name and its brushes' names.
+    fn brush_sets(&self) -> Vec<(String, Vec<String>)> {
+        vec![("Brushes".to_string(), self.brushes())]
+    }
 }

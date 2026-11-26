@@ -270,7 +270,7 @@ in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engi
   stroke, exported, safe in collaboration, read-only in the browser build.
 - [x] G18.2 Paint mode: Draw becomes Paint with a Pixel / Vector switch; brush, eraser, smudge, fill,
   eyedropper; size and opacity; Graybox's colour picker.
-- [ ] G18.3 Brushes: the library with the stock sets and previews; import of Procreate and Photoshop brushes.
+- [x] G18.3 Brushes: the library with the stock sets and previews; import of Procreate and Photoshop brushes.
 - [ ] G18.4 Pen: pressure and tilt, a pressure curve, a live readout (the owner's One by Wacom).
 - [ ] G18.5 Stabilisation: smoothing, and the pulled-string mode, for pixel and vector strokes.
 - [ ] G18.6 Layers: blend mode, opacity, alpha lock, clipping by the parent (painting inside a selected

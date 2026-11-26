@@ -1,5 +1,6 @@
 //! Paint mode's pill (the bottom toolbar while it is on): the tools, the colour, the options of
-//! the tool in hand and Done; over it the Pixel / Vector switch, which also sits over the app's
+//! the tool in hand (its brush, size and opacity) and Done, each in a place of its own whatever
+//! the tool, so the pill never changes its width and the colour never moves; over it the Pixel / Vector switch, which also sits over the app's
 //! own pill while the vector pencil is in hand. And the Painting section of the Design panel for
 //! one selected paint layer: Paint, its size in pixels and how large it is on the page.
 
@@ -61,10 +62,12 @@ fn fields(tool: Tool) -> &'static [Field] {
     }
 }
 
-/// The pill's width for `tool`, with the layer's size or not.
-fn edit_width(tool: Tool, label: bool) -> f32 {
-    let fields = fields(tool);
-    let fields_w: f32 = fields.iter().map(|f| f.width() + GAP).sum::<f32>() + if fields.is_empty() { 0.0 } else { DIVIDER + GAP };
+/// The room the options of the tool in hand have, whatever the tool: a drawing tool's brush, size
+/// and opacity fill it; the fill's tolerance and the eyedropper's hint start at its left.
+const OPTIONS_W: f32 = super::brushes::BUTTON_W + GAP + FIELD_W + GAP + 100.0;
+
+/// The pill's width, with the layer's size or not. The same for every tool.
+fn edit_width(label: bool) -> f32 {
     let label_w = if label { LABEL_W + GAP } else { 0.0 };
     PAD * 2.0
         + Tool::ALL.len() as f32 * (TOOL_CELL + GAP)
@@ -74,7 +77,8 @@ fn edit_width(tool: Tool, label: bool) -> f32 {
         + GAP
         + DIVIDER
         + GAP
-        + fields_w
+        + OPTIONS_W
+        + GAP
         + label_w
         + DIVIDER
         + GAP
@@ -82,18 +86,59 @@ fn edit_width(tool: Tool, label: bool) -> f32 {
 }
 
 /// The pill's width on a canvas `room` wide, and whether the layer's size shows in it.
-fn edit_fit(tool: Tool, room: f32) -> (f32, bool) {
-    let label = edit_width(tool, true) <= room;
-    (edit_width(tool, label), label)
+fn edit_fit(room: f32) -> (f32, bool) {
+    let label = edit_width(true) <= room;
+    (edit_width(label), label)
+}
+
+/// The pill as it is laid out now.
+#[cfg(test)]
+fn edit_rect(app: &FigApp) -> Rect {
+    crate::toolbar::pill_rect(app.canvas.rect, edit_fit(app.canvas.rect.width() - 16.0).0)
+}
+
+/// Where the colour is in the pill at `rect`: after the tools, whatever the tool in hand.
+fn swatch_cell(rect: Rect) -> Rect {
+    let x = rect.min.x + PAD + Tool::ALL.len() as f32 * (TOOL_CELL + GAP) + DIVIDER + GAP;
+    Rect::from_center_size(pos2(x + TOOL_CELL / 2.0, rect.center().y), vec2(TOOL_CELL, TOOL_CELL))
+}
+
+/// Where the brush button is in the pill at `rect`.
+fn brush_cell(rect: Rect) -> Rect {
+    let x = swatch_cell(rect).max.x + GAP + DIVIDER + GAP;
+    Rect::from_min_size(pos2(x, rect.center().y - 12.0), vec2(super::brushes::BUTTON_W, 24.0))
 }
 
 /// Where `tool`'s button is in the pill as it is laid out now (tests click it as a person would).
 #[cfg(test)]
 pub(super) fn tool_button(app: &FigApp, tool: Tool) -> egui::Pos2 {
-    let (width, _) = edit_fit(app.paint.tool, app.canvas.rect.width() - 16.0);
-    let rect = crate::toolbar::pill_rect(app.canvas.rect, width);
+    let rect = edit_rect(app);
     let i = Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0) as f32;
     pos2(rect.min.x + PAD + i * (TOOL_CELL + GAP) + TOOL_CELL / 2.0, rect.center().y)
+}
+
+/// Where the colour, the brush button, a set of the brush list (0: Recent) and a row of it are
+/// now (tests click them as a person would).
+#[cfg(test)]
+pub(super) fn swatch_button(app: &FigApp) -> egui::Pos2 {
+    swatch_cell(edit_rect(app)).center()
+}
+
+#[cfg(test)]
+pub(super) fn brush_button(app: &FigApp) -> egui::Pos2 {
+    brush_cell(edit_rect(app)).center()
+}
+
+#[cfg(test)]
+pub(super) fn brush_set(app: &FigApp, place: usize) -> egui::Pos2 {
+    let rect = edit_rect(app);
+    super::brushes::set_at(app, rect, brush_cell(rect), place)
+}
+
+#[cfg(test)]
+pub(super) fn brush_row(app: &FigApp, place: usize) -> egui::Pos2 {
+    let rect = edit_rect(app);
+    super::brushes::row_at(app, rect, brush_cell(rect), place)
 }
 
 /// Where the two sides of the Pixel / Vector switch are over a pill at `pill` (Pixel, Vector).
@@ -110,7 +155,7 @@ pub(super) fn kind_button(app: &FigApp, kind: Kind) -> egui::Pos2 {
     let width = match app.paint.mode {
         Mode::Off => crate::toolbar::bar_width(app),
         Mode::New => new_width(),
-        Mode::Edit(_) => edit_fit(app.paint.tool, app.canvas.rect.width() - 16.0).0,
+        Mode::Edit(_) => edit_fit(app.canvas.rect.width() - 16.0).0,
     };
     let (_, cells) = kind_cells(crate::toolbar::pill_rect(app.canvas.rect, width));
     cells[usize::from(kind == Kind::Vector)].center()
@@ -203,6 +248,9 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
 /// Paint mode's pill, when it is on. True when it drew (the app's own pill is then not shown).
 pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
     settle(app);
+    if app.paint.mode != Mode::Off {
+        super::brushes::keep(app, ui.ctx());
+    }
     let pill = match app.paint.mode {
         Mode::Off => {
             // Paint's Vector side: the app's own pill with the pencil in hand, the switch over it
@@ -240,7 +288,7 @@ fn swatch(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens) {
 
 fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
     let t = Tokens::get(ui.ctx());
-    let (width, label) = edit_fit(app.paint.tool, app.canvas.rect.width() - 16.0);
+    let (width, label) = edit_fit(app.canvas.rect.width() - 16.0);
     let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t);
     let cy = rect.center().y;
     let mut x = rect.min.x + PAD;
@@ -260,10 +308,23 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
     }
     divider(ui, &t, x, cy);
     x += DIVIDER + GAP;
-    swatch(app, ui, Rect::from_center_size(pos2(x + TOOL_CELL / 2.0, cy), vec2(TOOL_CELL, TOOL_CELL)), &t);
+    swatch(app, ui, swatch_cell(rect), &t);
     x += TOOL_CELL + GAP;
     divider(ui, &t, x, cy);
     x += DIVIDER + GAP;
+    // The options' room is the same for every tool: what comes after it never moves either.
+    let after = x + OPTIONS_W + GAP;
+    let button = brush_cell(rect);
+    if app.paint.tool.strokes() {
+        super::brushes::button(app, ui, button, &t);
+        x += super::brushes::BUTTON_W + GAP;
+    } else {
+        app.paint.picker.open = false;
+    }
+    if app.paint.tool == Tool::Eyedropper {
+        let hint = "Click the page to take its colour";
+        ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, hint, crate::theme::regular(11.5), t.text_tertiary);
+    }
     let shown = fields(app.paint.tool);
     for f in shown {
         match f {
@@ -293,10 +354,9 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
         }
         x += f.width() + GAP;
     }
-    if !shown.is_empty() {
-        divider(ui, &t, x, cy);
-        x += DIVIDER + GAP;
-    }
+    let mut x = after;
+    divider(ui, &t, x, cy);
+    x += DIVIDER + GAP;
     if label {
         let size = super::layer_of(app, id).map(|l| format!("{} × {} px", l.width, l.height)).unwrap_or_default();
         ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, size, crate::theme::regular(11.5), t.text_secondary);
@@ -305,6 +365,7 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
     if done_button(ui, &t, x, cy, &format!("Done  {}", pretty_shortcut("Esc"))) {
         leave(app);
     }
+    super::brushes::show(app, ui, rect, button);
     rect
 }
 

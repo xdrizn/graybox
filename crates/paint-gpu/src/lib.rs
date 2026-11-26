@@ -21,6 +21,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 pub mod fill;
+pub mod library;
+pub mod preview;
+mod procraft;
 
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc};
 
@@ -37,7 +40,7 @@ pub const DEFAULT_BRUSH: &str = "Round Pen";
 
 /// The brushes that come with the app, in library order: ProCraft's own sets.
 pub fn brushes() -> Vec<Brush> {
-    procraft_engine::library::library().into_iter().flat_map(|set| set.brushes).collect()
+    library::Library::stock().sets().iter().flat_map(|set| set.brushes.iter().map(|e| (*e.brush).clone())).collect()
 }
 
 /// Where the brush renderer's device is in its making.
@@ -168,11 +171,11 @@ impl Device {
     }
 }
 
-/// What paints the strokes of `paint.stroke`: the device and the brush library.
+/// What paints the strokes of `paint.stroke`: the device, with the shared brush library
+/// ([`library::shared`]).
 #[derive(Default)]
 pub struct Painter {
     device: Device,
-    brushes: Vec<Brush>,
 }
 
 impl Painter {
@@ -184,7 +187,7 @@ impl Painter {
 
     /// A painter on `device`.
     pub fn on(device: Device) -> Painter {
-        Painter { device, brushes: Vec::new() }
+        Painter { device }
     }
 
     /// The device, made now if it wasn't (waits for it).
@@ -192,13 +195,11 @@ impl Painter {
         self.device.wait()
     }
 
-    /// The brush called `name` (the default one for an empty name).
-    pub fn brush(&mut self, name: &str) -> Option<Brush> {
-        if self.brushes.is_empty() {
-            self.brushes = brushes();
-        }
-        let name = if name.is_empty() { DEFAULT_BRUSH } else { name };
-        self.brushes.iter().find(|b| b.name == name).cloned()
+    /// The brush a stroke names `key` (the default one for an empty name): one that comes with
+    /// the app, or an imported one.
+    pub fn brush(&mut self, key: &str) -> Option<Arc<Brush>> {
+        let key = if key.is_empty() { DEFAULT_BRUSH } else { key };
+        library::shared().with(|l| l.find(key))
     }
 
     /// `layer` on the GPU, ready to be painted.
@@ -223,7 +224,11 @@ impl Rasterizer for Painter {
     }
 
     fn brushes(&self) -> Vec<String> {
-        brushes().into_iter().map(|b| b.name).collect()
+        library::shared().with(library::Library::keys)
+    }
+
+    fn brush_sets(&self) -> Vec<(String, Vec<String>)> {
+        library::shared().with(|l| l.sets().iter().map(|s| (s.name.clone(), s.brushes.iter().map(|e| e.key.clone()).collect())).collect())
     }
 }
 

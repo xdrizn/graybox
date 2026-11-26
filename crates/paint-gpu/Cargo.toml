@@ -14,3 +14,6 @@ figcraft-paint = { workspace = true }
 procraft-engine = { workspace = true }
 procraft-gpu = { workspace = true }
 log = { workspace = true }
+# a brush file's shape and grain pictures (PNG or JPEG)
+png = { workspace = true }
+image = { workspace = true }

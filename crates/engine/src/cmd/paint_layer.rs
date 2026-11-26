@@ -118,6 +118,27 @@ pub fn specs() -> Vec<CommandSpec> {
             brush
         ),
         spec!(
+            "paint.brushes",
+            "List the brushes",
+            "{search? (only the brushes whose name, or whose set's name, holds these words)}  the brush library, set by set: the sets that come with the app, then the imported ones → {count, sets: [{name, brushes: [the names paint.brush and paint.stroke take]}]}",
+            false,
+            brushes
+        ),
+        spec!(
+            "paint.brush.import",
+            "Import brushes…",
+            "{path? (a .brush, .brushset or .abr file; default: the app asks for one)}  adds the file's brushes to the library as a set of their own; the app keeps a copy of the file with the person's settings, so they are there at the next start",
+            false,
+            brush_import
+        ),
+        spec!(
+            "paint.brush.remove",
+            "Remove imported brushes",
+            "{file (an imported brush file, by the name the app keeps it under)}  takes that file's brushes out of the library and its copy out of the person's settings; the brushes that come with the app stay",
+            false,
+            brush_remove
+        ),
+        spec!(
             "paint.get",
             "Read a paint layer",
             "{id, x?, y?, width?, height? (a box to read; default none), png? (true: the box, or the whole layer, as a base64 PNG)}  → {width, height, scale, tiles (how many hold paint), used? [x, y, width, height] (the box round what is painted, with png), png?}",
@@ -487,6 +508,66 @@ fn brush(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.request_ui("paint.brush", Value::Object(set.clone()));
     Ok(Value::Object(set))
+}
+
+/// The file endings `paint.brush.import` takes.
+pub const BRUSH_FILES: [&str; 3] = ["brush", "brushset", "abr"];
+/// The longest path or file name the brush commands take.
+const MAX_BRUSH_PATH: usize = 2048;
+
+fn brushes(_: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.brushes";
+    let search = match get(p, "search") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(words)) if words.chars().count() <= 200 => words.trim().to_lowercase(),
+        Some(_) => return Err(bad(cmd, "`search` must be a few words")),
+    };
+    let sets = with_rasterizer(|r| r.brush_sets()).ok_or_else(|| bad(cmd, NO_RENDERER))?;
+    let mut count = 0;
+    let mut out = Vec::new();
+    for (name, brushes) in sets {
+        let whole = search.is_empty() || name.to_lowercase().contains(&search);
+        let brushes: Vec<String> = brushes.into_iter().filter(|b| whole || b.to_lowercase().contains(&search)).collect();
+        if brushes.is_empty() {
+            continue;
+        }
+        count += brushes.len();
+        out.push(json!({"name": name, "brushes": brushes}));
+    }
+    Ok(json!({"count": count, "sets": out}))
+}
+
+fn brush_import(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.brush.import";
+    let mut asked = serde_json::Map::new();
+    match get(p, "path") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(path)) if !path.is_empty() && path.len() <= MAX_BRUSH_PATH => {
+            let known = path.rsplit_once('.').is_some_and(|(_, end)| BRUSH_FILES.iter().any(|e| e.eq_ignore_ascii_case(end)));
+            if !known {
+                return Err(bad(cmd, "`path` must be a .brush, .brushset or .abr file"));
+            }
+            asked.insert("path".into(), json!(path));
+        }
+        Some(_) => return Err(bad(cmd, "`path` must be a brush file's path")),
+    }
+    s.request_ui("paint.brush.import", Value::Object(asked));
+    Ok(json!({"asked": true}))
+}
+
+fn brush_remove(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.brush.remove";
+    let file = match get(p, "file") {
+        // (a file of the app's folder of imported brushes, never a path)
+        Some(Value::String(file))
+            if !file.is_empty() && file.len() <= MAX_BRUSH_PATH && !file.contains(['/', '\\']) && file != "." && file != ".." =>
+        {
+            file.clone()
+        }
+        _ => return Err(bad(cmd, "`file` must be an imported brush file's name (paint.brushes lists the sets)")),
+    };
+    s.request_ui("paint.brush.remove", json!({"file": file}));
+    Ok(json!({"asked": true}))
 }
 
 /// How fast the hand is taken to move when the points come without times, in pixels a millisecond:

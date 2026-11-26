@@ -22,6 +22,7 @@ use web_time::Instant;
 use crate::FigApp;
 
 mod board;
+mod brushes;
 mod draw;
 mod input;
 mod panel;
@@ -265,6 +266,8 @@ pub struct Editor {
     scanned: Option<(usize, Instant)>,
     /// The Painting section of the Design panel is folded away.
     pub(crate) panel_closed: bool,
+    /// The brush list, and the brushes painted with last.
+    pub(crate) picker: brushes::Picker,
 }
 
 impl Default for Editor {
@@ -295,6 +298,7 @@ impl Default for Editor {
             stats: Stats::default(),
             scanned: None,
             panel_closed: false,
+            picker: brushes::Picker::default(),
         }
     }
 }
@@ -317,6 +321,7 @@ impl Editor {
     /// The stroke a press starts now (none: the tool in hand draws no stroke).
     pub(crate) fn new_stroke(&mut self) -> Option<Stroke> {
         let tip = self.tip()?.clone();
+        self.picker.used(&tip.brush);
         self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         Some(Stroke {
             brush: tip.brush,
@@ -598,6 +603,8 @@ fn close(app: &mut FigApp) {
 /// the renderer are painted when it is ready.
 pub(crate) fn leave(app: &mut FigApp) {
     close(app);
+    app.paint.picker.open = false;
+    brushes::keep_now(app);
     app.paint.mode = Mode::Off;
     app.paint.dragging_new = None;
     app.paint.cursor = None;
@@ -638,6 +645,15 @@ pub(crate) fn brush_request(app: &mut FigApp, data: &serde_json::Value) {
     if let Some(opacity) = data.get("opacity").and_then(serde_json::Value::as_f64) {
         tip.opacity = (opacity as f32).clamp(0.0, 1.0);
     }
+    // (kept at once outside Paint mode, where no pill is there to keep it a moment later)
+    if app.paint.mode == Mode::Off {
+        brushes::keep_now(app);
+    }
+}
+
+/// The `paint.brush.import` and `paint.brush.remove` requests a command made.
+pub(crate) fn library_request(app: &mut FigApp, kind: &str, data: &serde_json::Value) {
+    brushes::request(app, kind, data);
 }
 
 /// The colour the page shows at screen point `pos` becomes the colour painted with.
@@ -722,6 +738,7 @@ pub(crate) fn tick(app: &mut FigApp) {
         });
     }
     warm_up(app);
+    brushes::tick(app);
     paint_waiting(app);
 }
 

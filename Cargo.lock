@@ -2113,7 +2113,9 @@ name = "figcraft-paint-gpu"
 version = "0.15.0"
 dependencies = [
  "figcraft-paint",
+ "image",
  "log",
+ "png",
  "procraft-engine",
  "procraft-gpu",
 ]

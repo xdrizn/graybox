@@ -70,17 +70,16 @@ app, saved, reopened, a third painted and undone. The later milestones build on 
 ### How ProCraft's code comes in
 
 - **A git dependency pinned to one commit**, not a vendored copy: `procraft-engine` and
-  `procraft-gpu` at `cab1062d358e5628650ea581151c2f0e0e858a1c` (root `Cargo.toml`). Nothing of
-  theirs is copied into this repository and nothing is patched; a ProCraft update is a new `rev`
-  and a run of the paint tests. Graybox already takes `craft-libs` the same way. `NOTICE` names it.
+  `procraft-gpu` at `cab1062d358e5628650ea581151c2f0e0e858a1c` (root `Cargo.toml`). Nothing is
+  patched; a ProCraft update is a new `rev` and a run of the paint tests. Graybox already takes
+  `craft-libs` the same way. `NOTICE` names it. One part is copied (G18.3): see "The brush
+  library".
 - **Only those two crates.** `procraft-core` (UniFFI, wasmi, cosmic-text, the app session) stays out.
-- **Stock brushes.** `procraft_engine::library::library()` gives ProCraft's own 21 sets with no
-  further code: that is what paints today, and what G18.2 starts with. The 394-brush stock library
-  is data in `procraft-core` (`stock_brushes.rs`, built by `stock_library.rs` through
-  `brush_files::brush_from` and its stand-in shapes and grains). G18.3 brings in **those files
-  only**, copied into `crates/paint-gpu` (or a sibling crate) with their licence header and a line
-  in `NOTICE`: the one place where ProCraft source is copied, because depending on `procraft-core`
-  would pull its heavy dependencies.
+- **The brushes that ship.** `procraft_engine::library::library()` gives ProCraft's own 21 sets
+  (204 brushes) with no further code: that is the library Graybox ships. ProCraft's 394-brush
+  "stock" library (data in `procraft-core`, `stock_brushes.rs`) is **not** brought in: its own
+  documents call it variants of another app's default brushes, which this repository's asset rule
+  does not allow without the owner's word (see STATUS, Decisions, G18.3).
 
 ### The GPU: a device of its own
 
@@ -168,6 +167,13 @@ undoable) and `paint.brush {brush, size, opacity, color, eraser}` (what the next
 mode are painted with; not undoable; it is how a script or the control channel sets the brush
 until G18.2 gives it a UI).
 
+Added in G18.3: `paint.brushes {search?}` (the library set by set, the names `paint.brush` and
+`paint.stroke` take); `paint.brush.import {path?}` (asks the app to import a `.brush`,
+`.brushset` or `.abr` file; with no path the app asks for one, which a programmatic call
+never sees); `paint.brush.remove {file}` (an imported file, by the name the app keeps it under).
+None is undoable; none writes a file in the engine (the app does), so all three are in the
+junk-parameter sweep.
+
 Added in G18.2: `paint.stroke` takes `tool` (`paint`, `erase`, `smudge`; `erase: true` is the
 older spelling); `paint.fill {id, x, y, color?, tolerance?}` pours a colour over the joined area
 of like colour through the rasterizer (one undo step; `tolerance` 0 to 1, 0.1 when not given);
@@ -195,6 +201,44 @@ and sets brush, size and opacity on the tool in hand.
 - **Eyedropper**: takes the colour the page shows under the pointer (everything drawn there, not
   the layer alone). Alt holds it with any tool.
 - **Colour**: Graybox's own picker, through slot `PAINT` of `game/pixel/colors.rs`.
+
+### The brush library (as built in G18.3)
+
+- **`figcraft_paint_gpu::library`**: `Library` is the sets (`Set { name, file, brushes }`, each
+  brush an `Entry { key, name, brush }`), the app's own first (`Library::stock`, in ProCraft's
+  shelf order). `library::shared()` is the one library of the app, behind a lock, with a version
+  number that changes whenever it does: the open painting, the `paint.stroke` command
+  (`Rasterizer::brushes` / `brush_sets`) and the brush list all read it.
+- **Keys**: the app's own brushes go by their name, an imported one by `file stem/name`; a name
+  twice gets ` 2`, ` 3`. `""` is the default brush (`Round Pen`).
+- **Import** (`library::read`): the bytes are tried as a set file, a brush file and a Photoshop
+  file, in that order, with ProCraft's own readers (`procraft_engine::brushfile`, `abr`); what
+  turns a file's settings into a `Brush` (`brush_from`, `abr_brush`, the stand-ins for the images
+  a file only names) is ProCraft's `crates/core/src/brush_files.rs` and `stand_ins.rs`, **copied**
+  into `crates/paint-gpu/src/procraft/` (headers say from where, at which commit, and what was
+  left out). Limits: 512 MB a file, 4096 brushes a file, 512 files. A file that isn't one is
+  refused with a sentence; the tests cut short and scramble files of their own making.
+- **Where imports live**: `Shared::import_path` reads the file on a thread, writes a copy into the
+  folder (`<settings>/Brushes`: the app gives it with `Studio::keep_in`, from the folder its
+  preferences are in) and adds its sets. `Shared::load` reads that folder once, in the
+  background, when the renderer is first woken. `Shared::remove` takes a file out of both (a
+  plain file name only, never a path).
+- **Previews** (`figcraft_paint_gpu::preview`): `Previewer` paints ProCraft's sample stroke
+  (`procraft_engine::preview::samples`) with the brush on a small surface of its own and hands
+  back the ink, a quarter the size. `Previews::shared()` does it on a thread: the list says which
+  keys are in view (`want`), takes what is ready (`take`), and is asked for a frame when one
+  arrives.
+- **The interface** (`game/paint/brushes.rs`): `Picker` is the list's state. The studio trait
+  (`board.rs`) carries the library to it (`shelf`, `shelf_version`, `import`, `imported`,
+  `remove`, `want_previews`, `previews`), so tests run it on the real library with stand-in
+  previews and the browser build has none. The library is read only when it is needed (the list
+  opens, or a tool has a brush of its own) and again when its version changes. Each tool's
+  brush, size and opacity and the Recent list are kept in the preferences
+  (`plugin_settings["graybox.paint"]`), written a moment after they change and when Paint mode is
+  left.
+- **The pill** (`panel.rs`): tools, colour, the options' room (`OPTIONS_W`: brush button, size,
+  opacity; the fill's tolerance; the eyedropper's hint), the layer's size, Done. Its width is
+  the same for every tool.
 
 ### How an interactive stroke runs (as built in G18.1)
 
@@ -249,11 +293,14 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   - Enter on a selected paint layer outside Paint mode still starts upstream's vector edit (the
     double-click and the Paint button are the ways in). A layer with no fill can't be clicked on
     its clear parts from Design. The layer's name keeps the size it was made with.
-- G18.3: dual brushes (a brush's second stroke) and brush-file images (`use_full_shape` /
-  `use_full_grain`) are not wired yet; brushes that have them paint with their first part.
+- Left by G18.3: a dual brush (a brush's second stroke) paints with its first part (none of the
+  app's own brushes is dual; imported ones can be); brush files can't be dropped on the window;
+  the list has no arrow keys; there is no brush editor (size and opacity are the tool's, the rest
+  is the brush's); imported files are held in memory whole.
+- (Done in G18.3: a brush's own shape and grain images are used, `use_sources`; the pill keeps
+  its width and the colour its place for every tool.)
 - (Done in G18.2: the end of a stroke lays only what it changes, `finish_changed` / `end_with`.)
-- Left by G18.2: the pill's width follows the tool, so the swatch moves when the tool changes
-  (Pixel mode's pill does the same); a corner radius given to a paint layer by command still clips
+- Left by G18.2: a corner radius given to a paint layer by command still clips
   it though neither the Design panel nor the canvas offers one; the Layers panel shows a paint layer with the
   rectangle's icon.
 

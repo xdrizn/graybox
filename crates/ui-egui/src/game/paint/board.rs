@@ -44,7 +44,32 @@ pub(crate) enum Progress {
     Failed(String),
 }
 
-/// Where boards come from.
+/// A set of the brush library, as the brush list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShelfSet {
+    pub(crate) name: String,
+    /// The imported file it was read from, as the app keeps it (none: it comes with the app).
+    pub(crate) file: Option<String>,
+    /// Each brush: what a stroke names it by, and its name.
+    pub(crate) brushes: Vec<(String, String)>,
+}
+
+/// What an import of a brush file came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Imported {
+    /// The file it is kept as, its sets' names and how many brushes came.
+    Done { file: String, sets: Vec<String>, brushes: usize },
+    /// Why the file wasn't taken.
+    Refused(String),
+}
+
+/// A brush's preview: how much ink each pixel of its sample stroke got, rows top to bottom.
+pub(crate) struct Preview {
+    pub(crate) size: [usize; 2],
+    pub(crate) ink: Vec<u8>,
+}
+
+/// Where boards come from, and the brushes they are painted with.
 pub(crate) trait Studio {
     /// Starts making the renderer, if it isn't made or being made. Returns at once.
     fn wake(&mut self);
@@ -53,6 +78,26 @@ pub(crate) trait Studio {
     fn progress(&mut self) -> Progress;
     /// A board holding `pixels`; only once the renderer is ready.
     fn open(&mut self, pixels: &Raster) -> Result<Box<dyn Board>, String>;
+    /// A number that changes whenever the brush library does.
+    fn shelf_version(&self) -> u64;
+    /// The brush library, set by set: the app's own, then the imported ones.
+    fn shelf(&self) -> Vec<ShelfSet>;
+    /// Where imported brush files are kept from now on (none: for this run only). What is there
+    /// is read in the background.
+    fn keep_in(&mut self, dir: Option<std::path::PathBuf>);
+    /// Imports the brush file at `path`, in the background ([`Studio::imported`] says how it went).
+    fn import(&mut self, path: std::path::PathBuf);
+    /// Whether brush files are being read.
+    fn importing(&self) -> bool;
+    /// The imports that finished since the last call.
+    fn imported(&mut self) -> Vec<Imported>;
+    /// Takes the imported file `file` out of the library and out of where it is kept.
+    fn remove(&mut self, file: &str) -> Result<(), String>;
+    /// Asks for the previews of these brushes, the first first, in place of what was asked
+    /// before; `ctx` is asked for a frame when one is ready.
+    fn want_previews(&mut self, keys: Vec<String>, ctx: &egui::Context);
+    /// The previews painted since the last call (none: that brush can't be shown).
+    fn previews(&mut self) -> Vec<(String, Option<Preview>)>;
 }
 
 /// The app's studio: the GPU brush renderer on the desktop, none in the browser.
@@ -91,19 +136,53 @@ impl Studio for Unavailable {
     fn open(&mut self, _: &Raster) -> Result<Box<dyn Board>, String> {
         Err("there is no brush renderer in the browser".to_string())
     }
+
+    fn shelf_version(&self) -> u64 {
+        0
+    }
+
+    fn shelf(&self) -> Vec<ShelfSet> {
+        Vec::new()
+    }
+
+    fn keep_in(&mut self, _: Option<std::path::PathBuf>) {}
+
+    fn import(&mut self, _: std::path::PathBuf) {}
+
+    fn importing(&self) -> bool {
+        false
+    }
+
+    fn imported(&mut self) -> Vec<Imported> {
+        Vec::new()
+    }
+
+    fn remove(&mut self, _: &str) -> Result<(), String> {
+        Err("there are no brushes in the browser".to_string())
+    }
+
+    fn want_previews(&mut self, _: Vec<String>, _: &egui::Context) {}
+
+    fn previews(&mut self) -> Vec<(String, Option<Preview>)> {
+        Vec::new()
+    }
 }
 
 #[cfg(all(not(test), not(target_arch = "wasm32")))]
 mod gpu {
     use figcraft_paint::{Raster, Rect, Sample, Stroke};
+    use figcraft_paint_gpu::library::{self, Outcome};
+    use figcraft_paint_gpu::preview::{self, Previews};
     use figcraft_paint_gpu::{Device, Live, Painter, Surface};
 
-    use super::{Board, Progress, Studio};
+    use super::{Board, Imported, Preview, Progress, ShelfSet, Studio};
 
     /// The shared brush renderer ([`Device::shared`]: the `paint.stroke` command paints with it too).
     #[derive(Default)]
     pub(super) struct Gpu {
         woken: bool,
+        /// Where imported brush files are kept.
+        dir: Option<std::path::PathBuf>,
     }
 
     impl Studio for Gpu {
@@ -135,6 +214,58 @@ mod gpu {
             let surface = Surface::new(&gpu, pixels)?;
             Ok(Box::new(Painted { surface, live: None, painter: Painter::on(Device::shared().clone()) }))
         }
+
+        fn shelf_version(&self) -> u64 {
+            library::shared().version()
+        }
+
+        fn shelf(&self) -> Vec<ShelfSet> {
+            library::shared().with(|l| {
+                let set = |s: &library::Set| ShelfSet {
+                    name: s.name.clone(),
+                    file: s.file.clone(),
+                    brushes: s.brushes.iter().map(|b| (b.key.clone(), b.name.clone())).collect(),
+                };
+                l.sets().iter().map(set).collect()
+            })
+        }
+
+        fn keep_in(&mut self, dir: Option<std::path::PathBuf>) {
+            if let Some(dir) = &dir {
+                library::shared().load(dir);
+            }
+            self.dir = dir;
+        }
+
+        fn import(&mut self, path: std::path::PathBuf) {
+            library::shared().import_path(self.dir.clone(), path);
+        }
+
+        fn importing(&self) -> bool {
+            library::shared().busy()
+        }
+
+        fn imported(&mut self) -> Vec<Imported> {
+            let said = |o: Outcome| match o {
+                Outcome::Imported { file, sets, brushes } => Imported::Done { file, sets, brushes },
+                Outcome::Refused(why) => Imported::Refused(why),
+            };
+            library::shared().take_outcomes().into_iter().map(said).collect()
+        }
+
+        fn remove(&mut self, file: &str) -> Result<(), String> {
+            library::shared().remove(self.dir.as_deref(), file)
+        }
+
+        fn want_previews(&mut self, keys: Vec<String>, ctx: &egui::Context) {
+            let ctx = ctx.clone();
+            Previews::shared().want(keys, move || ctx.request_repaint());
+        }
+
+        fn previews(&mut self) -> Vec<(String, Option<Preview>)> {
+            let size = [preview::WIDTH as usize, preview::HEIGHT as usize];
+            Previews::shared().take().into_iter().map(|(key, ink)| (key, ink.map(|ink| Preview { size, ink }))).collect()
+        }
     }
 
     /// A layer on the GPU and the stroke open on it.
@@ -158,7 +289,8 @@ mod gpu {
             if let Some(open) = self.live.take() {
                 self.surface.cancel(open);
             }
-            let Some(brush) = self.painter.brush(&stroke.brush) else { return false };
+            // (a brush that is no longer in the library, its set removed: the default one paints)
+            let Some(brush) = self.painter.brush(&stroke.brush).or_else(|| self.painter.brush("")) else { return false };
             self.live = Some(self.surface.begin(&brush, stroke));
             true
         }

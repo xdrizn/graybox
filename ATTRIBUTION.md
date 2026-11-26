@@ -17,6 +17,18 @@ MIT OR Apache-2.0. No third-party icon sets are used.
 | `examples/*.figcraft` | FigCraft contributors | Synthetic demo documents built through FigCraft's command API; invented copy, shapes and vectors drawn from scratch, no images or embedded fonts | MIT OR Apache-2.0 | Text uses Inter (OFL, from craft-fonts or the system); no third-party artwork |
 | `crates/engine/src/cmd/audio-test.ogg`, `crates/engine/src/cmd/audio-test.mp3` | Greybox contributors | Original synthetic 880 Hz sine tone (30 ms), generated with FFmpeg's sine source | MIT OR Apache-2.0 | Audio decoding regression fixtures; no recordings or third-party product content |
 
+## Brushes (Graybox painting; code, no asset files)
+
+The brush library Graybox ships is ProCraft's own (`procraft-engine`, `library.rs`, MIT OR
+Apache-2.0, a pinned Cargo dependency): 204 brushes in 21 sets, written as code, their shapes and
+grains drawn in code. No brush file, brush image or preset from Procreate, Photoshop or any other
+product is in this repository or in the app. ProCraft's larger "stock" library, which its own
+documents describe as variants of another app's default brushes, is not shipped. Brush files a
+person imports (`.brush`, `.brushset`, `.abr`) are that person's data: the app keeps them in the
+`Brushes` folder beside its preferences, outside the repository and outside the app. The files
+the tests import are made by the tests (`figcraft_paint_gpu::library::example_set` and bytes put
+together by hand).
+
 ## Fonts (build input, not in this repository)
 
 Release builds embed fonts from the optional craft-fonts build input

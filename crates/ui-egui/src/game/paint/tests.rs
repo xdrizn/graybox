@@ -2,7 +2,9 @@
 //! (a stroke paints a square of its size at each sample): opening a paint layer, a stroke that
 //! shows while it is drawn and is one undo step, undo sent back to the board, strokes drawn before
 //! the renderer is ready, the keys, a new painting; the five tools (brush, eraser, smudge, fill,
-//! eyedropper), each drawing tool's own size and opacity, the colour, and the Pixel / Vector switch.
+//! eyedropper), each drawing tool's own size and opacity, the colour, and the Pixel / Vector switch;
+//! the brush list (the real library, with stand-in previews): a brush for each tool, the search,
+//! the brushes used last, brush files imported and removed, and what the preferences keep.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,7 +15,8 @@ use figcraft_engine::Session;
 use figcraft_paint::{Raster, Rect, Sample, Stroke};
 use serde_json::json;
 
-use super::{Board, Kind, Mode, Progress, Studio, Tool};
+use super::board::{Imported, Preview, ShelfSet};
+use super::{Board, Kind, Mode, Progress, Studio, Tool, brushes, panel};
 use crate::layers_drag_tests::Ui;
 
 /// What the stand-in renderer was asked, for the tests to look at and steer.
@@ -27,6 +30,19 @@ pub(crate) struct State {
     pub(crate) uploads: Vec<Rect>,
     /// The fills asked of its boards: the pixel and the tolerance.
     pub(crate) fills: Vec<((u32, u32), f32)>,
+    /// The brush of each stroke its boards began.
+    pub(crate) begun: Vec<String>,
+    /// The brush library (the real one, read when first asked for) and how often it changed.
+    library: Option<figcraft_paint_gpu::library::Library>,
+    version: u64,
+    /// How often the library was read whole.
+    pub(crate) shelf_reads: usize,
+    /// Where it was told to keep imported files.
+    pub(crate) kept_in: Option<Option<std::path::PathBuf>>,
+    imported: Vec<Imported>,
+    /// The previews asked for now, and every key ever asked for.
+    wanted: Vec<String>,
+    pub(crate) previews_asked: Vec<String>,
 }
 
 /// The stand-in renderer.
@@ -49,6 +65,73 @@ impl Studio for Fake {
     fn open(&mut self, pixels: &Raster) -> Result<Box<dyn Board>, String> {
         self.0.borrow_mut().opened.push((pixels.width(), pixels.height()));
         Ok(Box::new(Plain { layer: pixels.clone(), open: None, state: self.0.clone() }))
+    }
+
+    fn shelf_version(&self) -> u64 {
+        self.0.borrow().version
+    }
+
+    fn shelf(&self) -> Vec<ShelfSet> {
+        let mut state = self.0.borrow_mut();
+        state.shelf_reads += 1;
+        let library = state.library.get_or_insert_with(figcraft_paint_gpu::library::Library::stock);
+        let set = |s: &figcraft_paint_gpu::library::Set| ShelfSet {
+            name: s.name.clone(),
+            file: s.file.clone(),
+            brushes: s.brushes.iter().map(|b| (b.key.clone(), b.name.clone())).collect(),
+        };
+        library.sets().iter().map(set).collect()
+    }
+
+    fn keep_in(&mut self, dir: Option<std::path::PathBuf>) {
+        self.0.borrow_mut().kept_in = Some(dir);
+    }
+
+    /// Read at once (the app's renderer reads on a thread of its own).
+    fn import(&mut self, path: std::path::PathBuf) {
+        use figcraft_paint_gpu::library;
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let read = std::fs::read(&path).map_err(|e| format!("\"{name}\" could not be read ({e})")).and_then(|bytes| library::read(&name, &bytes));
+        let mut state = self.0.borrow_mut();
+        let outcome = match read {
+            Ok(read) => {
+                let sets = read.iter().map(|(set, _)| set.clone()).collect();
+                let brushes = state.library.get_or_insert_with(library::Library::stock).add_file(&name, read);
+                state.version += 1;
+                Imported::Done { file: name, sets, brushes }
+            }
+            Err(why) => Imported::Refused(why),
+        };
+        state.imported.push(outcome);
+    }
+
+    fn importing(&self) -> bool {
+        false
+    }
+
+    fn imported(&mut self) -> Vec<Imported> {
+        std::mem::take(&mut self.0.borrow_mut().imported)
+    }
+
+    fn remove(&mut self, file: &str) -> Result<(), String> {
+        let mut state = self.0.borrow_mut();
+        if !state.library.as_mut().is_some_and(|l| l.remove_file(file)) {
+            return Err(format!("\"{file}\" is not an imported brush file"));
+        }
+        state.version += 1;
+        Ok(())
+    }
+
+    fn want_previews(&mut self, keys: Vec<String>, _: &egui::Context) {
+        let mut state = self.0.borrow_mut();
+        state.previews_asked.extend(keys.iter().cloned());
+        state.wanted = keys;
+    }
+
+    /// Every preview asked for is there by the next frame: two pixels of ink.
+    fn previews(&mut self) -> Vec<(String, Option<Preview>)> {
+        let wanted = std::mem::take(&mut self.0.borrow_mut().wanted);
+        wanted.into_iter().map(|key| (key, Some(Preview { size: [2, 1], ink: vec![255, 128] }))).collect()
     }
 }
 
@@ -74,6 +157,7 @@ impl Board for Plain {
         if stroke.brush == "no such brush" {
             return false;
         }
+        self.state.borrow_mut().begun.push(stroke.brush.clone());
         self.open = Some((stroke.clone(), self.layer.clone(), None));
         true
     }
@@ -171,6 +255,8 @@ fn painting(w: u32, h: u32) -> (Ui, Fake, NodeId) {
     let mut u = Ui::new(s);
     let fake = Fake::default();
     u.app.paint.studio = Box::new(fake.clone());
+    // (the app's own stand-in was woken by the file's paint layer: the brush list starts over)
+    u.app.paint.picker = brushes::Picker::default();
     (u, fake, NodeId(id))
 }
 
@@ -847,4 +933,307 @@ fn the_design_panel_calls_a_paint_layer_a_painting_and_offers_no_corner_radius()
     u.app.run("select.set", json!({"ids": [id.0, rect]}));
     frames(&mut u, 2);
     assert!(!radius(&mut u), "nor a painting among other layers");
+}
+
+/// The brush list opened from its button in the pill.
+fn open_brushes(u: &mut Ui) {
+    let p = panel::brush_button(&u.app);
+    click(u, p);
+    assert!(u.app.paint.picker.open, "the brush button opens the list");
+}
+
+/// The key of the brush at `place` in the set shown.
+fn listed(u: &Ui, place: usize) -> String {
+    let picker = &u.app.paint.picker;
+    picker.shelf[picker.set.expect("a set is shown")].brushes[place].0.clone()
+}
+
+fn typed(u: &mut Ui, text: &str) {
+    u.frame(vec![Event::Text(text.to_string())]);
+    u.frame(vec![]);
+}
+
+/// A brush set file of this test's own, in a folder of its own under the system's temporary one.
+fn brush_file(test: &str, file: &str, set: &str, names: &[&str]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("graybox-paint-ui-tests-{}-{test}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(file);
+    std::fs::write(&path, figcraft_paint_gpu::library::example_set(set, names)).unwrap();
+    path
+}
+
+#[test]
+fn the_colour_stays_where_it_is_whatever_the_tool() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    let first = button(&mut u, "Colour");
+    assert_eq!(first, panel::swatch_button(&u.app));
+    for tool in Tool::ALL {
+        u.app.paint.tool = tool;
+        frames(&mut u, 2);
+        assert_eq!(button(&mut u, "Colour"), first, "{tool:?}");
+    }
+    // and so does Done: the pill is as wide for every tool
+    u.app.paint.tool = Tool::Brush;
+    frames(&mut u, 2);
+    let done = button(&mut u, "Done");
+    for tool in [Tool::Fill, Tool::Eyedropper, Tool::Smudge] {
+        u.app.paint.tool = tool;
+        frames(&mut u, 2);
+        assert_eq!(button(&mut u, "Done"), done, "{tool:?}");
+    }
+}
+
+#[test]
+fn the_default_brush_is_the_renderers() {
+    assert_eq!(brushes::DEFAULT, figcraft_paint_gpu::DEFAULT_BRUSH);
+    assert_eq!(brushes::FILES, figcraft_paint_gpu::library::EXTENSIONS);
+    assert_eq!(brushes::FILES, figcraft_engine::cmd::paint_layer::BRUSH_FILES);
+}
+
+#[test]
+fn the_brush_list_shows_the_library_and_a_click_gives_the_tool_that_brush() {
+    let (mut u, fake, id) = painting(64, 64);
+    open(&mut u, id);
+    assert_eq!(fake.0.borrow().shelf_reads, 0, "the library is not read before it is needed");
+    open_brushes(&mut u);
+    frames(&mut u, 2);
+    // the app's own sets, in the library's order; it opens on the set of the brush in hand
+    let names: Vec<String> = u.app.paint.picker.shelf.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names.len(), 21, "{names:?}");
+    assert_eq!(names[0], "Sketching");
+    let on = u.app.paint.picker.set.expect("a set is shown");
+    assert!(u.app.paint.picker.shelf[on].brushes.iter().any(|(key, _)| key == brushes::DEFAULT));
+    let said = labels(&mut u);
+    for name in [brushes::RECENT, "Sketching", "Inking", brushes::IMPORT] {
+        assert!(said.iter().any(|l| l == name), "{name} in {said:?}");
+    }
+    // another set, by its name in the column
+    let inking = names.iter().position(|n| n == "Inking").unwrap();
+    let p = panel::brush_set(&u.app, inking + 1);
+    click(&mut u, p);
+    assert_eq!(u.app.paint.picker.set, Some(inking));
+    // a click on a brush: the brush tool has it, and the list stays for another look
+    let key = listed(&u, 1);
+    let p = panel::brush_row(&u.app, 1);
+    click(&mut u, p);
+    assert_eq!(u.app.paint.tips[0].brush, key);
+    assert!(u.app.paint.picker.open);
+    assert_eq!(fake.0.borrow().shelf_reads, 1, "the library is read once, not every frame");
+    // only the previews in view were asked for, and each once
+    let asked = fake.0.borrow().previews_asked.clone();
+    assert!(!asked.is_empty() && asked.len() <= 24, "{} previews asked for", asked.len());
+    let distinct: std::collections::HashSet<&String> = asked.iter().collect();
+    assert_eq!(distinct.len(), asked.len(), "a preview is asked for once: {asked:?}");
+    // Esc closes the list and leaves the painting open
+    key_press(&mut u, Key::Escape);
+    assert!(!u.app.paint.picker.open);
+    assert_eq!(u.app.paint.mode, Mode::Edit(id));
+    // the stroke is painted with the brush picked, which now leads the brushes used last
+    line(&mut u, (10.0, 10.0), (30.0, 10.0));
+    assert_eq!(fake.0.borrow().begun.last(), Some(&key));
+    assert_eq!(u.app.paint.picker.recent, vec![key]);
+}
+
+/// A key pressed and let go (the list's own Esc: `key` is also a brush's name here).
+fn key_press(u: &mut Ui, k: Key) {
+    key(u, k);
+}
+
+#[test]
+fn a_press_outside_the_list_closes_it() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    open_brushes(&mut u);
+    frames(&mut u, 2);
+    let corner = u.app.canvas.rect.min + egui::vec2(6.0, 6.0);
+    press(&mut u, corner, true);
+    press(&mut u, corner, false);
+    u.frame(vec![]);
+    assert!(!u.app.paint.picker.open);
+    assert_eq!(u.app.paint.mode, Mode::Edit(id), "the painting stays open");
+    // the button opens it and closes it
+    open_brushes(&mut u);
+    let p = panel::brush_button(&u.app);
+    click(&mut u, p);
+    assert!(!u.app.paint.picker.open);
+    // a tool that paints with no brush has no brush button, and no list
+    open_brushes(&mut u);
+    u.app.paint.tool = Tool::Fill;
+    frames(&mut u, 2);
+    assert!(!u.app.paint.picker.open);
+    assert!(!labels(&mut u).iter().any(|l| l == brushes::BUTTON));
+}
+
+#[test]
+fn the_brush_the_eraser_and_the_smudge_each_remember_their_brush() {
+    let (mut u, fake, id) = painting(64, 64);
+    open(&mut u, id);
+    let mut picked = Vec::new();
+    for (i, (tool_key, row)) in [(Key::B, 2), (Key::E, 3), (Key::S, 4)].into_iter().enumerate() {
+        key(&mut u, tool_key);
+        open_brushes(&mut u);
+        frames(&mut u, 2);
+        let brush = listed(&u, row);
+        let p = panel::brush_row(&u.app, row);
+        click(&mut u, p);
+        assert_eq!(u.app.paint.tips[i].brush, brush);
+        picked.push(brush);
+        key(&mut u, Key::Escape);
+        assert!(!u.app.paint.picker.open);
+    }
+    assert_eq!(picked.iter().collect::<std::collections::HashSet<_>>().len(), 3);
+    // back on each tool, a stroke is painted with that tool's brush
+    for (tool_key, brush) in [(Key::B, &picked[0]), (Key::E, &picked[1]), (Key::S, &picked[2])] {
+        key(&mut u, tool_key);
+        line(&mut u, (10.0, 40.0), (30.0, 40.0));
+        assert_eq!(fake.0.borrow().begun.last(), Some(brush));
+    }
+    // the brushes used last, the latest first
+    assert_eq!(u.app.paint.picker.recent, vec![picked[2].clone(), picked[1].clone(), picked[0].clone()]);
+    // and Recent lists them: a click there picks one again
+    key(&mut u, Key::B);
+    open_brushes(&mut u);
+    let p = panel::brush_set(&u.app, 0);
+    click(&mut u, p);
+    assert_eq!(u.app.paint.picker.set, None);
+    let p = panel::brush_row(&u.app, 0);
+    click(&mut u, p);
+    assert_eq!(u.app.paint.tips[0].brush, picked[2]);
+}
+
+#[test]
+fn the_brushes_used_last_are_eight_at_most_and_none_twice() {
+    let mut picker = brushes::Picker::default();
+    for name in ["a", "b", "a", "", "c", "d", "e", "f", "g", "h", "i"] {
+        picker.used(name);
+    }
+    assert_eq!(picker.recent, ["i", "h", "g", "f", "e", "d", "c", brushes::DEFAULT]);
+}
+
+#[test]
+fn the_search_looks_in_every_set_and_its_keys_are_not_the_tools() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    open_brushes(&mut u);
+    frames(&mut u, 2);
+    // typed with the list open, the letters go to the search: E is not the eraser here
+    let e = Event::Key { key: Key::E, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    u.frame(vec![e, Event::Text("e".to_string())]);
+    typed(&mut u, "lem");
+    assert_eq!(u.app.paint.picker.search, "elem");
+    assert_eq!(u.app.paint.tool, Tool::Brush);
+    // every brush whose name or set has the words, whatever its set
+    let all: Vec<(String, String, String)> =
+        u.app.paint.picker.shelf.iter().flat_map(|s| s.brushes.iter().map(|(key, name)| (key.clone(), name.clone(), s.name.clone()))).collect();
+    let expected: Vec<&String> = all
+        .iter()
+        .filter(|(_, name, set)| name.to_lowercase().contains("elem") || set.to_lowercase().contains("elem"))
+        .map(|(key, ..)| key)
+        .collect();
+    assert!(expected.len() >= 2, "the library has its Elements set");
+    assert_ne!(u.app.paint.picker.shelf[0].name, "Elements", "found outside the set that was shown");
+    let said = labels(&mut u);
+    let first = all.iter().find(|(key, ..)| key == expected[0]).unwrap();
+    assert!(said.contains(&first.1), "{} in {said:?}", first.1);
+    // Enter takes the first one and closes the list
+    key(&mut u, Key::Enter);
+    assert_eq!(&u.app.paint.tips[0].brush, expected[0]);
+    assert!(!u.app.paint.picker.open);
+    assert_eq!(u.app.paint.mode, Mode::Edit(id));
+    // words no brush has: the list says so
+    open_brushes(&mut u);
+    frames(&mut u, 2);
+    typed(&mut u, "zzzz");
+    assert!(u.app.paint.picker.search.ends_with("zzzz"));
+}
+
+#[test]
+fn what_each_tool_paints_with_is_kept_in_the_preferences_and_read_at_the_next_start() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    open_brushes(&mut u);
+    frames(&mut u, 2);
+    let brush = listed(&u, 3);
+    let p = panel::brush_row(&u.app, 3);
+    click(&mut u, p);
+    key(&mut u, Key::Escape);
+    u.app.paint.tips[0].size = 37.0;
+    u.app.paint.tips[1].opacity = 0.5;
+    line(&mut u, (10.0, 10.0), (30.0, 10.0));
+    // leaving Paint mode keeps them at once
+    key(&mut u, Key::Escape);
+    assert_eq!(u.app.paint.mode, Mode::Off);
+    let kept = u.app.session.prefs.plugin_settings.get("graybox.paint").expect("kept in the preferences").clone();
+    assert_eq!(kept["tips"][0]["brush"], json!(brush));
+    assert_eq!(kept["tips"][0]["size"], json!(37.0));
+    assert_eq!(kept["tips"][1]["opacity"], json!(0.5));
+    assert_eq!(kept["recent"], json!([brush]));
+    // the next start: an app with those preferences has them before anything is painted
+    let mut s = Session::new();
+    s.prefs.plugin_settings.insert("graybox.paint".to_string(), kept);
+    let mut next = Ui::new(s);
+    next.app.paint.studio = Box::new(Fake::default());
+    frames(&mut next, 2);
+    assert_eq!(next.app.paint.tips[0].brush, brush);
+    assert_eq!(next.app.paint.tips[0].size, 37.0);
+    assert_eq!(next.app.paint.tips[1].opacity, 0.5);
+    assert_eq!(next.app.paint.picker.recent, vec![brush]);
+    // junk in the preferences is passed over
+    let mut s = Session::new();
+    let junk = json!({"tips": [{"brush": 7, "size": "wide", "opacity": -4}, 3, {"size": 1e12}], "recent": [1, "Round Pen", null]});
+    s.prefs.plugin_settings.insert("graybox.paint".to_string(), junk.as_object().unwrap().clone().into_iter().collect());
+    let mut odd = Ui::new(s);
+    frames(&mut odd, 2);
+    assert_eq!(odd.app.paint.tips[0].brush, "");
+    assert_eq!(odd.app.paint.tips[0].opacity, 0.01);
+    assert_eq!(odd.app.paint.tips[2].size, super::MAX_BRUSH);
+    assert_eq!(odd.app.paint.picker.recent, vec!["Round Pen".to_string()]);
+}
+
+#[test]
+fn a_brush_file_is_imported_as_a_set_of_its_own_and_removed_again() {
+    let (mut u, fake, id) = painting(64, 64);
+    open(&mut u, id);
+    assert_eq!(fake.0.borrow().kept_in, Some(None), "no settings folder here: imports last the run");
+    let path = brush_file("import", "My Inks.brushset", "My Inks", &["Fine", "Bold"]);
+    u.app.run("paint.brush.import", json!({"path": path.to_string_lossy()}));
+    frames(&mut u, 3);
+    assert_eq!(u.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some("2 brushes imported as \"My Inks\""));
+    // the list goes to the new set, after the app's own
+    open_brushes(&mut u);
+    frames(&mut u, 2);
+    let set = u.app.paint.picker.shelf.last().unwrap().clone();
+    assert_eq!((set.name.as_str(), set.file.as_deref()), ("My Inks", Some("My Inks.brushset")));
+    assert_eq!(u.app.paint.picker.set, Some(u.app.paint.picker.shelf.len() - 1));
+    assert!(labels(&mut u).iter().any(|l| l == "My Inks"));
+    // its brushes are picked and painted with like any other
+    let p = panel::brush_row(&u.app, 1);
+    click(&mut u, p);
+    assert_eq!(u.app.paint.tips[0].brush, "My Inks/Bold");
+    key(&mut u, Key::Escape);
+    line(&mut u, (10.0, 10.0), (30.0, 10.0));
+    assert_eq!(fake.0.borrow().begun.last().map(String::as_str), Some("My Inks/Bold"));
+    // removed: the set is gone, and the tool that had its brush has the default one again
+    u.app.run("paint.brush.remove", json!({"file": "My Inks.brushset"}));
+    frames(&mut u, 3);
+    assert!(u.app.paint.picker.shelf.iter().all(|s| s.file.is_none()));
+    assert_eq!(u.app.paint.tips[0].brush, "");
+    line(&mut u, (10.0, 30.0), (30.0, 30.0));
+    assert_eq!(fake.0.borrow().begun.last().map(String::as_str), Some(""));
+    // a file that is no brush file: said, nothing added
+    let notes = path.with_file_name("notes.abr");
+    std::fs::write(&notes, b"some notes").unwrap();
+    u.app.run("paint.brush.import", json!({"path": notes.to_string_lossy()}));
+    frames(&mut u, 3);
+    let said = u.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(said.contains("notes.abr") && said.contains("not a brush file"), "{said}");
+    assert!(u.app.paint.picker.shelf.iter().all(|s| s.file.is_none()));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// A whole stroke between two of the layer's pixels.
+fn line(u: &mut Ui, a: (f64, f64), b: (f64, f64)) {
+    let (a, b) = (at(u, a.0, a.1), at(u, b.0, b.1));
+    stroke(u, a, b);
 }
