@@ -633,6 +633,34 @@ fn brushes_lists_the_library_set_by_set() {
 }
 
 #[test]
+fn how_strokes_are_steadied_is_asked_of_the_app() {
+    let mut s = Session::new();
+    s.ui_requests.clear();
+    let asked = json!({"mode": "string", "length": 60});
+    assert_eq!(ex(&mut s, "paint.steady", asked), json!({"mode": "string", "length": 60.0}));
+    assert_eq!(s.ui_requests.iter().find(|r| r.kind == "paint.steady").map(|r| r.data.clone()), Some(json!({"mode": "string", "length": 60.0})));
+    // one of them alone is enough
+    assert_eq!(ex(&mut s, "paint.steady", json!({"amount": 0.25})), json!({"amount": 0.25}));
+    assert_eq!(ex(&mut s, "paint.steady", json!({"mode": "off"})), json!({"mode": "off"}));
+    // (a null is a thing not given, as in every command)
+    assert_eq!(ex(&mut s, "paint.steady", json!({"mode": "smooth", "amount": null})), json!({"mode": "smooth"}));
+    let junk = [
+        json!({}),
+        json!({"mode": "wobbly"}),
+        json!({"mode": 3}),
+        json!({"amount": 0}),
+        json!({"amount": 2}),
+        json!({"amount": "half"}),
+        json!({"length": 1}),
+        json!({"length": 900}),
+        json!({"amount": null}),
+    ];
+    for junk in junk {
+        assert!(!refused(&mut s, "paint.steady", junk.clone()).is_empty(), "{junk}");
+    }
+}
+
+#[test]
 fn the_pens_pressure_curve_is_asked_of_the_app() {
     let mut s = Session::new();
     s.ui_requests.clear();

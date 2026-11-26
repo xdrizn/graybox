@@ -3,6 +3,38 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.5 (2026-11-26): Stabilisation. A stroke can now be **steadied**, a painted one and the
+  vector pencil's alike, in two ways:
+  - **Smooth**: the brush runs after the pointer, so a shaky hand draws a calm line; the more
+    smoothing, the further behind. It goes on towards the pointer while the hand rests and
+    reaches it when the stroke ends.
+  - **String**: the brush is pulled on a string of a set length and stays put while the string
+    is slack, so the hand can turn on the spot before it pulls on. The stroke ends where the
+    brush is. **The string is drawn on screen**, from the brush to the pointer (hanging while it
+    is slack), with the brush's ring at the brush.
+  - **Where it is set**: a chip beside the Pixel / Vector switch ("Smoothing: off", "Smooth 50%",
+    "String 40 px"), in the same place on both sides of the switch. It opens a small panel: Off /
+    Smooth / String, one slider (the amount, or the string's length) and a line that says what the
+    way does. The panel stays open while the canvas is drawn on, so a setting is tried at once;
+    Esc or its × closes it. Off until it is asked for; kept with the other Paint settings.
+  - **Command**: `paint.steady {mode?: off | smooth | string, amount?: 0.01–1, length?: 2–200}`.
+  - **Measured** (release build, this machine, Direct3D 12; a shaky line of 87 pointer positions
+    drawn in about 0.6 s, off, smoothed and on a string): a frame every 5.0 ms each time (95%: 5.3
+    to 5.5 ms); painting the new samples 1.3 to 2.5 ms a frame; the stroke stored in 1.6 to
+    4.3 ms. The shake was drawn 14 pixels high with a brush of 5: the stroke's stored box was 28
+    pixels high off, 15 smoothed at 50% and 22 on a string of 40.
+  - **Checked in the app** (scratch file, scratch `APPDATA`): the same shaky line with the three
+    ways, on a painting and with the vector pencil; the string slack and taut, with the ring at
+    the brush; a smoothed brush reaching a resting pointer; the panel; the chip over Paint mode's
+    pill and over the app's own with the pencil; the vector lines' sizes in the document (520
+    wide off and smoothed, 460 on a string of 60: a string's length short); what the settings file
+    keeps.
+  - **Only the owner can check**: the feel under his hand and pen, and which amount he wants to
+    start from.
+  - **Known limits**: a smoothed stroke's last step to the pointer, when the button is let go,
+    is a straight one (seen only when the hand is far ahead: heavy smoothing, a fast stroke); the
+    pressure is not smoothed; no key for it; the vector eraser is not steadied. In the browser
+    build only the vector pencil has it (paintings are read-only there).
 - G18.4 (2026-11-26): Pen. A tablet's pen now paints with its **pressure**: the brush answers to
   it as each brush is made to (a pen's line swells and thins, an airbrush gets denser). The mouse
   paints as before, at the brush's full size.
@@ -1472,6 +1504,30 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.5 (2026-11-26), taken without the owner:
+  - **One setting for the app**, for every brush and for the vector pencil, like the pressure
+    curve; not a setting of each brush. It works on the pointer before the brush engine sees it,
+    so a brush's own smoothing (ProCraft's, part of the brush) still does what the brush says.
+  - **Off until asked for.** A new user's first stroke is under the pointer.
+  - **Smoothing goes by time**: the brush covers a share of its way to the pointer each
+    millisecond, the same however many pointer positions a frame brings. At 100% the gap falls to
+    about a third in 0.3 s; the time grows with the square of the amount (50%: 75 ms), so the
+    low half of the slider is gentle.
+  - **The string's length is in screen points** (2 to 200, 40 to start): what is drawn on screen
+    is what is set, at any zoom.
+  - **How a stroke ends**: smoothed, at the pointer (the brush goes there); on a string, where
+    the brush is (the string is not reeled in).
+  - **The chip is beside the Pixel / Vector switch**, not in the pill: the app's own pill (shown
+    with the vector pencil) is upstream's, and one place for both sides is easier to find again.
+  - The settings panel **stays open while drawing**, like the pen's readout; the brush list, the
+    pen's readout and it show one at a time.
+  - The eraser and the smudge of a painting are steadied as the brush is; the **vector eraser is
+    not** (it rubs out what it passes over: it should be where the pointer is).
+  - The pointer positions of one frame are now given times spread over the time **since the frame
+    before** (before: since the last sample), so a brush that stood still for a while does not
+    make the next samples look slow to the brush engine.
+  - Seen while checking, left for G18.8: the vector pencil's own fitting already irons out a
+    small regular shake (a zigzag 14 high came out as a straight line with smoothing off).
 - G18.4 (2026-11-26), taken without the owner:
   - **The pen is read through Windows Ink** (the system's pointer messages, which the app's
     windowing library turns into touches that carry pressure). The other way a tablet can speak
@@ -1922,6 +1978,10 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.5 Stabilisation: `crates/ui-egui/src/app/commands.rs` UI request (`"paint.steady"` →
+  `game::paint::steady_request`); `crates/ui-egui/src/canvas/input.rs` `send` (every pointer
+  event to the tools goes through `game::paint::steady_pencil`, which gives the pencil's stroke
+  the steadied point and anything else its own).
 - G18.4 Pen: `crates/ui-egui/src/app/commands.rs` UI request (`"paint.pen"` →
   `game::paint::pen_request`); `crates/ui-egui/src/control.rs` `ui_input` (a `{touch}` event →
   `game::paint::control_touch`, which makes the touch and the pointer events a window makes of

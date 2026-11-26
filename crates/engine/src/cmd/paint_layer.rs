@@ -125,6 +125,13 @@ pub fn specs() -> Vec<CommandSpec> {
             pen
         ),
         spec!(
+            "paint.steady",
+            "Set how strokes are steadied",
+            "{mode? (off | smooth | string), amount? (0.01–1: with `smooth`, how far the brush runs behind the pointer), length? (2–200: with `string`, the string's length on screen)}  the brush follows the pointer steadied: smoothed (it catches up when the stroke ends) or pulled on a string (it stays put while the string is slack). For painted strokes and the vector pencil; kept with the person's settings → what was set",
+            false,
+            steady
+        ),
+        spec!(
             "paint.brushes",
             "List the brushes",
             "{search? (only the brushes whose name, or whose set's name, holds these words)}  the brush library, set by set: the sets that come with the app, then the imported ones → {count, sets: [{name, brushes: [the names paint.brush and paint.stroke take]}]}",
@@ -523,6 +530,34 @@ fn pen(s: &mut Session, p: &Value) -> Result<Value> {
     let curve = curve.ok_or_else(|| bad(cmd, "`curve` must be a number from 0.25 to 4"))?;
     let set = json!({"curve": curve});
     s.request_ui("paint.pen", set.clone());
+    Ok(set)
+}
+
+fn steady(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.steady";
+    let mut set = serde_json::Map::new();
+    match get(p, "mode") {
+        None => {}
+        Some(Value::String(mode)) if ["off", "smooth", "string"].contains(&mode.as_str()) => {
+            set.insert("mode".to_string(), json!(mode));
+        }
+        Some(_) => return Err(bad(cmd, "`mode` must be off, smooth or string")),
+    }
+    for (name, least, most) in [("amount", 0.01, 1.0), ("length", 2.0, 200.0)] {
+        match get(p, name) {
+            None => {}
+            Some(v) => {
+                let v = v.as_f64().filter(|v| v.is_finite() && (least..=most).contains(v));
+                let v = v.ok_or_else(|| bad(cmd, format!("`{name}` must be a number from {least} to {most}")))?;
+                set.insert(name.to_string(), json!(v));
+            }
+        }
+    }
+    if set.is_empty() {
+        return Err(bad(cmd, "give `mode`, `amount` or `length`"));
+    }
+    let set = Value::Object(set);
+    s.request_ui("paint.steady", set.clone());
     Ok(set)
 }
 

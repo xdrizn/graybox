@@ -30,7 +30,10 @@ pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
         painter.ctx().request_repaint_after(std::time::Duration::from_millis(50));
     }
     match app.paint.mode {
-        Mode::Off => false,
+        Mode::Off => {
+            super::steady::draw_pencil(app, painter);
+            false
+        }
         Mode::New => {
             draw_new(app, painter);
             true
@@ -208,11 +211,22 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
     if app.paint.open.is_none() && app.paint.studio.progress() == Progress::Starting {
         notice(app, painter, "Preparing the brushes… you can draw already: the strokes are painted in a moment", &t);
     }
-    // The brush under the pointer.
+    // The brush under the pointer; or, steadied, where it is, with its string to the pointer.
     let across = zoom * app.paint.tip().map_or(0.0, |t| t.size);
-    if let (Some(p), Some(egui::CursorIcon::None)) = (app.paint.pointer, app.paint.cursor) {
+    let steadied = app.paint.drawing.as_ref().filter(|d| d.steady.how() != figcraft_paint::steady::Steady::Off).map(|d| {
+        let [x, y] = d.steady.brush();
+        (pos2(x, y), d.pointer, d.steady.how())
+    });
+    let ring = match steadied {
+        Some((brush, ..)) => (across >= super::input::CURSOR_FROM).then_some(brush),
+        None => app.paint.pointer.filter(|_| app.paint.cursor == Some(egui::CursorIcon::None)),
+    };
+    if let Some(p) = ring {
         painter.circle_stroke(p, across / 2.0, Stroke::new(2.0, Color32::from_black_alpha(140)));
         painter.circle_stroke(p, across / 2.0, Stroke::new(1.0, Color32::from_white_alpha(230)));
+    }
+    if let Some((brush, pointer, how)) = steadied {
+        super::steady::string(painter, brush, pointer, how);
     }
     // The eyedropper: a ring of the colour it has, beside the pointer.
     if let (Some(p), Some(egui::CursorIcon::Crosshair), Tool::Eyedropper) = (app.paint.pointer, app.paint.cursor, app.paint.tool_now()) {

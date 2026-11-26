@@ -75,7 +75,7 @@ pub(crate) struct Picker {
     housed: bool,
     /// What the preferences hold of the tools' brushes and the recent ones, and since when that is
     /// no longer what is set.
-    kept: Option<([Tip; 3], Vec<String>, f32)>,
+    kept: Option<([Tip; 3], Vec<String>, f32, super::steady::Set)>,
     changed: Option<Instant>,
     /// The search field takes the keyboard on the next frame.
     focus: bool,
@@ -191,13 +191,16 @@ fn load(app: &mut FigApp) {
     if let Some(bend) = kept.get("pressure").and_then(Value::as_f64) {
         app.paint.pen.curve = figcraft_paint::pen::Curve::new(bend as f32);
     }
+    if let Some(steady) = kept.get("steady") {
+        app.paint.steady.set.take(steady);
+    }
     app.paint.picker.kept = Some(now(app));
 }
 
-/// What is kept, as it is now: each tool's brush, size and opacity, the brushes used last and the
-/// pen's pressure curve.
-fn now(app: &FigApp) -> ([Tip; 3], Vec<String>, f32) {
-    (app.paint.tips.clone(), app.paint.picker.recent.clone(), app.paint.pen.curve.bend())
+/// What is kept, as it is now: each tool's brush, size and opacity, the brushes used last, the
+/// pen's pressure curve and how strokes are steadied.
+fn now(app: &FigApp) -> ([Tip; 3], Vec<String>, f32, super::steady::Set) {
+    (app.paint.tips.clone(), app.paint.picker.recent.clone(), app.paint.pen.curve.bend(), app.paint.steady.set)
 }
 
 /// Writes each tool's brush, size and opacity and the brushes used last to the preferences, when
@@ -213,6 +216,7 @@ pub(crate) fn keep_now(app: &mut FigApp) {
     kept.insert("tips".to_string(), json!(tips));
     kept.insert("recent".to_string(), json!(now.1));
     kept.insert("pressure".to_string(), json!(now.2));
+    kept.insert("steady".to_string(), now.3.kept());
     app.session.prefs_unsaved = true;
     app.paint.picker.kept = Some(now);
 }

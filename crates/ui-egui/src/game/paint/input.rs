@@ -7,6 +7,7 @@
 use egui::{Event, Key, Pos2};
 use figcraft_doc::NodeId;
 use figcraft_paint::Sample;
+use figcraft_paint::steady::Steadier;
 use serde_json::json;
 use web_time::Instant;
 
@@ -162,24 +163,36 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
                 {
                     // A press that brings pressure is a pen's: the brush answers to it.
                     stroke.pen = matches!(from, From::Touch(Some(_)));
-                    app.paint.drawing = Some(Drawing { id, stroke, fed: 0, clock_ms: time_ms, touch: matches!(from, From::Touch(_)) });
+                    let touch = matches!(from, From::Touch(_));
+                    // The brush starts on the pointer and follows it steadied from there.
+                    let steady = Steadier::start(app.paint.steady.set.how(), [pos.x, pos.y], time_ms);
+                    app.paint.drawing = Some(Drawing { id, stroke, fed: 0, clock_ms: time_ms, touch, steady, pointer: *pos });
                     app.paint.stats = super::Stats::default();
                     sample(app, inverse, *pos, time_ms, *from);
                 }
             }
-            Event::PointerMoved(pos) => sample(app, inverse, *pos, time_ms, *from),
-            Event::PointerButton { pos, pressed: false, .. } => {
-                sample(app, inverse, *pos, time_ms, *from);
-                finish(app);
+            Event::PointerMoved(pos) => {
+                let brush = follow(app, *pos, time_ms);
+                sample(app, inverse, brush, time_ms, *from);
             }
+            Event::PointerButton { pos, pressed: false, .. } => lift(app, inverse, Some(*pos), time_ms, *from),
             _ => {}
         }
     }
+    // A smoothed brush goes on towards a pointer that rests.
+    if let Some(pointer) = app.paint.drawing.as_ref().map(|d| d.pointer) {
+        let brush = follow(app, pointer, now_ms);
+        sample(app, inverse, brush, now_ms, From::Mouse);
+    }
     // A release this mode never saw (it came while the canvas was panned, or off the window).
     if !down {
-        finish(app);
+        lift(app, inverse, None, now_ms, From::Mouse);
     }
     feed(app);
+    if let Some(d) = app.paint.drawing.as_mut() {
+        // (the next frame's events are laid over the time since this one)
+        d.clock_ms = now_ms;
+    }
     if app.paint.drawing.is_some() {
         let now = Instant::now();
         if let Some(last) = app.paint.stats.last_frame.replace(now) {
@@ -187,6 +200,31 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
         }
         ui.ctx().request_repaint();
     }
+}
+
+/// The pointer of the stroke being drawn is at screen point `pos`: where its brush is now, as it
+/// follows steadied (the pointer itself with no stroke, or nothing to steady).
+fn follow(app: &mut FigApp, pos: Pos2, time_ms: f64) -> Pos2 {
+    let Some(d) = app.paint.drawing.as_mut() else { return pos };
+    if pos.is_finite() {
+        d.pointer = pos;
+        d.steady.follow([pos.x, pos.y], time_ms);
+    }
+    let [x, y] = d.steady.brush();
+    Pos2::new(x, y)
+}
+
+/// The pointer is let go at screen point `pos` (none: where it was last seen): the brush follows
+/// it there, a smoothed one then reaches it, and the stroke ends.
+fn lift(app: &mut FigApp, inverse: figcraft_geom::Affine, pos: Option<Pos2>, time_ms: f64, from: From) {
+    let Some(pos) = pos.or_else(|| app.paint.drawing.as_ref().map(|d| d.pointer)) else { return };
+    let brush = follow(app, pos, time_ms);
+    sample(app, inverse, brush, time_ms, from);
+    let end = app.paint.drawing.as_mut().and_then(|d| d.steady.finish([pos.x, pos.y]));
+    if let Some([x, y]) = end {
+        sample(app, inverse, Pos2::new(x, y), time_ms, from);
+    }
+    finish(app);
 }
 
 /// Screen point `pos` as the next sample of the stroke being drawn, with the pressure of where it
@@ -211,7 +249,6 @@ fn sample(app: &mut FigApp, inverse: figcraft_geom::Affine, pos: Pos2, time_ms: 
     let same = d.stroke.samples.last().is_some_and(|l| l.x == next.x && l.y == next.y && (l.pressure - next.pressure).abs() < 0.01);
     if next.is_finite() && !same && d.stroke.samples.len() < figcraft_paint::stroke::MAX_SAMPLES {
         d.stroke.samples.push(next);
-        d.clock_ms = time_ms;
     }
 }
 
@@ -320,10 +357,14 @@ pub(crate) fn step_size(size: f32, up: bool) -> f32 {
 
 /// A key pressed in Paint mode: true when it was Paint mode's (the app's shortcuts leave it alone).
 pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
+    let Event::Key { key, pressed: true, repeat, modifiers, .. } = ev else { return false };
+    // Esc with the smoothing settings open closes them only (with the vector pencil too).
+    if *key == Key::Escape && super::steady::close_if_open(app) {
+        return true;
+    }
     if app.paint.mode == Mode::Off {
         return false;
     }
-    let Event::Key { key, pressed: true, repeat, modifiers, .. } = ev else { return false };
     // Esc with a colour picker open closes the picker only.
     if *key == Key::Escape && crate::colorpicker::close_if_open(app) {
         return true;

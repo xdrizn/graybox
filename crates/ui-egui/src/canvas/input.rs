@@ -410,6 +410,8 @@ pub(super) fn input(app: &mut FigApp, ui: &mut Ui, resp: &egui::Response) -> boo
 
 /// Pointer event `kind` at screen point `pos`, to the tools.
 fn send(app: &mut FigApp, kind: PointerKind, pos: Pos2, m: &egui::Modifiers) {
+    // Graybox: the vector pencil's stroke is steadied as a painted one is (G18.5).
+    let pos = crate::game::paint::steady_pencil(app, kind, pos);
     let ev = pointer_event(app, kind, pos, m);
     // A hover where nothing changed since the last one finds what that one found (the state is
     // taken after it ran: what it set, such as the hovered layer, is part of it).

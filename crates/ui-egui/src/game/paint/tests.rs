@@ -6,7 +6,9 @@
 //! the brush list (the real library, with stand-in previews): a brush for each tool, the search,
 //! the brushes used last, brush files imported and removed, and what the preferences keep; the
 //! pen (touches that carry pressure, as a tablet's pen arrives): its pressure in the stroke, the
-//! pressure curve, and the readout that says whether pressure is arriving.
+//! pressure curve, and the readout that says whether pressure is arriving; strokes steadied
+//! (smoothed, or pulled on a string), painted ones and the vector pencil's, and the chip that
+//! sets how.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,6 +21,7 @@ use serde_json::json;
 
 use super::board::{Imported, Preview, ShelfSet};
 use super::pen::{self, Heard};
+use super::steady::{self, Way};
 use super::{Board, Kind, Mode, Progress, Studio, Tool, brushes, panel};
 use crate::layers_drag_tests::Ui;
 
@@ -37,6 +40,8 @@ pub(crate) struct State {
     pub(crate) begun: Vec<String>,
     /// Each stroke its boards began: whether it was a pen's, and its samples' pressures.
     pub(crate) strokes: Vec<(bool, Vec<f32>)>,
+    /// Where each stroke its boards began went: its samples, in the layer's pixels.
+    pub(crate) paths: Vec<Vec<[f32; 2]>>,
     /// The brush library (the real one, read when first asked for) and how often it changed.
     library: Option<figcraft_paint_gpu::library::Library>,
     version: u64,
@@ -164,6 +169,7 @@ impl Board for Plain {
         }
         self.state.borrow_mut().begun.push(stroke.brush.clone());
         self.state.borrow_mut().strokes.push((stroke.pen, Vec::new()));
+        self.state.borrow_mut().paths.push(Vec::new());
         self.open = Some((stroke.clone(), self.layer.clone(), None));
         true
     }
@@ -183,6 +189,9 @@ impl Board for Plain {
         let dab = Raster::from_rgba(side, side, ink.repeat((side * side) as usize)).unwrap();
         if let Some((_, pressures)) = self.state.borrow_mut().strokes.last_mut() {
             pressures.extend(samples.iter().map(|s| s.pressure));
+        }
+        if let Some(path) = self.state.borrow_mut().paths.last_mut() {
+            path.extend(samples.iter().map(|s| [s.x, s.y]));
         }
         let mut fresh = None;
         for s in samples {
@@ -1468,4 +1477,210 @@ fn the_control_channels_touch_is_a_touch_and_the_pointer_events_made_of_it() {
     events.clear();
     pen::control_touch(&json!({"touch": [1, 2], "force": 7}), &mut events).unwrap();
     assert!(matches!(events[0], Event::Touch { phase: egui::TouchPhase::Move, force: Some(f), .. } if f == 1.0));
+}
+
+/// Screen points a pixel of the painting spans.
+fn zoom(u: &Ui) -> f32 {
+    at(u, 1.0, 0.0).x - at(u, 0.0, 0.0).x
+}
+
+/// Where the stroke being drawn (or the last one) went, in the layer's pixels.
+fn path(fake: &Fake) -> Vec<[f32; 2]> {
+    fake.0.borrow().paths.last().cloned().unwrap_or_default()
+}
+
+#[test]
+fn a_pulled_string_keeps_the_brush_a_strings_length_behind_and_the_stroke_ends_there() {
+    let (mut u, fake, id) = painting(200, 100);
+    open(&mut u, id);
+    u.app.run("paint.steady", json!({"mode": "string", "length": 20}));
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.steady.set.how(), figcraft_paint::steady::Steady::String(20.0));
+    let before = undo_steps(&u);
+    let string = f64::from(20.0 / zoom(&u));
+    // slack: the pointer wanders inside the string's length and nothing more is painted
+    let (a, near) = (at(&u, 20.0, 30.0), at(&u, 20.0 + string * 0.6, 30.0));
+    u.frame(vec![Event::PointerMoved(a)]);
+    press(&mut u, a, true);
+    u.frame(vec![Event::PointerMoved(near)]);
+    u.frame(vec![Event::PointerMoved(a)]);
+    frames(&mut u, 2);
+    assert_eq!(path(&fake), vec![[20.0, 30.0]], "the brush stays where it was set down");
+    // pulled 100 pixels to the right: the brush comes a string's length behind
+    let b = at(&u, 120.0, 30.0);
+    for i in 1..=10 {
+        u.frame(vec![Event::PointerMoved(a + (b - a) * (i as f32 / 10.0))]);
+    }
+    let d = u.app.paint.drawing.as_ref().expect("still drawing");
+    assert_eq!(d.pointer, b);
+    assert!((d.steady.brush()[0] - (b.x - 20.0)).abs() < 0.01, "{:?}", d.steady.brush());
+    // let go: the stroke ends where the brush is, not at the pointer
+    press(&mut u, b, false);
+    u.frame(vec![]);
+    assert_eq!(undo_steps(&u), before + 1);
+    let went = path(&fake);
+    let last = went.last().copied().unwrap();
+    assert!((f64::from(last[0]) - (120.0 - string)).abs() < 0.05 && (last[1] - 30.0).abs() < 0.01, "{last:?}");
+    assert!(went.iter().all(|p| f64::from(p[0]) <= 120.0 - string + 0.05), "{went:?}");
+    assert!(went.windows(2).all(|w| w[1][0] > w[0][0]), "it only went forward: {went:?}");
+}
+
+#[test]
+fn a_smoothed_brush_runs_behind_goes_on_while_the_hand_rests_and_reaches_the_pointer_at_the_end() {
+    let (mut u, fake, id) = painting(200, 100);
+    open(&mut u, id);
+    u.app.run("paint.steady", json!({"mode": "smooth", "amount": 1}));
+    frames(&mut u, 2);
+    let (a, b) = (at(&u, 20.0, 30.0), at(&u, 120.0, 30.0));
+    drag_to(&mut u, a, b);
+    let behind = path(&fake).last().copied().unwrap();
+    assert!(behind[0] > 20.0 && behind[0] < 60.0, "well behind the pointer after a twelfth of a second: {behind:?}");
+    // the hand rests: the brush goes on towards it, a little each frame
+    let before = path(&fake).len();
+    frames(&mut u, 6);
+    let went = path(&fake);
+    assert!(went.len() >= before + 5, "{} then {}", before, went.len());
+    assert!(went.windows(2).all(|w| w[1][0] > w[0][0]), "{went:?}");
+    let resting = went.last().copied().unwrap();
+    assert!(resting[0] > behind[0] && resting[0] < 120.0, "{resting:?}");
+    // let go: it reaches the pointer
+    press(&mut u, b, false);
+    u.frame(vec![]);
+    assert!(u.app.paint.drawing.is_none());
+    let last = path(&fake).last().copied().unwrap();
+    assert!((last[0] - 120.0).abs() < 0.01 && (last[1] - 30.0).abs() < 0.01, "{last:?}");
+    // off: the brush is on the pointer again
+    u.app.run("paint.steady", json!({"mode": "off"}));
+    frames(&mut u, 2);
+    let (a, b) = (at(&u, 20.0, 60.0), at(&u, 120.0, 60.0));
+    drag_to(&mut u, a, b);
+    let on = path(&fake).last().copied().unwrap();
+    assert!((on[0] - 120.0).abs() < 0.01, "{on:?}");
+    press(&mut u, b, false);
+    u.frame(vec![]);
+}
+
+#[test]
+fn the_smoothing_chip_sets_the_way_and_its_number_and_they_are_kept() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    assert_eq!(u.app.paint.steady.set, steady::Set::default());
+    assert_eq!(u.app.paint.steady.set.way, Way::Off, "off until it is asked for");
+    let chip = button(&mut u, steady::BUTTON);
+    assert_eq!(chip, panel::steady_chip(&u.app));
+    click(&mut u, chip);
+    assert!(u.app.paint.steady.open);
+    // the string, and its length dragged to the middle of what there is
+    let way = panel::steady_way(&u.app, Way::String);
+    click(&mut u, way);
+    assert_eq!(u.app.paint.steady.set.way, Way::String);
+    let (from, to) = (panel::steady_slider(&u.app, 0.2), panel::steady_slider(&u.app, 0.5));
+    u.frame(vec![Event::PointerMoved(from)]);
+    press(&mut u, from, true);
+    u.frame(vec![Event::PointerMoved(to)]);
+    press(&mut u, to, false);
+    u.frame(vec![]);
+    assert_eq!(u.app.paint.steady.set.length, 101.0, "half way from 2 to 200");
+    assert!(u.app.paint.drawing.is_none(), "a press in the panel paints nothing");
+    assert_eq!(undo_steps(&u), 1, "only the painting's making");
+    // smoothing has a number of its own, and the string keeps its
+    let way = panel::steady_way(&u.app, Way::Smooth);
+    click(&mut u, way);
+    let quarter = panel::steady_slider(&u.app, 0.25);
+    click(&mut u, quarter);
+    assert_eq!(u.app.paint.steady.set.way, Way::Smooth);
+    assert!((u.app.paint.steady.set.amount - 0.26).abs() < 0.011, "{}", u.app.paint.steady.set.amount);
+    assert_eq!(u.app.paint.steady.set.length, 101.0);
+    // the pen's readout and the settings do not show at once
+    let pen_button = panel::pen_button(&u.app);
+    click(&mut u, pen_button);
+    assert!(u.app.paint.pen.open && !u.app.paint.steady.open);
+    click(&mut u, chip);
+    assert!(!u.app.paint.pen.open && u.app.paint.steady.open);
+    // Esc closes the settings, and only then the mode; what was set is kept and read at the next start
+    key_press(&mut u, Key::Escape);
+    assert!(!u.app.paint.steady.open);
+    assert_eq!(u.app.paint.mode, Mode::Edit(id));
+    key_press(&mut u, Key::Escape);
+    assert_eq!(u.app.paint.mode, Mode::Off);
+    let kept = u.app.session.prefs.plugin_settings["graybox.paint"]["steady"].clone();
+    assert_eq!((kept["mode"].as_str(), kept["length"].as_f64()), (Some("smooth"), Some(101.0)));
+    let prefs = u.app.session.prefs.clone();
+    let (mut again, _, id) = painting(64, 64);
+    again.app.session.prefs = prefs;
+    open(&mut again, id);
+    assert_eq!((again.app.paint.steady.set.way, again.app.paint.steady.set.length), (Way::Smooth, 101.0));
+    // junk in the preferences is brought into what there is
+    let mut set = steady::Set::default();
+    set.take(&json!({"mode": "wobbly", "amount": 40, "length": -3}));
+    assert_eq!((set.way, set.amount, set.length), (Way::Off, 1.0, 2.0));
+    set.take(&json!({"amount": "half", "length": null}));
+    assert_eq!((set.amount, set.length), (1.0, 2.0));
+}
+
+/// The width on the page of the vector the pencil drew last.
+fn drawn_width(u: &Ui) -> f64 {
+    let doc = u.app.session.doc().unwrap();
+    let drawn = doc.nodes().filter(|n| matches!(n.kind, figcraft_doc::NodeKind::Vector { .. })).last().expect("the pencil drew a vector");
+    drawn.width
+}
+
+#[test]
+fn the_vector_pencil_is_steadied_as_a_painted_stroke_is() {
+    use figcraft_engine::ToolId;
+    let mut u = Ui::new(Session::new());
+    u.app.paint.studio = Box::new(Fake::default());
+    frames(&mut u, 2);
+    super::vector(&mut u.app);
+    frames(&mut u, 2);
+    assert_eq!(u.app.session.tool.tool, ToolId::Pencil);
+    // the chip is beside the switch over the app's own toolbar
+    let chip = button(&mut u, steady::BUTTON);
+    assert_eq!(chip, panel::steady_chip(&u.app));
+    let c = u.app.canvas.rect.center();
+    let (a, b) = (c + egui::vec2(-150.0, -100.0), c + egui::vec2(-50.0, -100.0));
+    let page = |u: &Ui, p: Pos2| u.app.to_page(p).x;
+    let whole = page(&u, b) - page(&u, a);
+    // off: the line goes as far as the pointer
+    let draw = |u: &mut Ui| {
+        u.frame(vec![Event::PointerMoved(a)]);
+        press(u, a, true);
+        for i in 1..=10 {
+            u.frame(vec![Event::PointerMoved(a + (b - a) * (i as f32 / 10.0))]);
+        }
+        press(u, b, false);
+        u.frame(vec![]);
+    };
+    draw(&mut u);
+    assert!((drawn_width(&u) - whole).abs() < 0.5, "{} of {whole}", drawn_width(&u));
+    // on a string of 30: it ends a string's length short, where the brush was
+    u.app.run("paint.steady", json!({"mode": "string", "length": 30}));
+    frames(&mut u, 2);
+    assert_eq!(u.app.session.prefs.plugin_settings["graybox.paint"]["steady"]["mode"].as_str(), Some("string"), "kept at once outside Paint mode");
+    u.frame(vec![Event::PointerMoved(a)]);
+    press(&mut u, a, true);
+    u.frame(vec![Event::PointerMoved(a + (b - a) * 0.5)]);
+    let (steadier, pointer) = u.app.paint.steady.pencil.expect("the pencil's stroke is steadied");
+    assert_eq!(pointer, a + (b - a) * 0.5);
+    assert!((steadier.brush()[0] - (pointer.x - 30.0)).abs() < 0.01);
+    u.frame(vec![Event::PointerMoved(b)]);
+    press(&mut u, b, false);
+    u.frame(vec![]);
+    assert!(u.app.paint.steady.pencil.is_none());
+    let short = whole * 0.7;
+    assert!((drawn_width(&u) - short).abs() < 0.5, "{} of {short}", drawn_width(&u));
+    // the settings open over the chip here too, and Esc closes them before it puts the pencil down
+    click(&mut u, chip);
+    assert!(u.app.paint.steady.open);
+    key_press(&mut u, Key::Escape);
+    assert!(!u.app.paint.steady.open);
+    assert_eq!(u.app.session.tool.tool, ToolId::Pencil);
+    // the eraser is not steadied
+    u.app.run("tool.set", json!({"tool": "eraser"}));
+    frames(&mut u, 2);
+    u.frame(vec![Event::PointerMoved(a)]);
+    press(&mut u, a, true);
+    assert!(u.app.paint.steady.pencil.is_none());
+    press(&mut u, a, false);
+    u.frame(vec![]);
 }

@@ -246,6 +246,7 @@ pub(crate) fn button(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens) {
     if resp.clicked() {
         app.paint.pen.open = !app.paint.pen.open;
         app.paint.picker.open = false;
+        app.paint.steady.open = false;
     }
 }
 

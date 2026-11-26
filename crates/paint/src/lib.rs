@@ -13,6 +13,7 @@
 pub mod layer;
 pub mod pen;
 pub mod raster;
+pub mod steady;
 pub mod stroke;
 
 pub use layer::{PaintLayer, TileChange};

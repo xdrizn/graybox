@@ -27,6 +27,7 @@ mod draw;
 mod input;
 mod panel;
 mod pen;
+mod steady;
 #[cfg(test)]
 mod tests;
 
@@ -202,6 +203,10 @@ pub(crate) struct Drawing {
     pub(crate) clock_ms: f64,
     /// It began with a touch (a pen, or a finger), not the mouse.
     pub(crate) touch: bool,
+    /// Where its brush is as it follows the pointer steadied (screen points), and where the
+    /// pointer is.
+    pub(crate) steady: figcraft_paint::steady::Steadier,
+    pub(crate) pointer: Pos2,
 }
 
 /// What the canvas's own picture leaves out because it is drawn live over it, since when, and
@@ -273,6 +278,8 @@ pub struct Editor {
     pub(crate) picker: brushes::Picker,
     /// The pen: its pressure curve, and what has been heard of it.
     pub(crate) pen: pen::Pen,
+    /// How strokes are steadied (smoothing, the pulled string).
+    pub(crate) steady: steady::Steadying,
 }
 
 impl Default for Editor {
@@ -305,6 +312,7 @@ impl Default for Editor {
             panel_closed: false,
             picker: brushes::Picker::default(),
             pen: pen::Pen::default(),
+            steady: steady::Steadying::default(),
         }
     }
 }
@@ -611,6 +619,7 @@ pub(crate) fn leave(app: &mut FigApp) {
     close(app);
     app.paint.picker.open = false;
     app.paint.pen.open = false;
+    app.paint.steady.open = false;
     brushes::keep_now(app);
     app.paint.mode = Mode::Off;
     app.paint.dragging_new = None;
@@ -664,6 +673,20 @@ pub(crate) fn pen_request(app: &mut FigApp, data: &serde_json::Value) {
     if app.paint.mode == Mode::Off {
         brushes::keep_now(app);
     }
+}
+
+/// The `paint.steady` request a command made: how strokes are steadied.
+pub(crate) fn steady_request(app: &mut FigApp, data: &serde_json::Value) {
+    steady::request(app, data);
+    if app.paint.mode == Mode::Off {
+        brushes::keep_now(app);
+    }
+}
+
+/// The vector pencil's pointer event `kind` at screen point `pos`, steadied as a painted stroke
+/// is: where the pencil is given it.
+pub(crate) fn steady_pencil(app: &mut FigApp, kind: figcraft_engine::tools::PointerKind, pos: Pos2) -> Pos2 {
+    steady::pencil(app, kind, pos)
 }
 
 /// A pen or finger touch for the control channel's `ui.input`: the touch and the pointer events

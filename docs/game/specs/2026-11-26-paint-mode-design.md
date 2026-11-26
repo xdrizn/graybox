@@ -167,6 +167,10 @@ undoable) and `paint.brush {brush, size, opacity, color, eraser}` (what the next
 mode are painted with; not undoable; it is how a script or the control channel sets the brush
 until G18.2 gives it a UI).
 
+Added in G18.5: `paint.steady {mode?, amount?, length?}` (how strokes are steadied: `off`,
+`smooth` with an amount of 0.01 to 1, or `string` with a length of 2 to 200 screen points; asks
+the app, not undoable).
+
 Added in G18.4: `paint.pen {curve}` (the app's pressure curve, 0.25 to 4; asks the app, not
 undoable).
 
@@ -242,6 +246,30 @@ and sets brush, size and opacity on the tool in hand.
 - **The pill** (`panel.rs`): tools, colour, the options' room (`OPTIONS_W`: brush button, size,
   opacity; the fill's tolerance; the eyedropper's hint), the layer's size, Done. Its width is
   the same for every tool.
+
+### Stabilisation (as built in G18.5)
+
+- **`figcraft_paint::steady`** (pure, tested): `Steady` is `Off`, `Smooth(amount)` or
+  `String(length)`; a `Steadier` is one stroke's brush as it follows the pointer:
+  `follow(pointer, time_ms)` gives where the brush goes (none: it stays), `finish(pointer)` the
+  last step when the pointer is let go (a smoothed brush reaches it; one on a string stays),
+  `behind(pointer)` whether a smoothed brush is still on its way. Smoothing is an exponential
+  approach by time (the gap falls to 1/e in `amount² × 300 ms`), so it does not depend on how
+  many pointer positions a frame brings; the string moves the brush only by what the pointer is
+  further than its length. Positions are in the caller's unit: screen points here.
+- **Painted strokes** (`game/paint/input.rs`): the stroke being drawn carries its `Steadier` and
+  the pointer's place. Each pointer position goes through `follow` and the brush's place is the
+  sample; each frame the brush also follows a pointer that rests; the release does `finish`.
+  With `Off` the brush is the pointer and nothing changes.
+- **The vector pencil** (`game/paint/steady.rs` `pencil`, called from the canvas's `send`): a
+  press with the pencil in hand starts a `Steadier`; moves and the release are given to the
+  engine's pencil at the brush's place. Its time is the frame's (`clock`).
+- **On screen** (`steady::string`): a line from the brush to the pointer, a small dot at each
+  end; a slack string hangs (a curve as low as a string of its length would hang). A painting's
+  brush ring is drawn at the brush.
+- **The setting** is the app's (`plugin_settings["graybox.paint"].steady`:
+  `{mode, amount, length}`), set with the chip beside the Pixel / Vector switch or
+  `paint.steady`.
 
 ### The pen (as built in G18.4)
 
@@ -320,6 +348,8 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   - Enter on a selected paint layer outside Paint mode still starts upstream's vector edit (the
     double-click and the Paint button are the ways in). A layer with no fill can't be clicked on
     its clear parts from Design. The layer's name keeps the size it was made with.
+- Left by G18.5: the pressure is not smoothed; a smoothed stroke's last step to the pointer is
+  straight; no key; the vector pencil's own fitting is G18.8's.
 - Left by G18.4: no tilt and no WinTab (see "The pen"); the pressure curve has one handle; the
   vector pencil does not go through the curve yet (G18.8).
 - Left by G18.3: a dual brush (a brush's second stroke) paints with its first part (none of the

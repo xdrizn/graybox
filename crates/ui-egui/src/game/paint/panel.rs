@@ -172,14 +172,34 @@ fn kind_cells(pill: Rect) -> (Rect, [Rect; 2]) {
 
 /// The pill the switch sits over now: Paint mode's own, or the app's with the vector pencil.
 #[cfg(test)]
-pub(super) fn kind_button(app: &FigApp, kind: Kind) -> egui::Pos2 {
+fn switch_now(app: &FigApp) -> (Rect, [Rect; 2]) {
     let width = match app.paint.mode {
         Mode::Off => crate::toolbar::bar_width(app),
         Mode::New => new_width(),
         Mode::Edit(_) => edit_fit(app.canvas.rect.width() - 16.0).0,
     };
-    let (_, cells) = kind_cells(crate::toolbar::pill_rect(app.canvas.rect, width));
-    cells[usize::from(kind == Kind::Vector)].center()
+    kind_cells(crate::toolbar::pill_rect(app.canvas.rect, width))
+}
+
+#[cfg(test)]
+pub(super) fn kind_button(app: &FigApp, kind: Kind) -> egui::Pos2 {
+    switch_now(app).1[usize::from(kind == Kind::Vector)].center()
+}
+
+/// Where the smoothing chip, a way's button in its panel and a point along its slider are now.
+#[cfg(test)]
+pub(super) fn steady_chip(app: &FigApp) -> egui::Pos2 {
+    super::steady::chip_at(switch_now(app).0)
+}
+
+#[cfg(test)]
+pub(super) fn steady_way(app: &FigApp, way: super::steady::Way) -> egui::Pos2 {
+    super::steady::way_at(app, switch_now(app).0, way)
+}
+
+#[cfg(test)]
+pub(super) fn steady_slider(app: &FigApp, t: f32) -> egui::Pos2 {
+    super::steady::slider_at(app, switch_now(app).0, t)
 }
 
 /// The Pixel / Vector switch over the pill at `pill`: paint with brushes on a paint layer, or draw
@@ -269,7 +289,7 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
 /// Paint mode's pill, when it is on. True when it drew (the app's own pill is then not shown).
 pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
     settle(app);
-    if app.paint.mode != Mode::Off {
+    if app.paint.mode != Mode::Off || super::vector_active(app) {
         super::brushes::keep(app, ui.ctx());
     }
     let pill = match app.paint.mode {
@@ -279,6 +299,9 @@ pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
             if super::vector_active(app) && app.ui.palette.is_none() {
                 let bar = crate::toolbar::pill_rect(app.canvas.rect, crate::toolbar::bar_width(app));
                 kind_switch(app, ui, bar);
+                if super::vector_active(app) {
+                    super::steady::chip(app, ui, kind_cells(bar).0);
+                }
             }
             return false;
         }
@@ -286,6 +309,10 @@ pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
         Mode::Edit(id) => edit_pill(app, ui, id),
     };
     kind_switch(app, ui, pill);
+    // How strokes are steadied, beside the switch: the same place on both of its sides.
+    if matches!(app.paint.mode, Mode::Edit(_)) {
+        super::steady::chip(app, ui, kind_cells(pill).0);
+    }
     true
 }
 
