@@ -26,6 +26,8 @@ mod nine_slice;
 mod tilt;
 // Graybox: pixel layers drawn sharp (G16).
 pub mod paint;
+// Graybox: paint layers draw their painting (G18).
+pub mod paint_layer;
 pub mod pattern;
 pub mod pixel;
 pub mod retained;

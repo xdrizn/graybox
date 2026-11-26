@@ -433,6 +433,9 @@ fn every_command_survives_junk_params() {
         // Graybox: pixel art (pixel.*) params as junk; `pixel_tests` sends junk to a real sprite too.
         json!({"id": 2, "points": [[1e308, "x"]], "color": [1], "size": -5, "shape": 7, "mirror": {"x": "NaN"}, "layer": -1, "frame": 1e308, "kind": [], "from": [1], "to": null}),
         json!({"width": 1e308, "height": -1, "scale": 0.4, "background": 5, "tolerance": 1e308, "pixels": "yes", "on": []}),
+        // Graybox: painting (paint.*) params as junk; `paint_layer_tests` sends junk to a real paint layer too.
+        json!({"id": 2, "points": [[1e308, "x", -1]], "brush": 7, "color": [1], "size": -5, "opacity": 1e308, "erase": "x", "seed": -1, "pixels": 5, "png": []}),
+        json!({"id": 2, "x": 1e308, "y": -1e308, "width": 1e308, "height": 0.2, "pixels": "!!!", "points": "x", "brush": "\u{0}".repeat(500)}),
         // Graybox: nested pages (page.nest, page.unnest, page.collapse, page.add parent, page.delete subpages) as junk.
         json!({"id": 1, "parent": "x", "index": -1, "subpages": [], "collapsed": {"x": 1}}),
         json!({"id": 1, "parent": 1, "index": 1e308, "subpages": "yes", "collapsed": null}),

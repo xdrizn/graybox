@@ -238,6 +238,8 @@ impl FigApp {
         let paste = shortcuts::paste_events(self, &ctx);
         // A dialog that closed acts first, in the window it was opened from.
         self.poll_dialog(&ctx);
+        // Graybox: the brush renderer `paint.stroke` paints with (G18).
+        crate::game::paint::tick();
         // Control requests run first so their results reflect this frame.
         crate::control::drain(self, &ctx);
         // Graybox: fonts that came inside a shared file.

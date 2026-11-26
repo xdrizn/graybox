@@ -21,6 +21,11 @@ Rust crate dependencies keep their own licenses (MIT, Apache-2.0, BSD, ISC, Zlib
 default fonts, CDLA-Permissive-2.0 for the root certificate list webpki-roots compiles in, and
 similar permissive licenses); see each crate's metadata.
 
+Graybox painting (G18): the brushes, the stroke engine and the GPU brush renderer are ProCraft's
+(https://github.com/artcraft-android/procraft, crates procraft-engine and procraft-gpu, MIT OR
+Apache-2.0), used unmodified as a Cargo git dependency pinned to commit
+cab1062d358e5628650ea581151c2f0e0e858a1c. No ProCraft source file is copied into this repository.
+
 Linux Wayland window decorations
 -------------------------------
 sctk-adwaita 0.10.1 (https://github.com/PolyMeilex/sctk-adwaita,

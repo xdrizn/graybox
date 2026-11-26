@@ -1,0 +1,14 @@
+[package]
+name = "figcraft-paint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Graybox painting: a paint layer's pixels (kept in tiles), their storage in a layer's plugin data, and what a brush stroke is (no UI, no GPU)"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+png.workspace = true

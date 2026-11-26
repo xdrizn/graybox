@@ -123,6 +123,10 @@ pub fn to_pixmap(c: &Canvas) -> Option<Pixmap> {
 /// Draws pixel layer `n`'s fills inside `path`: its image fills as the sprite, sharp, the others
 /// as usual. Any other layer is filled as usual.
 pub(crate) fn fill(ctx: &Ctx, pix: &mut Pixmap, path: &tiny_skia::Path, n: &Node, xf: Affine, rule: FillRule) {
+    // Graybox G18: a paint layer draws its painting.
+    if crate::paint_layer::fill(ctx, pix, path, n, xf, rule) {
+        return;
+    }
     let Some((src, shown)) = source(ctx.doc, n).zip(shown(ctx.doc, n, ctx.time)) else {
         crate::draw::fill_paints(pix, path, &n.fills, n, xf, rule, ctx);
         return;

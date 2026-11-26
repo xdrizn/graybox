@@ -21,6 +21,8 @@ pub mod lists;
 pub mod page;
 // Graybox: nested pages (G9), the `page.nest|unnest|collapse|reveal|tree` commands.
 pub mod page_tree;
+// Graybox: painting (G18), the `paint.*` commands of paint layers.
+pub mod paint_layer;
 // Graybox: pixel art (G16), the `pixel.*` commands.
 pub mod pixel;
 pub mod props;
@@ -116,6 +118,8 @@ fn registry() -> &'static Registry {
         list.extend(page_tree::specs());
         // Graybox: the pixel art commands (G16).
         list.extend(pixel::specs());
+        // Graybox: the painting commands (G18).
+        list.extend(paint_layer::specs());
         // Graybox: 3D rotation of layers (G17).
         list.extend(tilt::specs());
         list.extend(game_share::specs());

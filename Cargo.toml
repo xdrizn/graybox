@@ -38,6 +38,13 @@ figcraft-game = { path = "crates/game" }
 figcraft-pixel = { path = "crates/pixel" }
 # Graybox 3D rotation of layers (G17): the tilt and its homography.
 figcraft-tilt = { path = "crates/tilt" }
+# Graybox painting (G18): paint layers (their pixels and storage), and the brush renderer behind them.
+figcraft-paint = { path = "crates/paint" }
+figcraft-paint-gpu = { path = "crates/paint-gpu" }
+# ProCraft's painting engine and its wgpu renderer (MIT OR Apache-2.0, the sibling app), pinned to
+# one commit (docs/game/specs/2026-11-26-paint-mode-design.md; NOTICE).
+procraft-engine = { git = "https://github.com/artcraft-android/procraft", rev = "cab1062d358e5628650ea581151c2f0e0e858a1c" }
+procraft-gpu = { git = "https://github.com/artcraft-android/procraft", rev = "cab1062d358e5628650ea581151c2f0e0e858a1c" }
 
 # Keep coupled craft-libs crates on one rev. craft-update has no sibling-crate
 # dependencies and is pinned separately for the suite updater rollout.

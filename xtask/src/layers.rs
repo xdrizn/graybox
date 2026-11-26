@@ -20,6 +20,10 @@ const TABLE: &[(&str, u8)] = &[
     ("game", 2),
     // Graybox: pixel art sprites and their drawing operations (G16).
     ("pixel", 2),
+    // Graybox: paint layers, their pixels and storage (G18).
+    ("paint", 2),
+    // Graybox: the brush renderer (ProCraft's, on wgpu) behind paint layers; no UI crate in it (G18).
+    ("paint-gpu", 3),
     ("render", 3),
     ("format", 3),
     ("svg", 4),

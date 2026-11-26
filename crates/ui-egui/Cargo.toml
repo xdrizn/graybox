@@ -47,6 +47,8 @@ wat = { workspace = true }
 egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Graybox: the brush renderer behind paint layers (G18); the browser build shows them read-only.
+figcraft-paint-gpu = { workspace = true }
 craft-update = { workspace = true }
 rodio = { version = "0.21", default-features = false, features = ["playback"] }
 cpal = "0.16"

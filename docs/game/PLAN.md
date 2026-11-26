@@ -264,7 +264,7 @@ panels (a health bar with its left side nearer), still editable.
 ### G18 — Painting (owner's request, 2026-11-26)
 Spec: [`specs/2026-11-26-paint-mode-design.md`](specs/2026-11-26-paint-mode-design.md). Digital painting
 in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engine (MIT OR Apache-2.0).
-- [ ] G18.0 Spike and architecture: the ProCraft engine brought in, one real brush stroke painted into a
+- [x] G18.0 Spike and architecture: the ProCraft engine brought in, one real brush stroke painted into a
   paint layer in the app, saved, reopened, undone; the architecture written into the spec.
 - [ ] G18.1 Paint layer: created with a size, double-click to paint, Esc to leave, in the file, undo per
   stroke, exported, safe in collaboration, read-only in the browser build.

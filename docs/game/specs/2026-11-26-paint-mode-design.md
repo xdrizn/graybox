@@ -62,7 +62,121 @@ Rules for reuse:
   `crates/ui-egui/src/game/paint/` for the UI. Upstream FigCraft files are touched only at small
   named hooks, each listed in `STATUS.md`.
 
-## How it fits Graybox (direction; G18.0 settles the details and writes them here)
+## How it fits Graybox: the architecture (settled in G18.0, 2026-11-26)
+
+Proven by the spike: two real ProCraft brush strokes painted into a paint layer of the running
+app, saved, reopened, a third painted and undone. The later milestones build on this as it is.
+
+### How ProCraft's code comes in
+
+- **A git dependency pinned to one commit**, not a vendored copy: `procraft-engine` and
+  `procraft-gpu` at `cab1062d358e5628650ea581151c2f0e0e858a1c` (root `Cargo.toml`). Nothing of
+  theirs is copied into this repository and nothing is patched; a ProCraft update is a new `rev`
+  and a run of the paint tests. Graybox already takes `craft-libs` the same way. `NOTICE` names it.
+- **Only those two crates.** `procraft-core` (UniFFI, wasmi, cosmic-text, the app session) stays out.
+- **Stock brushes.** `procraft_engine::library::library()` gives ProCraft's own 21 sets with no
+  further code: that is what paints today, and what G18.2 starts with. The 394-brush stock library
+  is data in `procraft-core` (`stock_brushes.rs`, built by `stock_library.rs` through
+  `brush_files::brush_from` and its stand-in shapes and grains). G18.3 brings in **those files
+  only**, copied into `crates/paint-gpu` (or a sibling crate) with their licence header and a line
+  in `NOTICE`: the one place where ProCraft source is copied, because depending on `procraft-core`
+  would pull its heavy dependencies.
+
+### The GPU: a device of its own
+
+`procraft-gpu`'s `Gpu` can only be made by its own constructors (its other fields are private), so
+sharing eframe's device would need a patch, hence a vendored copy of about 70 000 lines. We don't:
+**the brush renderer has its own wgpu device** (`Gpu::for_canvases_from`), beside the window's.
+
+- Why it is the better route here, not only the cheaper: the window's device is made by upstream
+  FigCraft's start-up code (its backends, FXC, its limits, its retries), ProCraft's renderer wants
+  its own (the adapter's limits, its error and lost-device handlers, its pipeline cache). Two
+  devices keep both as their authors made them, and a fault in the paint device (a lost device, a
+  validation error) can't take the window down.
+- What it costs, measured on the owner's machine (RTX 4070, Direct3D 12, dev build, a 2048×2048
+  layer): painting a stroke's new samples and reading a 400×400 box back, **under 1 ms a frame**;
+  reading a whole stroke's box (1625×626) 5 ms; the whole layer 17 ms. So the live stroke is shown
+  by reading back the box that changed each frame and drawing it with egui; no texture is shared.
+- **Start-up**: the first stroke of a run makes the device and compiles the renderer's pipelines,
+  about 7 s on Direct3D 12 (FXC), about 3 s on Vulkan. G18.1 does this on a background thread when
+  a paint layer is opened, so the pen never waits. Direct3D 12 is tried first on Windows, as for
+  the window (upstream found a Vulkan driver that takes the app down); then ProCraft's own order.
+- Nothing is made on the GPU until the first stroke, so a session that never paints pays nothing.
+
+### Crates and layers
+
+| Crate | Layer | What |
+|---|---|---|
+| `crates/paint` (`figcraft-paint`) | L2, pure, builds for wasm | `Raster` (straight RGBA8), `PaintLayer` (size + tiles, its plugin-data storage), `Stroke`/`Sample`/`Patch`, the `Rasterizer` trait |
+| `crates/paint-gpu` (`figcraft-paint-gpu`) | L3, desktop only (empty on wasm) | `Painter` (the device, the brushes), `Surface` (one paint layer on the GPU: `begin` / `add` / `end` / `read`), `Painter: Rasterizer` |
+| `crates/engine/src/cmd/paint_layer.rs` | L5 | the `paint.*` commands; `set_rasterizer` |
+| `crates/render/src/paint_layer.rs` | L3 | draws a paint layer (tile and picture caches) |
+| `crates/ui-egui/src/game/paint/` | L6 | the UI; today it only hands the engine the `Painter` |
+
+The engine knows no GPU. The app installs the `Painter` as the engine's rasterizer
+(`cmd::paint_layer::set_rasterizer`); without one (browser, CLI, MCP without the app) `paint.stroke`
+says so and everything else works.
+
+### Where the pixels live
+
+- **A paint layer is a Rectangle node** whose plugin data has `graybox.paint`: JSON
+  `{v, width, height, tile, tiles: {"column,row": imageKey}}`. Its pixels are cut into **256×256
+  tiles**; each tile that has paint is a PNG (straight RGBA8) in the document's image store
+  (`doc.images`, keyed by content hash, saved as `images/<hash>` in the `.figcraft` archive). A clear
+  tile has no entry and no file.
+- Why tiles in the image store and not one picture or base64 in plugin data: a stroke rewrites only
+  the tiles it touched (a few KB), so the undo history, a live session and a save all carry a small
+  change; the store already travels through saving, versions, branches and collaboration; identical
+  tiles (a duplicate layer) are stored once.
+- **One stroke = one command = one undo step.** `paint_layer::write` computes the tiles that end
+  up different, adds their PNGs, updates the description, and removes from the store the pictures
+  no paint layer and no fill uses any more (undo restores the document that had them). A change
+  that changes nothing leaves the document untouched: no undo step.
+- Limits: a side is at most **4096 px** (`raster::MAX_SIDE`); the default is 1024×1024.
+- Premultiplied pixels (the brush renderer's) and straight ones (the file's) convert without loss
+  in the direction that matters (`Raster::from_premultiplied` then `premultiplied`, tested for
+  every value).
+
+### Commands (G18.0)
+
+`paint.create {x, y, width, height, parent, name, select}`, `paint.stroke {id, points: [[x, y,
+pressure?, time?]], brush, color, size, opacity, erase, pen, seed}` (through the rasterizer),
+`paint.put {id, x, y, width, height, pixels}` (stores pixels painted elsewhere: what the editor's
+live strokes commit with from G18.1), `paint.get {id, png?, x, y, width, height}`. All are in the
+junk-parameter sweep.
+
+### How an interactive stroke will run (the contract for G18.1 and G18.2)
+
+1. Opening a paint layer makes a `Surface` from its pixels (uploaded once) on the paint device.
+2. Each frame with new pen samples: `Surface::add`, then read back the box that changed and show
+   it over the canvas at the layer's place.
+3. Pen up: `Surface::end` gives the stroke's box; its pixels are read back and stored with
+   `paint_layer::write` (one undo step). The canvas renderer then draws the layer from the document.
+4. Undo, redo or any other change to the layer's description while it is open: the `Surface` is
+   brought back in step from the document (upload the tiles that differ).
+
+ProCraft's own undo history, layer stack and file format are not used: the document is the truth.
+
+### Rendering
+
+`render::paint_layer::fill` is called from our `pixel::fill` (no new upstream hook): the layer's
+fills as usual, then its picture stretched over its box (bilinear; squares from 2× as images do).
+Decoded tiles and whole pictures are cached, so after a stroke only the changed tiles are decoded.
+Everything that draws through `figcraft-render` shows paint layers: canvas, Prototype, Play, PNG.
+
+### Open for the next milestones
+
+- G18.1: SVG and PDF export do not go through `figcraft-render`; they need the layer handed over
+  as one image. The clipboard between files and the library publisher copy only the images fills
+  use (`figcraft_doc::node_images`): paint tiles must be added there. A layer with no fill can't be
+  clicked on its transparent parts. Shrinking a big layer on screen needs smaller copies (mips).
+  Resizing the layer: stretch the picture, or change the canvas size (decide as Procreate would).
+- G18.3: dual brushes (a brush's second stroke) and brush-file images (`use_full_shape` /
+  `use_full_grain`) are not wired yet; brushes that have them paint with their first part.
+- The end of a stroke lays the whole stroke again (`replace_stamps`); ProCraft's own app only lays
+  what the end changes (`finish_changed` / `end_with`). Worth doing when big brushes feel slow.
+
+### Direction (as written before the spike; still holds)
 
 - **A paint layer is a document node**, like the pixel layer (G16), not a document of its own. The
   Layers panel, blend modes, opacity, nesting and groups are Graybox's. So ProCraft's own layer
@@ -78,9 +192,8 @@ Rules for reuse:
   ends, one undo step per stroke.
 - **Everything is a command** (`paint.*` in `crates/engine/src/cmd/`), with tests and the junk
   parameter sweep; programmatic calls never open dialogs.
-- **GPU**: prefer one device, eframe's. If `procraft-gpu` cannot take an existing device as it is,
-  choose in G18.0 between a small patch carried in a vendored copy and another route, and say why.
-  Do not create a GitHub fork or any outside repository without the owner's yes.
+- **GPU**: settled above (a device of its own, no patch, no vendored renderer). Do not create a
+  GitHub fork or any outside repository without the owner's yes.
 - **Layering** (`cargo xtask layers`): the simulation crate has no egui/eframe/winit; register new
   crates. wgpu code lives where the layering allows it.
 - **wasm**: gate desktop-only code so the browser build compiles and shows paint layers read-only.

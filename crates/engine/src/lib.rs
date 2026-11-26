@@ -712,3 +712,6 @@ mod page_tree_tests;
 // Graybox: pixel art (G16).
 #[cfg(test)]
 mod pixel_tests;
+// Graybox: painting (G18).
+#[cfg(test)]
+mod paint_layer_tests;

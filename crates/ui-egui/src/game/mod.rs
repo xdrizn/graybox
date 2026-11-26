@@ -46,6 +46,8 @@ mod browser_buttons;
 pub(crate) mod unity_ui;
 // Graybox: the tree list shared by the Docs tab and the Pages list, and the Pages list itself (G9).
 pub(crate) mod page_list;
+// Graybox: painting, the brush renderer behind paint layers (G18).
+pub(crate) mod paint;
 // Graybox: Pixel mode, editing a pixel layer's sprite on the canvas (G16).
 pub(crate) mod pixel;
 pub(crate) mod tree_list;

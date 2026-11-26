@@ -2021,6 +2021,7 @@ dependencies = [
  "figcraft-format",
  "figcraft-geom",
  "figcraft-layout",
+ "figcraft-paint",
  "figcraft-pathops",
  "figcraft-pdf",
  "figcraft-pixel",
@@ -2099,6 +2100,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "figcraft-paint"
+version = "0.15.0"
+dependencies = [
+ "png",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "figcraft-paint-gpu"
+version = "0.15.0"
+dependencies = [
+ "figcraft-paint",
+ "log",
+ "procraft-engine",
+ "procraft-gpu",
+]
+
+[[package]]
 name = "figcraft-pathops"
 version = "0.15.0"
 dependencies = [
@@ -2157,6 +2177,7 @@ dependencies = [
  "figcraft-doc",
  "figcraft-format",
  "figcraft-geom",
+ "figcraft-paint",
  "figcraft-pathops",
  "figcraft-pixel",
  "figcraft-text",
@@ -2255,6 +2276,7 @@ dependencies = [
  "figcraft-game",
  "figcraft-geom",
  "figcraft-layout",
+ "figcraft-paint-gpu",
  "figcraft-pathops",
  "figcraft-pixel",
  "figcraft-render",
@@ -4561,6 +4583,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "procraft-engine"
+version = "0.0.1"
+source = "git+https://github.com/artcraft-android/procraft?rev=cab1062d358e5628650ea581151c2f0e0e858a1c#cab1062d358e5628650ea581151c2f0e0e858a1c"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "procraft-gpu"
+version = "0.0.1"
+source = "git+https://github.com/artcraft-android/procraft?rev=cab1062d358e5628650ea581151c2f0e0e858a1c#cab1062d358e5628650ea581151c2f0e0e858a1c"
+dependencies = [
+ "bytemuck",
+ "log",
+ "pollster 0.4.0",
+ "procraft-engine",
+ "thiserror 2.0.21",
+ "wgpu",
 ]
 
 [[package]]
