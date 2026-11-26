@@ -21,6 +21,11 @@ pub(super) const BOTH_AXES: usize = 2;
 /// Pixel mode's share of the canvas pointer at `pos`. True when it took the pointer (the canvas's
 /// own tools then leave it alone). Off, it only listens for a double-click on a pixel layer.
 pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2) -> bool {
+    // Paint mode (G18) takes the pointer the same way, through the same door.
+    if crate::game::paint::input(app, ui, resp, pos) {
+        app.pixel.cursor = None;
+        return true;
+    }
     settle(app);
     app.pixel.cursor = None;
     app.pixel.pointer = Some(pos);
@@ -469,7 +474,8 @@ fn axis_cursor(which: usize) -> egui::CursorIcon {
 /// A key pressed in Pixel mode: true when it was Pixel mode's (the app's shortcuts leave it alone).
 pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     if app.pixel.mode == Mode::Off {
-        return false;
+        // Paint mode's keys (G18).
+        return crate::game::paint::key(app, ev);
     }
     // The desktop shell sends Cmd/Ctrl+C, X and V as copy, cut and paste events, not keys; a
     // browser sends both (`command_key` acts once a frame).
@@ -687,6 +693,8 @@ fn copy(app: &mut FigApp) {
 /// The pointer is off the canvas (over a panel, or out of the window): a drag on the sprite goes on
 /// where it is, and one released there ends where the pointer was last seen.
 pub(crate) fn off_canvas(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, hover: Option<Pos2>) {
+    // A brush stroke of Paint mode goes on, or ends, there too (G18).
+    crate::game::paint::off_canvas(app, ui);
     if app.pixel.gesture.is_none() {
         return;
     }

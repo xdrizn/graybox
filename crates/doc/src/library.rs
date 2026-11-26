@@ -346,6 +346,8 @@ pub fn paint_images<'a>(paints: impl IntoIterator<Item = &'a Paint>, out: &mut B
 
 /// Image hashes a node paints (fills, strokes, text and text run fills).
 pub fn node_images(n: &Node, out: &mut BTreeSet<String>) {
+    // Graybox: a paint layer's pixels are images too (G18).
+    crate::paint_tiles::tiles(n, out);
     paint_images(n.fills.iter().chain(&n.strokes), out);
     if let NodeKind::Vector { network } = &n.kind {
         for r in &network.regions {

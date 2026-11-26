@@ -401,6 +401,9 @@ pub fn frames_pdf(doc: &Document, page: NodeId, print: &PrintSettings) -> Result
         return Err(EngineError::Disabled("file.exportFramesPdf".into(), "the page has no visible frames".into()));
     }
     let groups: Vec<Vec<NodeId>> = frames.iter().map(|f| vec![*f]).collect();
+    // Graybox: a painting goes into the PDF as a picture (G18).
+    let flat = crate::cmd::paint_layer::flattened(doc);
+    let doc = flat.as_ref().unwrap_or(doc);
     Ok((pdf_bytes(&doc.in_srgb(), &groups, print, None)?, frames.len()))
 }
 

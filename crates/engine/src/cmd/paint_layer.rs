@@ -11,9 +11,9 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use base64::Engine as _;
-use figcraft_doc::{Document, NodeId};
+use figcraft_doc::{Document, NodeId, NodeKind};
 use figcraft_paint::stroke::{MAX_SAMPLES, MAX_SIZE};
-use figcraft_paint::{PaintLayer, Raster, Rasterizer, Sample, Stroke, Tool, layer, raster};
+use figcraft_paint::{PaintLayer, Raster, Rasterizer, Sample, Stroke, TileChange, Tool, layer, raster};
 use serde_json::{Value, json};
 
 use super::CommandSpec;
@@ -64,7 +64,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "paint.create",
             "New paint layer",
-            "{x?, y?, width? (pixels, default 1024), height? (default 1024), parent?, name?, select? (default true)}  a paint layer: pixels to paint with brushes → {id}",
+            "{x?, y?, width? (pixels, 1–4096, default 1024), height? (default 1024), scale? (page units a pixel takes, default 1: as large on the page as it has pixels), parent?, name?, select? (default true)}  a paint layer: pixels to paint with brushes → {id}",
             true,
             create
         ),
@@ -83,9 +83,37 @@ pub fn specs() -> Vec<CommandSpec> {
             put
         ),
         spec!(
+            "paint.canvas",
+            "Painting size",
+            "{id, width?, height? (pixels, 1–4096; default as it is), anchor? (tl|t|tr|l|c|r|bl|b|br: where the painting stays, default tl), offset? ([dx, dy]: or how far the painting moves inside, pixels)}  makes the layer bigger or smaller: pixels are added or cut on its sides and the painting isn't stretched; the same as dragging the layer's sides → {width, height}",
+            true,
+            canvas
+        ),
+        spec!(
+            "paint.scale",
+            "Scale painting",
+            "{id, scale? (page units a pixel takes, 1/64–64), width? | height? (or the size on the page it should have)}  makes the whole painting bigger or smaller on the page; it keeps every pixel → {scale, width, height (on the page)}",
+            true,
+            scale
+        ),
+        spec!(
+            "paint.mode",
+            "Paint a layer",
+            "{id? (a paint layer; default the selected one), on? (default true)}  opens the paint layer to paint on it, on the canvas (off: back to Design)",
+            false,
+            mode
+        ),
+        spec!(
+            "paint.brush",
+            "Set the brush",
+            "{brush? (its name in the brush library; \"\": the default one), size? (its width in the painting's pixels, 1–1000), opacity? (0–1), color?, eraser? (true: it takes paint away)}  what the strokes drawn next in Paint mode are painted with; only what is given changes → what was set",
+            false,
+            brush
+        ),
+        spec!(
             "paint.get",
             "Read a paint layer",
-            "{id, x?, y?, width?, height? (a box to read; default none), png? (true: the box, or the whole layer, as a base64 PNG)}  → {width, height, tiles (how many hold paint), used? [x, y, width, height] (the box round what is painted, with png), png?}",
+            "{id, x?, y?, width?, height? (a box to read; default none), png? (true: the box, or the whole layer, as a base64 PNG)}  → {width, height, scale, tiles (how many hold paint), used? [x, y, width, height] (the box round what is painted, with png), png?}",
             false,
             get_layer
         ),
@@ -108,15 +136,117 @@ fn image<'a>(doc: &'a Document) -> impl Fn(&str) -> Option<&'a [u8]> {
     |key| doc.images.get(key).map(|i| i.bytes.as_slice())
 }
 
-/// Every image key a paint layer of `doc` uses.
-fn keys_in_use(doc: &Document) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for n in doc.nodes() {
-        if let Some(l) = PaintLayer::load(&n.plugin_data) {
-            out.extend(l.keys().map(str::to_string));
+/// Stores `changes` (tiles of `paint`) among `doc`'s images and records them in `paint`.
+fn store(cmd: &str, doc: &mut Document, paint: &mut PaintLayer, changes: Vec<TileChange>) -> Result<()> {
+    for c in changes {
+        let key = match c.png {
+            Some(png) => Some(figcraft_format::add_image(doc, png).map_err(|e| bad(cmd, format!("a tile couldn't be stored: {e}")))?.0),
+            None => None,
+        };
+        paint.set_tile(c.column, c.row, key);
+    }
+    Ok(())
+}
+
+/// Lets go of the pictures among `were` that nothing in `doc` shows any more (undo brings back the
+/// document that had them).
+fn let_go(doc: &mut Document, were: BTreeSet<String>) {
+    if were.is_empty() {
+        return;
+    }
+    let shown = figcraft_doc::used_images(doc);
+    for key in were {
+        if !shown.contains(&key) {
+            doc.images.remove(&key);
         }
     }
-    out
+}
+
+/// `doc` with every painting as one picture filling its layer, for what draws layers without the
+/// renderer (SVG, PDF and the other vector exports know image fills, not paint tiles). None when
+/// the document has nothing painted.
+pub fn flattened(doc: &Document) -> Option<Document> {
+    let painted: Vec<(NodeId, PaintLayer)> =
+        doc.nodes().filter_map(|n| PaintLayer::load(&n.plugin_data).filter(|l| !l.is_clear()).map(|l| (n.id, l))).collect();
+    if painted.is_empty() {
+        return None;
+    }
+    let mut flat = doc.clone();
+    for (id, paint) in painted {
+        let Some(png) = paint.pixels(image(doc)).and_then(|p| p.to_png()) else { continue };
+        let Ok((hash, _, _)) = figcraft_format::add_image(&mut flat, png) else { continue };
+        let Some(n) = flat.node_mut(id) else { continue };
+        n.fills.push(figcraft_color::Paint::image(hash, figcraft_color::ImageScaleMode::Fill));
+        // (it is a plain layer with a picture now: flattening it again adds nothing)
+        n.plugin_data.remove(layer::KEY);
+    }
+    Some(flat)
+}
+
+/// Adds the pictures layer `n`'s painting is kept in to `images` (what a copy takes to another file).
+pub(crate) fn copy_tiles(doc: &Document, n: &figcraft_doc::Node, images: &mut std::collections::BTreeMap<String, figcraft_doc::ImageData>) {
+    let mut keys = BTreeSet::new();
+    figcraft_doc::paint_tiles::tiles(n, &mut keys);
+    for key in keys {
+        if let Some(d) = doc.images.get(&key) {
+            images.insert(key, d.clone());
+        }
+    }
+}
+
+/// Whether layer `id` is an instance or inside one (its painting is its main component's).
+fn in_instance(doc: &Document, id: NodeId) -> bool {
+    let mut at = doc.node(id);
+    while let Some(n) = at {
+        if matches!(n.kind, NodeKind::Instance { .. }) {
+            return true;
+        }
+        at = n.parent.and_then(|p| doc.node(p));
+    }
+    false
+}
+
+/// Moves the sides of paint layer `id`'s painting ([`PaintLayer::resized`]) and stores what that
+/// changes; the layer's own box is the caller's to set. The painting as it is now.
+fn resize(cmd: &str, doc: &mut Document, id: NodeId, paint: &PaintLayer, left: i64, top: i64, width: u32, height: u32) -> Result<PaintLayer> {
+    let (mut next, changes) = paint
+        .resized(left, top, width, height, image(doc))
+        .ok_or_else(|| bad(cmd, format!("a paint layer is 1 to {} pixels wide and high", raster::MAX_SIDE)))?;
+    let were: BTreeSet<String> = paint.keys().map(str::to_string).collect();
+    store(cmd, doc, &mut next, changes)?;
+    next.save(&mut doc.get_mut(id)?.plugin_data);
+    let now: BTreeSet<String> = next.keys().map(str::to_string).collect();
+    let_go(doc, were.difference(&now).cloned().collect());
+    Ok(next)
+}
+
+/// A paint layer whose box was made bigger or smaller gains or loses pixels there: its painting is
+/// never stretched, and stays where it is on the page (G18.1). Called after every edit, with the
+/// layers it touched ([`crate::derived::normalize`]).
+pub(crate) fn settle(doc: &mut Document, before: &Document, touched: &BTreeSet<NodeId>) {
+    for &id in touched {
+        let Some(n) = doc.node(id).filter(|n| layer::is_paint(&n.plugin_data)) else { continue };
+        let Some(paint) = PaintLayer::load(&n.plugin_data) else { continue };
+        if in_instance(doc, id) {
+            continue;
+        }
+        let s = paint.scale();
+        let pixels = |units: f64| if units.is_finite() { (units / s).round().clamp(1.0, f64::from(raster::MAX_SIDE)) as u32 } else { 1 };
+        let (w, h) = (pixels(n.width), pixels(n.height));
+        // Where the box's top left was, in the box as it is now: a side that moved while the size
+        // changed took or gave pixels there; a layer that only moved keeps all of them.
+        let was = before.node(id).filter(|b| b.parent == n.parent && n.transform.determinant().abs() > 1e-12).map(|b| {
+            let p = n.transform.inverse() * (b.transform * figcraft_geom::Point::new(0.0, 0.0));
+            let moved = |at: f64, grew: bool| if grew && at.is_finite() { -(at / s).round().clamp(-1e7, 1e7) as i64 } else { 0 };
+            (moved(p.x, w != paint.width), moved(p.y, h != paint.height))
+        });
+        let (left, top) = was.unwrap_or((0, 0));
+        if (w, h, left, top) == (paint.width, paint.height, 0, 0) {
+            continue;
+        }
+        // (a size it can't take leaves it as it was: the renderer then shows what there is)
+        let _ = resize("paint.canvas", doc, id, &paint, left, top, w, h);
+    }
 }
 
 /// Makes the pixels at `x`, `y` of paint layer `id` those of `patch`: stores the tiles that change
@@ -135,23 +265,11 @@ pub fn write(s: &mut Session, id: NodeId, x: i64, y: i64, patch: &Raster) -> Res
         return Ok(false);
     }
     let doc = s.doc_mut()?;
-    let mut dropped = Vec::new();
-    for c in changes {
-        let key = match c.png {
-            Some(png) => Some(figcraft_format::add_image(doc, png).map_err(|e| bad(cmd, format!("a tile couldn't be stored: {e}")))?.0),
-            None => None,
-        };
-        dropped.extend(paint.set_tile(c.column, c.row, key));
-    }
+    let were: BTreeSet<String> = paint.keys().map(str::to_string).collect();
+    store(cmd, doc, &mut paint, changes)?;
     paint.save(&mut doc.get_mut(id)?.plugin_data);
-    if !dropped.is_empty() {
-        let (painted, shown) = (keys_in_use(doc), figcraft_doc::used_images(doc));
-        for key in dropped {
-            if !painted.contains(&key) && !shown.contains(&key) {
-                doc.images.remove(&key);
-            }
-        }
-    }
+    let now: BTreeSet<String> = paint.keys().map(str::to_string).collect();
+    let_go(doc, were.difference(&now).cloned().collect());
     Ok(true)
 }
 
@@ -168,15 +286,19 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     let (w, h) = (side("width")?, side("height")?);
-    let paint = PaintLayer::new(w, h).ok_or_else(|| bad(cmd, "that size can't be made"))?;
+    let mut paint = PaintLayer::new(w, h).ok_or_else(|| bad(cmd, "that size can't be made"))?;
+    if let Some(scale) = scale_of(cmd, p, "scale")? {
+        paint.set_scale(scale);
+    }
+    let (pw, ph) = paint.page_size();
     let parent = opt_id(cmd, p, "parent")?;
     let name = get(p, "name").and_then(Value::as_str).map_or_else(|| format!("Painting {w}×{h}"), str::to_string);
     let mut params = json!({
         "type": "rectangle",
         "x": num(p, "x").filter(|f| f.is_finite()).unwrap_or(0.0).round(),
         "y": num(p, "y").filter(|f| f.is_finite()).unwrap_or(0.0).round(),
-        "width": f64::from(w),
-        "height": f64::from(h),
+        "width": pw,
+        "height": ph,
         "name": name,
         "select": boolean(p, "select").unwrap_or(true),
     });
@@ -191,6 +313,165 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     n.strokes.clear();
     paint.save(&mut n.plugin_data);
     Ok(json!({"id": id.0}))
+}
+
+/// `key` as page units a pixel takes.
+fn scale_of(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
+    match get(p, key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|f| f.is_finite() && (layer::MIN_SCALE..=layer::MAX_SCALE).contains(f))
+            .map(Some)
+            .ok_or_else(|| bad(cmd, format!("`{key}` must be a number from 1/64 to 64 (page units a pixel takes)"))),
+    }
+}
+
+/// How far the painting moves inside a layer going from `old` to `new` pixels along one axis, for
+/// an anchor's place on it (0: its start stays, 1: its middle, 2: its end).
+fn anchored(place: u8, old: u32, new: u32) -> i64 {
+    let grown = i64::from(new) - i64::from(old);
+    match place {
+        0 => 0,
+        1 => grown.div_euclid(2),
+        _ => grown,
+    }
+}
+
+fn canvas(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.canvas";
+    let id = req_id(cmd, p, "id")?;
+    let paint = layer_of(cmd, s.doc()?, id)?;
+    if in_instance(s.doc()?, id) {
+        return Err(bad(cmd, "this painting belongs to a component: change its size there"));
+    }
+    let most = f64::from(raster::MAX_SIDE);
+    let side = |key: &str, now: u32| -> Result<u32> { Ok(whole(cmd, p, key, 1.0, most)?.map_or(now, |v| v as u32)) };
+    let (w, h) = (side("width", paint.width)?, side("height", paint.height)?);
+    // how far the painting moves inside the layer, right and down
+    let (dx, dy) = match get(p, "offset") {
+        None | Some(Value::Null) => {
+            let (ax, ay) = match get(p, "anchor").map(|v| v.as_str().unwrap_or("?")) {
+                None | Some("tl") => (0, 0),
+                Some("t") => (1, 0),
+                Some("tr") => (2, 0),
+                Some("l") => (0, 1),
+                Some("c") => (1, 1),
+                Some("r") => (2, 1),
+                Some("bl") => (0, 2),
+                Some("b") => (1, 2),
+                Some("br") => (2, 2),
+                Some(_) => return Err(bad(cmd, "`anchor` must be one of tl, t, tr, l, c, r, bl, b, br")),
+            };
+            (anchored(ax, paint.width, w), anchored(ay, paint.height, h))
+        }
+        Some(v) => {
+            let part = |i: usize| v.get(i).and_then(Value::as_f64).filter(|f| f.is_finite() && f.abs() <= 2.0 * most).map(|f| f.round() as i64);
+            part(0)
+                .zip(part(1))
+                .filter(|_| v.as_array().is_some_and(|a| a.len() == 2))
+                .ok_or_else(|| bad(cmd, "`offset` must be [dx, dy] in pixels"))?
+        }
+    };
+    if (w, h, dx, dy) == (paint.width, paint.height, 0, 0) {
+        return Ok(json!({"width": w, "height": h}));
+    }
+    let doc = s.doc_mut()?;
+    let next = resize(cmd, doc, id, &paint, -dx, -dy, w, h)?;
+    // the box follows, and the painting stays where it is on the page
+    let (pw, ph) = next.page_size();
+    figcraft_layout::set_size(doc, id, pw, ph);
+    let by = (-(dx as f64) * next.scale(), -(dy as f64) * next.scale());
+    doc.get_mut(id)?.transform *= figcraft_geom::kurbo::Affine::translate(by);
+    Ok(json!({"width": w, "height": h}))
+}
+
+fn scale(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.scale";
+    let id = req_id(cmd, p, "id")?;
+    let mut paint = layer_of(cmd, s.doc()?, id)?;
+    if in_instance(s.doc()?, id) {
+        return Err(bad(cmd, "this painting belongs to a component: scale it there"));
+    }
+    let on_page = |key: &str, pixels: u32| -> Result<Option<f64>> {
+        match get(p, key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v
+                .as_f64()
+                .filter(|f| f.is_finite() && *f > 0.0)
+                .map(|f| Some(f / f64::from(pixels.max(1))))
+                .ok_or_else(|| bad(cmd, format!("`{key}` must be a size on the page, above 0"))),
+        }
+    };
+    let to = match scale_of(cmd, p, "scale")? {
+        Some(v) => v,
+        None => on_page("width", paint.width)?
+            .or(on_page("height", paint.height)?)
+            .ok_or_else(|| bad(cmd, "give `scale`, or the `width` or `height` the painting should have on the page"))?,
+    };
+    paint.set_scale(to);
+    let (pw, ph) = paint.page_size();
+    let doc = s.doc_mut()?;
+    paint.save(&mut doc.get_mut(id)?.plugin_data);
+    figcraft_layout::set_size(doc, id, pw, ph);
+    Ok(json!({"scale": paint.scale(), "width": pw, "height": ph}))
+}
+
+fn mode(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.mode";
+    if !boolean(p, "on").unwrap_or(true) {
+        s.request_ui("paint.mode", json!({"on": false}));
+        return Ok(json!({"on": false}));
+    }
+    let asked = opt_id(cmd, p, "id")?;
+    let id = asked.or_else(|| s.selection().first().copied());
+    match id.filter(|id| s.doc().is_ok_and(|d| is_paint(d, *id))) {
+        Some(id) => s.request_ui("paint.mode", json!({"id": id.0, "on": true})),
+        None if asked.is_some() => return Err(bad(cmd, "that layer isn't a paint layer (make one with paint.create)")),
+        // no paint layer selected: the app goes on to make a new painting
+        None => s.request_ui("paint.mode", json!({"on": true})),
+    }
+    Ok(json!({"on": true}))
+}
+
+fn brush(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.brush";
+    let mut set = serde_json::Map::new();
+    match get(p, "brush") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(name)) if name.chars().count() <= 200 => {
+            // (with a brush renderer here, the name must be one of its brushes)
+            let known = with_rasterizer(|r| r.brushes()).is_none_or(|all| name.is_empty() || all.iter().any(|b| b == name));
+            if !known {
+                return Err(bad(cmd, format!("there is no brush called \"{name}\"")));
+            }
+            set.insert("brush".into(), json!(name));
+        }
+        Some(_) => return Err(bad(cmd, "`brush` must be a brush's name")),
+    }
+    for (key, least, most) in [("size", 1.0, 1000.0), ("opacity", 0.0, 1.0)] {
+        match get(p, key) {
+            None | Some(Value::Null) => {}
+            Some(v) => {
+                let n = v.as_f64().filter(|f| f.is_finite() && *f >= least && *f <= most);
+                set.insert(key.into(), json!(n.ok_or_else(|| bad(cmd, format!("`{key}` must be a number from {least} to {most}")))?));
+            }
+        }
+    }
+    if let Some(v) = get(p, "color").filter(|v| !v.is_null()) {
+        let c = color_of(v).ok_or_else(|| bad(cmd, "`color` must be a colour"))?;
+        let byte = |v: f32| if v.is_finite() { (v.clamp(0.0, 1.0) * 255.0).round() as u8 } else { 0 };
+        set.insert("color".into(), json!([byte(c.r), byte(c.g), byte(c.b)]));
+    }
+    match get(p, "eraser") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(on)) => {
+            set.insert("eraser".into(), json!(on));
+        }
+        Some(_) => return Err(bad(cmd, "`eraser` must be true or false")),
+    }
+    s.request_ui("paint.brush", Value::Object(set.clone()));
+    Ok(Value::Object(set))
 }
 
 /// How fast the hand is taken to move when the points come without times, in pixels a millisecond:
@@ -329,7 +610,7 @@ fn get_layer(s: &mut Session, p: &Value) -> Result<Value> {
     let id = req_id(cmd, p, "id")?;
     let doc = s.doc()?;
     let paint = layer_of(cmd, doc, id)?;
-    let mut out = json!({"width": paint.width, "height": paint.height, "tiles": paint.keys().count()});
+    let mut out = json!({"width": paint.width, "height": paint.height, "scale": paint.scale(), "tiles": paint.keys().count()});
     if boolean(p, "png").unwrap_or(false) {
         let most = f64::from(raster::MAX_SIDE);
         let at = |key: &str, default: u32| -> Result<u32> { Ok(whole(cmd, p, key, 0.0, most)?.map_or(default, |v| v as u32)) };

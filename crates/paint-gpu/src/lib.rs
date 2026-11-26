@@ -4,27 +4,31 @@
 //! `procraft-gpu`; MIT OR Apache-2.0), used as they are. This crate is the small part between them
 //! and a Graybox paint layer:
 //!
-//! - [`Painter`] owns the GPU device strokes are painted with. It is **a device of its own**, not
+//! - [`Device`] is the GPU device strokes are painted with. It is **a device of its own**, not
 //!   the window's: ProCraft's renderer makes its device itself (its limits, its lost-device and
-//!   error handling, its pipeline cache), and a fault in it can't take the window down. Nothing is
-//!   made until the first stroke.
+//!   error handling, its pipeline cache), and a fault in it can't take the window down. Making it
+//!   takes seconds (the renderer's shaders are compiled), so it is made on a thread of its own,
+//!   ahead of the first stroke ([`Device::start`]); nothing is made before that.
 //! - [`Surface`] is one paint layer on that device: its pixels are uploaded once, strokes are
-//!   painted over them as the pen moves, and the box a stroke changed is read back to be stored in
-//!   the document.
-//! - [`Painter`] is also a [`figcraft_paint::Rasterizer`], which is how the engine's `paint.stroke`
+//!   painted over them as the pen moves, what a frame's samples changed is read back to be shown
+//!   ([`Surface::shown`]), and the box a whole stroke changed is read back to be stored in the
+//!   document ([`Surface::read`]).
+//! - [`Painter`] is a [`figcraft_paint::Rasterizer`], which is how the engine's `paint.stroke`
 //!   command paints.
 //!
 //! Desktop only: in the browser build the crate is empty (paint layers show there, read-only).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![cfg(not(target_arch = "wasm32"))]
 
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc};
+
 use figcraft_paint::{Patch, Raster, Rasterizer, Rect, Sample, Stroke, Tool};
 use procraft_engine::brush::Brush;
 use procraft_engine::document::{Document, LayerId};
 use procraft_engine::geom::{IRect, Vec2};
 use procraft_engine::input::Pointer;
-use procraft_engine::stroke::{InputSettings, StrokeBuilder};
-use procraft_gpu::{Canvas, Gpu, StrokeStyle, StrokeTool};
+use procraft_engine::stroke::{InputSettings, Stamp, StrokeBuilder};
+use procraft_gpu::{Canvas, Gpu, StrokeStyle, StrokeTool, wgpu};
 
 /// The brush a stroke is painted with when it names none.
 pub const DEFAULT_BRUSH: &str = "Round Pen";
@@ -34,31 +38,156 @@ pub fn brushes() -> Vec<Brush> {
     procraft_engine::library::library().into_iter().flat_map(|set| set.brushes).collect()
 }
 
-/// What paints strokes: the GPU device (made at the first stroke) and the brush library.
+/// Where the brush renderer's device is in its making.
+#[derive(Clone)]
+pub enum Progress {
+    /// Nobody asked for it yet.
+    Cold,
+    /// Being made (seconds).
+    Starting,
+    Ready(Gpu),
+    /// It couldn't be made (why).
+    Failed(String),
+}
+
+/// The GPU device strokes are painted with, made on a thread of its own. A clone is the same device.
+#[derive(Clone, Default)]
+pub struct Device {
+    state: Arc<(Mutex<State>, Condvar)>,
+}
+
+#[derive(Default)]
+enum State {
+    #[default]
+    Cold,
+    Starting,
+    Ready(Gpu),
+    Failed(String),
+}
+
+/// Makes the device and everything the first stroke would otherwise wait for: the renderer's
+/// pipelines, the brushes' shapes and grains, and one small stroke painted and read back.
+fn make() -> Result<Gpu, String> {
+    let started = std::time::Instant::now();
+    // Direct3D 12 first on Windows, as the window's own (a Vulkan driver that faults takes the whole
+    // app with it), then what ProCraft tries next.
+    let first = if cfg!(windows) { Gpu::backends().iter().position(|b| b.contains(wgpu::Backends::DX12)).unwrap_or(0) } else { 0 };
+    let (gpu, backend) = Gpu::for_canvases_from(first, |_| {}).map_err(|e| format!("painting needs a GPU, and none could be started ({e})"))?;
+    let made = started.elapsed().as_millis();
+    gpu.checked(|| {
+        gpu.prepare_canvases();
+        let brush = brushes().into_iter().find(|b| b.name == DEFAULT_BRUSH)?;
+        let mut surface = Surface::new(&gpu, &Raster::new(64, 64)?).ok()?;
+        let stroke =
+            Stroke { brush: String::new(), tool: Tool::Paint, color: [0.0; 3], size: 8.0, opacity: 1.0, pen: false, seed: 1, samples: Vec::new() };
+        let mut live = surface.begin(&brush, &stroke);
+        let at = |x: f32, time_ms: f64| Sample { x, y: 32.0, pressure: 1.0, tilt: 0.0, azimuth: 0.0, time_ms };
+        surface.add(&mut live, &[at(16.0, 0.0), at(48.0, 40.0)]);
+        let _ = surface.shown(Rect::new(0, 0, 64, 64));
+        surface.end(live).and_then(|rect| surface.read(rect).ok())
+    })
+    .map_err(|e| format!("the brush renderer couldn't be prepared ({e})"))?;
+    log::info!(
+        "paint: the brush renderer is ready on {} (its device in {made} ms, all of it in {} ms)",
+        Gpu::backend_name(backend),
+        started.elapsed().as_millis()
+    );
+    Ok(gpu)
+}
+
+impl Device {
+    /// A device nobody has asked for yet.
+    pub fn new() -> Device {
+        Device::default()
+    }
+
+    /// The one the app paints with (the editor and the `paint.stroke` command share it).
+    pub fn shared() -> &'static Device {
+        static SHARED: OnceLock<Device> = OnceLock::new();
+        SHARED.get_or_init(Device::new)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts making the device, if nobody has (or the one made was lost). Returns at once.
+    pub fn start(&self) {
+        {
+            let mut state = self.lock();
+            match &*state {
+                State::Starting => return,
+                State::Ready(gpu) if !gpu.is_lost() => return,
+                _ => *state = State::Starting,
+            }
+        }
+        let shared = self.state.clone();
+        let done = move |made: Result<Gpu, String>| {
+            *shared.0.lock().unwrap_or_else(PoisonError::into_inner) = match made {
+                Ok(gpu) => State::Ready(gpu),
+                Err(why) => {
+                    log::warn!("paint: {why}");
+                    State::Failed(why)
+                }
+            };
+            shared.1.notify_all();
+        };
+        let work = {
+            let done = done.clone();
+            move || done(std::panic::catch_unwind(make).unwrap_or_else(|_| Err("the brush renderer stopped while starting".to_string())))
+        };
+        if let Err(e) = std::thread::Builder::new().name("paint-device".into()).spawn(work) {
+            done(Err(format!("the brush renderer's thread couldn't be started ({e})")));
+        }
+    }
+
+    /// Where it is, without waiting.
+    pub fn progress(&self) -> Progress {
+        match &*self.lock() {
+            State::Cold => Progress::Cold,
+            State::Starting => Progress::Starting,
+            State::Ready(gpu) if gpu.is_lost() => Progress::Failed("the GPU device was lost".to_string()),
+            State::Ready(gpu) => Progress::Ready(gpu.clone()),
+            State::Failed(why) => Progress::Failed(why.clone()),
+        }
+    }
+
+    /// The device, started now if it wasn't and waited for (seconds, the first time).
+    pub fn wait(&self) -> Result<Gpu, String> {
+        self.start();
+        let mut state = self.lock();
+        loop {
+            match &*state {
+                State::Ready(gpu) => return Ok(gpu.clone()),
+                State::Failed(why) => return Err(why.clone()),
+                State::Cold | State::Starting => state = self.state.1.wait(state).unwrap_or_else(PoisonError::into_inner),
+            }
+        }
+    }
+}
+
+/// What paints the strokes of `paint.stroke`: the device and the brush library.
 #[derive(Default)]
 pub struct Painter {
-    gpu: Option<Gpu>,
+    device: Device,
     brushes: Vec<Brush>,
 }
 
 impl Painter {
-    /// A painter with nothing made yet: the device and the brushes come with the first stroke.
+    /// A painter with a device of its own, nothing made yet: the device and the brushes come with
+    /// the first stroke.
     pub fn new() -> Painter {
         Painter::default()
     }
 
-    /// The device, made now if it wasn't: Direct3D 12 first on Windows, as the window's own (a
-    /// Vulkan driver that faults takes the whole app with it), then what ProCraft tries next.
+    /// A painter on `device`.
+    pub fn on(device: Device) -> Painter {
+        Painter { device, brushes: Vec::new() }
+    }
+
+    /// The device, made now if it wasn't (waits for it).
     pub fn gpu(&mut self) -> Result<Gpu, String> {
-        if let Some(gpu) = self.gpu.as_ref().filter(|g| !g.is_lost()) {
-            return Ok(gpu.clone());
-        }
-        let started = std::time::Instant::now();
-        let first = if cfg!(windows) { Gpu::backends().iter().position(|b| b.contains(procraft_gpu::wgpu::Backends::DX12)).unwrap_or(0) } else { 0 };
-        let (gpu, backend) = Gpu::for_canvases_from(first, |_| {}).map_err(|e| format!("painting needs a GPU, and none could be started ({e})"))?;
-        log::info!("paint: the brush renderer started on {} in {} ms", Gpu::backend_name(backend), started.elapsed().as_millis());
-        self.gpu = Some(gpu.clone());
-        Ok(gpu)
+        self.device.wait()
     }
 
     /// The brush called `name` (the default one for an empty name).
@@ -97,6 +226,8 @@ pub struct Live {
     builder: StrokeBuilder,
     /// The time given to the next sample that comes without one.
     clock: f64,
+    /// Everything the stroke has reached so far.
+    reached: Option<IRect>,
 }
 
 /// One paint layer on the GPU.
@@ -107,6 +238,11 @@ pub struct Surface {
     layer: LayerId,
     width: u32,
     height: u32,
+    /// What is still to be drawn of a stroke's last samples (the renderer spreads heavy work over
+    /// frames): shown again by the next [`Surface::settle`].
+    owed: Option<IRect>,
+    /// The buffer pixels to show come back through, kept from frame to frame.
+    back: Option<wgpu::Buffer>,
 }
 
 fn irect(r: Rect) -> IRect {
@@ -114,27 +250,68 @@ fn irect(r: Rect) -> IRect {
     IRect::new(i(r.x), i(r.y), i(r.right()), i(r.bottom()))
 }
 
+/// The box round `stamps` (a dab reaches a little past its radius when it is turned).
+fn reach(stamps: &[Stamp]) -> Option<IRect> {
+    let mut out: Option<IRect> = None;
+    for s in stamps {
+        let r = if s.radius.is_finite() { s.radius.abs() * 1.5 + 3.0 } else { continue };
+        if !(s.center.x.is_finite() && s.center.y.is_finite()) {
+            continue;
+        }
+        let lim = |v: f32| v.clamp(-1e7, 1e7) as i32;
+        let b = IRect::new(lim((s.center.x - r).floor()), lim((s.center.y - r).floor()), lim((s.center.x + r).ceil()), lim((s.center.y + r).ceil()));
+        out = Some(out.map_or(b, |o| o.union(b)));
+    }
+    out
+}
+
 impl Surface {
-    fn new(gpu: &Gpu, pixels: &Raster) -> Result<Surface, String> {
+    /// `pixels` on `gpu`, ready to be painted.
+    pub fn new(gpu: &Gpu, pixels: &Raster) -> Result<Surface, String> {
         let (width, height) = (pixels.width(), pixels.height());
         let mut doc = Document::new(width, height);
-        // (only the layer is ever read; the paper under it is ProCraft's own)
+        // (only the layer is ever read or shown; the paper under it is ProCraft's own)
         doc.background_visible = false;
         let layer = doc.current();
         let mut canvas = Canvas::new(gpu, &doc).map_err(|e| format!("the GPU couldn't make a {width}×{height} painting ({e})"))?;
+        let mut surface_pixels = Ok(());
         if let Some(used) = pixels.used()
             && let Some(part) = pixels.crop(used)
         {
-            canvas
-                .upload_layer_part(gpu, layer, irect(used), &part.premultiplied())
-                .map_err(|e| format!("the GPU didn't take the layer's pixels ({e})"))?;
+            surface_pixels = canvas.upload_layer_part(gpu, layer, irect(used), &part.premultiplied());
         }
+        surface_pixels.map_err(|e| format!("the GPU didn't take the layer's pixels ({e})"))?;
         canvas.render(gpu, &mut doc, None);
-        Ok(Surface { gpu: gpu.clone(), canvas, doc, layer, width, height })
+        Ok(Surface { gpu: gpu.clone(), canvas, doc, layer, width, height, owed: None, back: None })
     }
 
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// Whether its device was lost (it paints nothing more: a new surface on a new device is needed).
+    pub fn is_lost(&self) -> bool {
+        self.gpu.is_lost()
+    }
+
+    fn on_layer(&self, r: IRect) -> Option<Rect> {
+        let r = r.intersect(IRect::from_size(self.width, self.height));
+        let u = |v: i32| u32::try_from(v).unwrap_or(0);
+        (!r.is_empty()).then(|| Rect::new(u(r.x0), u(r.y0), r.width(), r.height()))
+    }
+
+    /// Makes the pixels at `at` those of `pixels` (the document changed under the surface: an
+    /// undo, a redo, another stroke stored by someone else).
+    pub fn upload(&mut self, at: Rect, pixels: &Raster) -> Result<(), String> {
+        let at = at.intersect(Rect::new(0, 0, self.width, self.height));
+        if at.is_empty() || pixels.width() != at.width || pixels.height() != at.height {
+            return Ok(());
+        }
+        self.canvas
+            .upload_layer_part(&self.gpu, self.layer, irect(at), &pixels.premultiplied())
+            .map_err(|e| format!("the GPU didn't take the layer's pixels ({e})"))?;
+        self.canvas.render(&self.gpu, &mut self.doc, None);
+        Ok(())
     }
 
     /// Starts a stroke with `brush`, as `stroke` says (its samples are added with [`Surface::add`]).
@@ -153,11 +330,13 @@ impl Surface {
         let builder = StrokeBuilder::with_seed(brush.clone(), size, pointer, stroke.seed).with_input(input);
         self.canvas.begin_stroke(self.layer, style);
         self.canvas.brush_across(size);
-        Live { builder, clock: 0.0 }
+        self.owed = None;
+        Live { builder, clock: 0.0, reached: None }
     }
 
-    /// Paints on along `samples` and draws what there is, so it can be read or shown.
-    pub fn add(&mut self, live: &mut Live, samples: &[Sample]) {
+    /// Paints on along `samples` and draws what there is. The box of the layer to show again
+    /// ([`Surface::shown`]): where these samples painted, with anything an earlier frame still owed.
+    pub fn add(&mut self, live: &mut Live, samples: &[Sample]) -> Option<Rect> {
         let samples: Vec<procraft_engine::input::Sample> = samples
             .iter()
             .filter(|s| s.is_finite())
@@ -175,11 +354,32 @@ impl Surface {
             })
             .collect();
         if samples.is_empty() {
-            return;
+            return self.settle();
         }
         let stamps = live.builder.add(&samples);
+        let fresh = reach(&stamps);
         self.canvas.add_stamps(&stamps);
+        if let Some(fresh) = fresh {
+            live.reached = Some(live.reached.map_or(fresh, |r| r.union(fresh)));
+            self.owed = Some(self.owed.map_or(fresh, |o| o.union(fresh)));
+        }
+        self.settle()
+    }
+
+    /// Draws on what the renderer still owes of the open stroke (it lays heavy work over several
+    /// frames). The box to show again, None when the picture on screen is already the latest.
+    pub fn settle(&mut self) -> Option<Rect> {
+        let owed = self.owed?;
         self.canvas.render(&self.gpu, &mut self.doc, None);
+        if !self.canvas.wants_render() {
+            self.owed = None;
+        }
+        self.on_layer(owed)
+    }
+
+    /// Whether [`Surface::settle`] has more to draw (ask for another frame).
+    pub fn unsettled(&self) -> bool {
+        self.owed.is_some()
     }
 
     /// Ends the stroke. The box of pixels it changed, None when it changed none.
@@ -188,13 +388,22 @@ impl Surface {
         let all = live.builder.finish();
         self.canvas.replace_stamps(&all);
         self.canvas.end_stroke();
-        self.canvas.render(&self.gpu, &mut self.doc, None);
+        self.canvas.render_finished(&self.gpu, &mut self.doc);
         // the document's history is the one that counts: the renderer keeps none of its own
         self.canvas.forget_history();
+        self.owed = None;
         let (reached, _) = self.canvas.last_stroke()?;
-        let reached = reached.intersect(IRect::from_size(self.width, self.height));
-        let u = |v: i32| u32::try_from(v).unwrap_or(0);
-        (!reached.is_empty()).then(|| Rect::new(u(reached.x0), u(reached.y0), reached.width(), reached.height()))
+        // (the end may have pulled the stroke in from where its live samples reached)
+        let reached = live.reached.map_or(reached, |r| r.union(reached));
+        self.on_layer(reached)
+    }
+
+    /// Drops the open stroke: the layer is as it was before it. The box to show again.
+    pub fn cancel(&mut self, live: Live) -> Option<Rect> {
+        self.canvas.cancel_stroke();
+        self.canvas.render_finished(&self.gpu, &mut self.doc);
+        self.owed = None;
+        self.on_layer(live.reached?)
     }
 
     /// The layer's pixels inside `rect`, as they are now (while a stroke is open: without it).
@@ -205,5 +414,64 @@ impl Surface {
             .read_layer_part(&self.gpu, self.layer, irect(rect))
             .map_err(|e| format!("the painting couldn't be read back from the GPU ({e})"))?;
         Raster::from_premultiplied(rect.width, rect.height, pixels).ok_or_else(|| "the GPU gave back a picture of the wrong size".to_string())
+    }
+
+    /// What there is to see inside `rect`: the layer with the stroke being painted on it, as
+    /// premultiplied RGBA8 rows (what a screen texture takes), with the box they are of (`rect`
+    /// cut to the layer).
+    pub fn shown(&mut self, rect: Rect) -> Result<(Rect, Vec<u8>), String> {
+        let rect = rect.intersect(Rect::new(0, 0, self.width, self.height));
+        if rect.is_empty() {
+            return Ok((rect, Vec::new()));
+        }
+        if self.gpu.is_lost() {
+            return Err("the GPU device was lost".to_string());
+        }
+        let failed = |e: &dyn std::fmt::Display| format!("the painting couldn't be read back from the GPU ({e})");
+        let row = rect.width as usize * 4;
+        let align = u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let padded = (u64::from(rect.width) * 4).div_ceil(align) * align;
+        let size = padded * u64::from(rect.height);
+        let buffer = match self.back.take().filter(|b| b.size() >= size) {
+            Some(b) => b,
+            None => self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("graybox paint shown"),
+                // (room to spare: the next frame's box is rarely the same size)
+                size: size.max(1 << 20).next_power_of_two(),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+        };
+        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("graybox paint shown") });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: self.canvas.composite_texture(),
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: rect.x, y: rect.y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: u32::try_from(padded).ok(), rows_per_image: Some(rect.height) },
+            },
+            wgpu::Extent3d { width: rect.width, height: rect.height, depth_or_array_layers: 1 },
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        let (tx, rx) = mpsc::channel();
+        buffer.slice(..size).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        procraft_gpu::poll(&self.gpu.device, wgpu::PollType::wait_indefinitely()).map_err(|e| failed(&e))?;
+        rx.recv().map_err(|e| failed(&e))?.map_err(|e| failed(&e))?;
+        let mut out = Vec::with_capacity(row * rect.height as usize);
+        {
+            let view = buffer.slice(..size).get_mapped_range().map_err(|e| failed(&e))?;
+            for line in view.chunks(usize::try_from(padded).unwrap_or(usize::MAX).max(1)) {
+                out.extend_from_slice(line.get(..row).unwrap_or(line));
+            }
+        }
+        buffer.unmap();
+        self.back = Some(buffer);
+        Ok((rect, out))
     }
 }

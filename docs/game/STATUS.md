@@ -3,6 +3,79 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.1 (2026-11-26): the paint layer can be made and painted on with the pointer. A painting is
+  made with a size (2048×2048 offered first), opened by a double-click or the Design panel's Paint
+  button, drawn on with a brush or the eraser, the stroke showing under the pointer while it is
+  drawn, and left with Esc, Enter or Done. Each stroke is one undo step. The Paint mode of G18.2
+  (the mode switch, the other tools, the colour picker, the brush list) is not here yet: the brush
+  and the colour are set by the `paint.brush` command, the pill has brush, eraser and size.
+  - **The layer** (`crates/paint`): its tiles are cut from an endless sheet (`ox`, `oy`), and a
+    pixel takes `scale` page units. Resizing the layer by its handles, its W/H fields or a command
+    **adds or crops canvas** on the side that moved and never stretches the painting (it rides on
+    the resize's undo step); `paint.canvas` does it by numbers with an anchor; `paint.scale` (the
+    Scale field) makes the whole painting bigger or smaller and keeps every pixel.
+  - **Carried along**: SVG and PDF export (the layer as one picture), copy and paste between files,
+    library publishing, the unused-image sweep (`crates/doc/src/paint_tiles.rs`,
+    `figcraft_doc::node_images`). Tile pictures are stored through `figcraft_format::add_image`
+    (content-hash keys), so a live session takes a stroke and its undo (tested with
+    `figcraft_collab::diff` and a strict `Replica`).
+  - **Paint mode** (`crates/ui-egui/src/game/paint/`): double-click on the selected paint layer, or
+    Paint in the Design panel's Painting section, or `paint.mode`; with no painting selected,
+    `paint.mode` offers a new one (click for the chosen size, drag for a size, presets 1024, 2048,
+    1080p, 4K; one larger than the view is fitted in it). A pill has Brush (B), Eraser (E), Size
+    (`[` `]`), the size in pixels and Done. The brush cursor is a circle of the brush's size. Esc
+    under a stroke drops the stroke. Undo and redo work inside the mode. Selecting something else,
+    another tab or file, or Pixel mode ends it. Instances and read-only files don't open.
+  - **Live route**: the open layer is one egui texture drawn by Paint mode; each frame the
+    pointer's events are painted on the GPU surface, the box that changed is read back and only
+    that part of the texture replaced. The canvas's own picture leaves the open layer out
+    (`paint::view`); the swap in and out waits for the canvas, so nothing flickers.
+  - **Warm-up**: the brush renderer starts on a background thread when the open file has a paint
+    layer or the mode is entered. Strokes drawn before it is ready show as plain lines with the
+    notice "Preparing the brushes… you can draw already: the strokes are painted in a moment" and
+    are painted in order, each one undo step, when it is (also after leaving the mode). A renderer
+    that can't start says why and ends the mode.
+  - **The first ink** is the one that shows on what is behind the painting (light on a dark page,
+    dark on a light one), until a colour is chosen.
+  - **Measured** (RTX 4070, Direct3D 12, **release build**, a 2048×2048 layer shown whole at 36%,
+    "Soft Pencil" 60 px, three strokes of 360 to 480 samples across the whole layer, through the
+    control channel): a frame every 5.0 ms while dragging (95%: 5.9 to 6.1 ms, longest 6.9 to
+    10.7 ms); painting, reading back and showing the new part **0.6 to 1.3 ms a frame** (95%: 1.3
+    to 3.1, longest 5.4 ms), in the frame that got the pointer's event. Pen up: the stroke's end 0.4 to 3 ms, and
+    storing it 5 ms for a 370×278 box, 31 to 49 ms for a stroke across the whole layer (reading
+    it back 4 to 8 ms, the command's text 5 to 9 ms, the document 21 to 28 ms): once, after the
+    stroke is on screen, and no pointer event is dropped meanwhile. Opening a painted 2048×2048
+    layer: one frame of about 0.12 s.
+    The renderer was ready 6 to 13 s after the file got its first paint layer, in the background.
+  - Tests: `figcraft-paint` 20, `paint_layer_tests` 22 (engine), `figcraft-paint-gpu` 9 on the
+    real GPU (+ 2 ignored timing tests), `game::paint::tests` 15 (the app with a plain-memory
+    stand-in for the GPU: open and leave, a stroke shown while drawn and one undo step, undo and
+    redo reaching the open board, strokes before the renderer is ready, a renderer that fails,
+    Esc under a stroke, keys, a new painting, resizing while open, the canvas leaving the open
+    layer out, other modes ending it, the brush command, the first ink, the browser
+    stand-in), both junk sweeps.
+  - **In the app** (dev and release builds, their own `APPDATA`, scratch files): the Painting
+    section; double-click opens (pill, outline, brush circle); a stroke seen mid-drag and stored
+    at pen up ("Put pixels on a paint layer" in the History); undo and redo inside the mode; Esc
+    back to Design; the left handle dragged in 100 px cropped (x 200 → 300, the painting stayed
+    put, one "Resize" step) and the bottom one out grew it; Scale 50% halved it on the page with
+    the same pixels; saved, SVG exported. In the release build: the saved file and a recovery copy
+    reopened with their paintings; the renderer warmed up by itself after the start; two strokes
+    drawn 1.4 s after the start showed as plain lines under the notice and became brush strokes,
+    two undo steps, when it was ready; `paint.mode` with nothing selected gave the New painting
+    pill, 1080p and Create made a 1920×1080 painting, opened, and a stroke landed on it; the first
+    ink was the light one on the dark page.
+  - **The browser build** compiles (`cargo xtask wasm`) and has no brush renderer: a test runs
+    the app with the browser's stand-in (a painting shows as it is, a double-click says "it works
+    in the desktop app only", nothing is painted). It was not opened in a browser.
+  - Not checked: a real pen (pressure comes in G18.4; the mouse and the pen's pointer draw at
+    full pressure); how it feels in the hand, which only Adriel can say; copy and paste of a
+    painting between files in the app (tested in the engine; the app check would have replaced
+    his clipboard).
+  - Known limits (in the spec, "Left by G18.1"): the open layer is drawn above everything while
+    open (G18.6); the live stroke trails the pointer by about two samples and catches up at pen up
+    (G18.5); no smaller copies when zoomed far out; Enter on a selected paint layer still starts
+    upstream's vector edit.
 - G18.0 (2026-11-26): the spike of the painting mode. ProCraft's brush engine is in, and a real
   brush stroke is painted into a paint layer of the running app, saved, reopened and undone. No
   tool on screen yet: the layer and the strokes are commands (G18.1 and G18.2 give them a UI). The
@@ -1257,6 +1330,25 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.1 (2026-11-26), taken without the owner (what a Procreate user would expect; the
+  orchestrator's three points of that day are in):
+  - **Resizing a paint layer grows or crops its canvas** (as the sprite board does) and never
+    stretches the painting; **scaling the picture is its own action** (`paint.scale`, the Scale
+    field). This replaces G18.0's "stretches for now".
+  - A new painting is **2048×2048** unless another size is chosen (presets 1024, 2048, 1080p, 4K;
+    a drag gives any size); one larger than the view is zoomed to fit. `paint.create` by command
+    keeps 1024×1024 when no size is given.
+  - **No stroke is lost to the warm-up**: strokes drawn before the renderer is ready are kept,
+    shown as plain lines with a notice, and painted in order when it is.
+  - Esc and Enter leave Paint mode, like Pixel mode; Esc under a stroke drops only the stroke.
+    Undo inside the mode is the document's undo (it is not stopped at the moment the mode was
+    entered). One mode at a time: Paint mode ends Pixel mode and the other way round.
+  - While painting, letters, digits, Delete and Backspace do nothing in the document (so B, E and
+    the brackets can't trigger a Design tool or delete the layer).
+  - The brush's first colour is the ink that shows on what is behind the painting (off-white
+    `#f2f2f2` on a dark page, `#1b1d29` on a light one) until a colour is chosen; default size 12.
+  - `paint.mode` and `paint.brush` are commands (not undoable) so the control channel, scripts and
+    the MCP can open a painting and set its brush.
 - G18.0 (2026-11-26), taken without the owner (he said to go on; the spec has the reasons):
   - ProCraft is a **git dependency pinned to a commit**, not a vendored copy; no patch, no fork.
     Only its stock brush data (G18.3) will be copied in, with notices, because it lives in a crate
@@ -1271,8 +1363,7 @@
   - A stroke sent as bare points (a script, the MCP, no times) is given the clock of a steady hand
     (0.4 px/ms), so speed-sensitive brushes paint at their normal width; a point may carry its own
     pressure and time.
-  - Resizing a paint layer on the canvas stretches its picture for now (G18.1 decides the final
-    behaviour; the owner already said a shape painted inside must not stretch its painting).
+  - (Replaced by G18.1: resizing a paint layer grows or crops its canvas, it never stretches.)
 - G18 painting, decided with the owner on 2026-11-26 (full table in
   `specs/2026-11-26-paint-mode-design.md`): a paint layer is a layer on the canvas with a size in pixels,
   opened like the sprite (not a separate document); the pencil's mode becomes Paint with a Pixel / Vector
@@ -1609,6 +1700,22 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.1 Paint mode and the paint layer's travels: `crates/ui-egui/Cargo.toml` (`figcraft-paint`);
+  `crates/ui-egui/src/lib.rs` `FigApp` (field `paint: game::paint::Editor`);
+  `crates/ui-egui/src/app.rs` (`paint: Default::default()` where the app is made; in `ui`,
+  `game::paint::tick(self)` now takes the app); `crates/ui-egui/src/app/commands.rs` UI requests
+  (`"paint.mode"` → `game::paint::ui_request`, `"paint.brush"` → `game::paint::brush_request`);
+  `crates/ui-egui/src/canvas/render.rs` `request_render` (`game::paint::view` after the tilt
+  view: the canvas's picture leaves the open painting out); `crates/ui-egui/src/canvas.rs`
+  (`game::paint::draw` before `handles::draw`: Paint mode draws the open painting and hides the
+  handles); `crates/ui-egui/src/canvas/overlays.rs` (`game::paint::or_pixel` in place of
+  `game::pixel::active`); `crates/doc/src/lib.rs` (`mod paint_tiles;`) and
+  `crates/doc/src/library.rs` `node_images` (a painting's tiles count as the node's images);
+  `crates/engine/src/derived.rs` `normalize` (`paint_layer::settle`: a resized paint layer gains
+  or loses pixels); `crates/engine/src/cmd/edit/clipboard.rs` (`paint_layer::copy_tiles`);
+  `crates/engine/src/cmd/file.rs` and `cmd/file/export.rs` (`paint_layer::flattened` for SVG and
+  PDF); `crates/engine/src/tests.rs` (a third junk row for `paint.*`). Not upstream:
+  `game/pixel/{input,mod,pill,panel}.rs` and `game/tilt_ui.rs` (ours) call Paint mode first.
 - G18 painting: `Cargo.toml` `[workspace.dependencies]` (`figcraft-paint`, `figcraft-paint-gpu`,
   and ProCraft's `procraft-engine` + `procraft-gpu` pinned to a commit; `Cargo.lock` follows);
   `xtask/src/layers.rs` `TABLE` (`("paint", 2)`, `("paint-gpu", 3)`); `crates/engine/Cargo.toml`

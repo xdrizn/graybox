@@ -97,21 +97,26 @@ sharing eframe's device would need a patch, hence a vendored copy of about 70 00
   layer): painting a stroke's new samples and reading a 400×400 box back, **under 1 ms a frame**;
   reading a whole stroke's box (1625×626) 5 ms; the whole layer 17 ms. So the live stroke is shown
   by reading back the box that changed each frame and drawing it with egui; no texture is shared.
-- **Start-up**: the first stroke of a run makes the device and compiles the renderer's pipelines,
-  about 7 s on Direct3D 12 (FXC), about 3 s on Vulkan. G18.1 does this on a background thread when
-  a paint layer is opened, so the pen never waits. Direct3D 12 is tried first on Windows, as for
-  the window (upstream found a Vulkan driver that takes the app down); then ProCraft's own order.
-- Nothing is made on the GPU until the first stroke, so a session that never paints pays nothing.
+- **Start-up**: making the device and compiling the renderer's pipelines takes 6 to 13 s on
+  Direct3D 12 (FXC), about 3 s on Vulkan. Since G18.1 this runs on a background thread
+  (`Device::shared`, thread "paint-device") **as soon as the open file has a paint layer or Paint
+  mode is entered**, so it is usually over before the first stroke. A stroke drawn before it is
+  over is not lost: it shows as a plain line with a notice ("Preparing the brushes… you can draw
+  already") and is painted, in order, each as its own undo step, the moment the renderer is ready.
+  Direct3D 12 is tried first on Windows, as for the window (upstream found a Vulkan driver that
+  takes the app down); then ProCraft's own order.
+- A file with no paint layer never wakes it, so a session that never paints pays nothing.
 
 ### Crates and layers
 
 | Crate | Layer | What |
 |---|---|---|
 | `crates/paint` (`figcraft-paint`) | L2, pure, builds for wasm | `Raster` (straight RGBA8), `PaintLayer` (size + tiles, its plugin-data storage), `Stroke`/`Sample`/`Patch`, the `Rasterizer` trait |
-| `crates/paint-gpu` (`figcraft-paint-gpu`) | L3, desktop only (empty on wasm) | `Painter` (the device, the brushes), `Surface` (one paint layer on the GPU: `begin` / `add` / `end` / `read`), `Painter: Rasterizer` |
-| `crates/engine/src/cmd/paint_layer.rs` | L5 | the `paint.*` commands; `set_rasterizer` |
+| `crates/paint-gpu` (`figcraft-paint-gpu`) | L3, desktop only (empty on wasm) | `Device` (the shared device and its warm-up), `Painter` (the brushes), `Surface` (one paint layer on the GPU: `begin` / `add` / `settle` / `end` / `cancel` / `read` / `shown` / `upload`), `Painter: Rasterizer` |
+| `crates/engine/src/cmd/paint_layer.rs` | L5 | the `paint.*` commands; `set_rasterizer`; what keeps a layer's pixels with its box (`settle`), with a copy (`copy_tiles`) and with an SVG/PDF export (`flattened`) |
+| `crates/doc/src/paint_tiles.rs` | L1 | the tile pictures a node uses, read from its plugin data without knowing the format's crate (so `node_images`, the clipboard, library publishing and the unused-image sweep count them) |
 | `crates/render/src/paint_layer.rs` | L3 | draws a paint layer (tile and picture caches) |
-| `crates/ui-egui/src/game/paint/` | L6 | the UI; today it only hands the engine the `Painter` |
+| `crates/ui-egui/src/game/paint/` | L6 | Paint mode: `mod.rs` (the editor's state, entering and leaving, keeping the board in step, the commit), `board.rs` (the `Board` / `Studio` seam: the GPU on desktop, "desktop only" on wasm, a plain-memory stand-in in tests), `input.rs`, `draw.rs`, `panel.rs` |
 
 The engine knows no GPU. The app installs the `Painter` as the engine's rasterizer
 (`cmd::paint_layer::set_rasterizer`); without one (browser, CLI, MCP without the app) `paint.stroke`
@@ -132,7 +137,19 @@ says so and everything else works.
   up different, adds their PNGs, updates the description, and removes from the store the pictures
   no paint layer and no fill uses any more (undo restores the document that had them). A change
   that changes nothing leaves the document untouched: no undo step.
-- Limits: a side is at most **4096 px** (`raster::MAX_SIDE`); the default is 1024×1024.
+- **The tiles are cut from an endless sheet** (G18.1): the description also has `ox`, `oy` (where
+  the layer's top left pixel is on that sheet; tile columns and rows may be negative) and `scale`
+  (page units a pixel takes, 1/64 to 64, default 1). The layer is a window on the sheet:
+  - **Resizing the layer by its handles grows or crops the window** (as the sprite board does):
+    the painting stays where it is on the page and is never stretched; pixels are added on the
+    side that was dragged or cut there (tiles wholly outside leave the file, the ones on the new
+    edge are rewritten). It rides on the resize's own undo step (`derived::normalize` calls
+    `paint_layer::settle`), so every way of changing the box (handles, the W/H fields, a command,
+    a parent's constraints or auto layout) does the same. `paint.canvas` does it by numbers.
+  - **Scaling the picture is an explicit action**: `paint.scale` (the Scale field of the Design
+    panel's Painting section) changes `scale` and the box together and keeps every pixel.
+- Limits: a side is at most **4096 px** (`raster::MAX_SIDE`); `paint.create`'s default is 1024×1024
+  (the app's New painting offers 2048×2048 first, with 1024, 1080p and 4K presets).
 - Premultiplied pixels (the brush renderer's) and straight ones (the file's) convert without loss
   in the direction that matters (`Raster::from_premultiplied` then `premultiplied`, tested for
   every value).
@@ -145,32 +162,67 @@ pressure?, time?]], brush, color, size, opacity, erase, pen, seed}` (through the
 live strokes commit with from G18.1), `paint.get {id, png?, x, y, width, height}`. All are in the
 junk-parameter sweep.
 
-### How an interactive stroke will run (the contract for G18.1 and G18.2)
+Added in G18.1: `paint.canvas {id, width, height, anchor | offset}` (grow or crop), `paint.scale
+{id, scale | width | height}`, `paint.mode {id?, on?}` (asks the app to open the layer; not
+undoable) and `paint.brush {brush, size, opacity, color, eraser}` (what the next strokes of Paint
+mode are painted with; not undoable; it is how a script or the control channel sets the brush
+until G18.2 gives it a UI).
 
-1. Opening a paint layer makes a `Surface` from its pixels (uploaded once) on the paint device.
-2. Each frame with new pen samples: `Surface::add`, then read back the box that changed and show
-   it over the canvas at the layer's place.
+### How an interactive stroke runs (as built in G18.1)
+
+1. Opening a paint layer (double-click, the Paint button, `paint.mode`) makes a `Surface` from its
+   pixels (uploaded once) on the paint device. From then on **the open layer is drawn by Paint
+   mode**, as one egui texture over the canvas at the layer's place, and the canvas's own picture
+   leaves it out (`paint::view` hands the canvas a document whose layer is clear). The swap waits
+   until the canvas has redrawn without the layer, and on leaving the texture stays until the
+   canvas has drawn the layer again, so nothing flickers.
+2. Each frame, the pointer's events of that frame are fed in order (`Surface::add`), the box that
+   changed is read back (`Surface::shown`, premultiplied) and only that box of the texture is
+   replaced (`set_partial`). **Painting, reading back and showing happen in the frame that got the
+   event**: nothing waits for the canvas renderer.
 3. Pen up: `Surface::end` gives the stroke's box; its pixels are read back and stored with
-   `paint_layer::write` (one undo step). The canvas renderer then draws the layer from the document.
-4. Undo, redo or any other change to the layer's description while it is open: the `Surface` is
-   brought back in step from the document (upload the tiles that differ).
+   `paint.put` (one undo step, only the tiles that changed). The board already shows them, so
+   nothing is uploaded back.
+4. Undo, redo or any other change to the layer's description while it is open: the board is
+   brought back in step from the document (the tiles whose pictures differ are uploaded); a change
+   of size or origin makes a new board.
+5. Esc under a stroke drops the stroke (`Surface::cancel`); Esc or Enter otherwise leave.
+
+Measured on the owner's machine (RTX 4070, Direct3D 12, **release build**, a 2048×2048 layer shown
+whole at 36%, "Soft Pencil" 60 px, strokes of 360 to 480 samples across the layer, driven through
+the control channel): the app drew a frame every 5.0 ms while dragging (95%: 6.1 ms, longest 6.9
+to 10.7 ms); painting, reading back and uploading the new part took **0.6 to 1.3 ms a frame**
+(95%: 1.3 to 3.1 ms, longest 5.4 ms). So the route keeps a 60 Hz screen (16.7 ms a frame) with
+room to spare, and the dirty-box read-back stays.
 
 ProCraft's own undo history, layer stack and file format are not used: the document is the truth.
 
 ### Rendering
 
 `render::paint_layer::fill` is called from our `pixel::fill` (no new upstream hook): the layer's
-fills as usual, then its picture stretched over its box (bilinear; squares from 2× as images do).
+fills as usual, then its picture at `scale` page units a pixel from the box's top left, never
+stretched to the box (bilinear; squares from 2× as images do).
 Decoded tiles and whole pictures are cached, so after a stroke only the changed tiles are decoded.
 Everything that draws through `figcraft-render` shows paint layers: canvas, Prototype, Play, PNG.
 
 ### Open for the next milestones
 
-- G18.1: SVG and PDF export do not go through `figcraft-render`; they need the layer handed over
-  as one image. The clipboard between files and the library publisher copy only the images fills
-  use (`figcraft_doc::node_images`): paint tiles must be added there. A layer with no fill can't be
-  clicked on its transparent parts. Shrinking a big layer on screen needs smaller copies (mips).
-  Resizing the layer: stretch the picture, or change the canvas size (decide as Procreate would).
+- Done in G18.1: SVG and PDF export get the layer as one picture (`paint_layer::flattened`); the
+  clipboard between files, library publishing and the unused-image sweep count the tiles
+  (`figcraft_doc::node_images`); resizing grows or crops, scaling is its own action.
+- Left by G18.1:
+  - **The open layer is drawn above everything** while it is open, and ignores blend, clipping and
+    what is in front of it; leaving Paint mode shows it in its place again. G18.6 (layers) draws
+    it in place.
+  - **The live stroke trails the pointer by about two samples** and catches up at pen up: that is
+    ProCraft's smoothing. Its `StrokeBuilder` can draw a live tip up to the pointer (`preview`,
+    `add_tipped`, `tip_now`); G18.5 (stabilisation) decides how much lag is wanted and draws it.
+  - A mouse stroke's start changes from a round end to a taper at pen up (ProCraft lays the whole
+    stroke again at its end, `replace_stamps`).
+  - Zoomed far out, the open layer's texture has no smaller copies (mips): fine lines shimmer.
+  - Enter on a selected paint layer outside Paint mode still starts upstream's vector edit (the
+    double-click and the Paint button are the ways in). A layer with no fill can't be clicked on
+    its clear parts from Design. The layer's name keeps the size it was made with.
 - G18.3: dual brushes (a brush's second stroke) and brush-file images (`use_full_shape` /
   `use_full_grain`) are not wired yet; brushes that have them paint with their first part.
 - The end of a stroke lays the whole stroke again (`replace_stamps`); ProCraft's own app only lays

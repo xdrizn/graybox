@@ -96,20 +96,25 @@ pub fn picture(doc: &Document, src: &Node) -> Option<(PaintLayer, Arc<Pixmap>)> 
     Some((paint, pm))
 }
 
-/// Draws paint layer `n` inside `path`: its fills as usual, then its painting stretched over its
-/// box. False (and nothing drawn) for any other layer.
+/// Draws paint layer `n` inside `path`: its fills as usual, then its painting from its top left at
+/// its own scale. The painting is never stretched: a box of another size than the painting's (an
+/// instance made bigger, say) shows more or less of it. False (and nothing drawn) for any other
+/// layer.
 pub(crate) fn fill(ctx: &Ctx, pix: &mut Pixmap, path: &tiny_skia::Path, n: &Node, xf: Affine, rule: FillRule) -> bool {
     let Some(src) = source(ctx.doc, n) else { return false };
     crate::draw::fill_paints(pix, path, &n.fills, n, xf, rule, ctx);
     let Some((paint, pm)) = picture(ctx.doc, src) else { return true };
-    let (sx, sy) = (n.width / f64::from(paint.width.max(1)), n.height / f64::from(paint.height.max(1)));
-    if !(sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0) {
-        return true;
-    }
-    let shown_at = xf.determinant().abs().sqrt() * (sx * sy).sqrt();
+    let s = paint.scale();
+    let shown_at = xf.determinant().abs().sqrt() * s;
     let quality = if ctx.magnified_image_pixels && shown_at >= PIXELS_SHOWN_FROM { FilterQuality::Nearest } else { FilterQuality::Bilinear };
-    let pattern = Pattern::new((*pm).as_ref(), SpreadMode::Pad, quality, 1.0, Transform::from_scale(sx as f32, sy as f32));
+    let pattern = Pattern::new((*pm).as_ref(), SpreadMode::Pad, quality, 1.0, Transform::from_scale(s as f32, s as f32));
     let ink = tiny_skia::Paint { shader: pattern, anti_alias: true, ..Default::default() };
-    pix.fill_path(path, &ink, rule, ts_transform(xf), None);
+    let (pw, ph) = paint.page_size();
+    if n.width <= pw + 1e-6 && n.height <= ph + 1e-6 {
+        pix.fill_path(path, &ink, rule, ts_transform(xf), None);
+    } else if let Some(part) = tiny_skia::Rect::from_xywh(0.0, 0.0, pw.min(n.width) as f32, ph.min(n.height) as f32) {
+        // a box larger than the painting: only where the painting is (its edge isn't smeared on)
+        pix.fill_rect(part, &ink, ts_transform(xf), None);
+    }
     true
 }

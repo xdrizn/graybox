@@ -61,6 +61,7 @@ impl FigApp {
             updates_rt: updates_ui::Runtime::default(),
             font_watch: Default::default(),
             pixel: Default::default(),
+            paint: Default::default(),
             #[cfg(test)]
             ime_observations: 0,
         }
@@ -238,8 +239,8 @@ impl FigApp {
         let paste = shortcuts::paste_events(self, &ctx);
         // A dialog that closed acts first, in the window it was opened from.
         self.poll_dialog(&ctx);
-        // Graybox: the brush renderer `paint.stroke` paints with (G18).
-        crate::game::paint::tick();
+        // Graybox: the brush renderer paint layers are painted with, started in the background (G18).
+        crate::game::paint::tick(self);
         // Control requests run first so their results reflect this frame.
         crate::control::drain(self, &ctx);
         // Graybox: fonts that came inside a shared file.

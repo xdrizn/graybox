@@ -1,0 +1,231 @@
+//! Paint mode on the canvas: the open layer's picture, live (only the part a frame changed is read
+//! back and uploaded); its edge; the brush under the pointer; strokes still waiting for the
+//! renderer, as plain lines with a notice; the box of a painting being dragged out.
+
+use egui::epaint::{Mesh, Vertex};
+use egui::{Align2, Color32, ColorImage, CornerRadius, Pos2, Rect, Shape, Stroke, TextureOptions, pos2, vec2};
+use figcraft_doc::NodeId;
+use figcraft_geom::{Affine, Point};
+use figcraft_paint::PaintLayer;
+use web_time::Instant;
+
+use super::{Mode, Open, Progress, layer_of, leave, settle, sync, to_page, union, zoom_of};
+use crate::FigApp;
+use crate::theme::Tokens;
+
+/// Device pixels a pixel of the layer must span before it shows as a hard square, as the canvas
+/// draws images.
+const PIXELS_SHOWN_FROM: f32 = 2.0;
+
+/// Paint mode's drawing over the canvas. True while the mode is on (the selection's handles are
+/// then not drawn).
+pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
+    settle(app);
+    app.paint.watch_canvas(app.canvas.preview_latency_ms, app.canvas.refine_latency_ms);
+    sync(app);
+    lingering(app, painter);
+    // The renderer is watched while something waits for it.
+    let waits = !app.paint.waiting.is_empty() || (matches!(app.paint.mode, Mode::Edit(_)) && app.paint.open.is_none());
+    if waits {
+        painter.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    }
+    match app.paint.mode {
+        Mode::Off => false,
+        Mode::New => {
+            draw_new(app, painter);
+            true
+        }
+        Mode::Edit(id) => {
+            draw_edit(app, painter, id);
+            true
+        }
+    }
+}
+
+/// A textured quad: `q` (top left, top right, bottom right, bottom left) showing the whole texture.
+fn quad(tex: egui::TextureId, q: [Pos2; 4], tint: Color32) -> Shape {
+    let mut m = Mesh::with_texture(tex);
+    let uvs = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
+    for (pos, uv) in q.iter().zip(uvs) {
+        m.vertices.push(Vertex { pos: *pos, uv, color: tint });
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    Shape::mesh(m)
+}
+
+/// The layer's box on screen (top left, top right, bottom right, bottom left).
+fn corners(app: &FigApp, xf: Affine, layer: &PaintLayer) -> [Pos2; 4] {
+    let (w, h) = (f64::from(layer.width), f64::from(layer.height));
+    [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| {
+        let p = xf * Point::new(x, y);
+        app.to_screen(p.x, p.y)
+    })
+}
+
+/// What the layer's own opacity does to its picture.
+fn tint(app: &FigApp, id: NodeId) -> Color32 {
+    let opacity = app.session.doc().ok().and_then(|d| d.node(id)).map_or(1.0, |n| n.opacity);
+    Color32::WHITE.gamma_multiply(if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 })
+}
+
+/// The layer just left stays drawn until the canvas's own picture shows it again.
+fn lingering(app: &mut FigApp, painter: &egui::Painter) {
+    let Some((open, since)) = app.paint.linger.take() else { return };
+    if app.paint.caught_up(since) || matches!(app.paint.mode, Mode::Edit(id) if id == open.id) {
+        return;
+    }
+    let Some(xf) = to_page(app, open.id, &open.synced) else { return };
+    if let Some(tex) = &open.texture {
+        painter.add(quad(tex.id(), corners(app, xf, &open.synced), tint(app, open.id)));
+    }
+    app.paint.linger = Some((open, since));
+    painter.ctx().request_repaint();
+}
+
+/// Brings `open`'s picture up to what its board shows: the whole of it the first time (or when it
+/// changes between smooth and hard pixels), else the part that changed.
+fn show(ctx: &egui::Context, open: &mut Open, nearest: bool) -> Result<(), String> {
+    if let Some(owed) = open.board.settle() {
+        open.stale = union(open.stale, owed);
+        ctx.request_repaint();
+    }
+    let options = if nearest { TextureOptions::NEAREST } else { TextureOptions::LINEAR };
+    let image = |at: figcraft_paint::Rect, bytes: &[u8]| {
+        let size = [at.width as usize, at.height as usize];
+        (bytes.len() == size[0] * size[1] * 4).then(|| ColorImage::from_rgba_premultiplied(size, bytes))
+    };
+    let odd = || "the renderer gave back a picture of another size".to_string();
+    if open.texture.is_none() || open.nearest != nearest {
+        let whole = open.synced.bounds();
+        let most = ctx.input(|i| i.max_texture_side);
+        if whole.width as usize > most || whole.height as usize > most {
+            return Err(format!("it is larger than this GPU shows ({most} pixels a side)"));
+        }
+        let (at, bytes) = open.board.shown(whole)?;
+        let image = image(at, &bytes).filter(|_| at == whole).ok_or_else(odd)?;
+        match &mut open.texture {
+            Some(t) => t.set(image, options),
+            None => open.texture = Some(ctx.load_texture("graybox-paint-layer", image, options)),
+        }
+        open.nearest = nearest;
+        open.stale = None;
+    } else if let Some(stale) = open.stale.take() {
+        let (at, bytes) = open.board.shown(stale)?;
+        if !at.is_empty()
+            && let Some(t) = &mut open.texture
+        {
+            t.set_partial([at.x as usize, at.y as usize], image(at, &bytes).ok_or_else(odd)?, options);
+        }
+    }
+    Ok(())
+}
+
+/// The plain line a stroke shows as while it waits for the renderer.
+fn waiting_line(app: &FigApp, painter: &egui::Painter, xf: Affine, zoom: f32, stroke: &figcraft_paint::Stroke, t: &Tokens) {
+    let points: Vec<Pos2> = stroke
+        .samples
+        .iter()
+        .map(|s| {
+            let p = xf * Point::new(f64::from(s.x), f64::from(s.y));
+            app.to_screen(p.x, p.y)
+        })
+        .collect();
+    let width = (stroke.size * zoom).max(1.0);
+    let color = match stroke.tool {
+        figcraft_paint::Tool::Erase => t.text_tertiary.gamma_multiply(0.4),
+        figcraft_paint::Tool::Paint => {
+            let [r, g, b] = stroke.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+            Color32::from_rgb(r, g, b).gamma_multiply(stroke.opacity.clamp(0.1, 1.0))
+        }
+    };
+    match points.as_slice() {
+        [] => {}
+        [one] => {
+            painter.circle_filled(*one, width / 2.0, color);
+        }
+        _ => {
+            painter.add(Shape::line(points, Stroke::new(width, color)));
+        }
+    }
+}
+
+/// A short line of text in a rounded box at the top of the canvas.
+fn notice(app: &FigApp, painter: &egui::Painter, text: &str, t: &Tokens) {
+    let galley = painter.layout_no_wrap(text.to_string(), crate::theme::regular(12.0), t.text);
+    let size = galley.size() + vec2(24.0, 14.0);
+    let r = Rect::from_center_size(pos2(app.canvas.rect.center().x, app.canvas.rect.min.y + 28.0 + size.y / 2.0), size);
+    painter.rect_filled(r, CornerRadius::same(8), t.panel);
+    painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+    painter.galley(r.min + vec2(12.0, 7.0), galley, t.text);
+}
+
+fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
+    let ctx = painter.ctx().clone();
+    let t = Tokens::get(&ctx);
+    let Some(layer) = layer_of(app, id) else { return };
+    let Some(xf) = to_page(app, id, &layer) else { return };
+    let zoom = zoom_of(app, xf);
+    // The picture, brought up to date.
+    if let Some(mut open) = app.paint.open.take_if(|o| o.id == id) {
+        let started = Instant::now();
+        match show(&ctx, &mut open, zoom * ctx.pixels_per_point() >= PIXELS_SHOWN_FROM) {
+            Ok(()) => app.paint.open = Some(open),
+            // A lost device: the layer is opened again on a new one.
+            Err(_) if open.board.lost() => app.paint.studio.wake(),
+            Err(why) => {
+                leave(app);
+                app.toast(format!("This painting can't be shown: {why}"));
+                return;
+            }
+        }
+        if app.paint.drawing.is_some()
+            && let Some(last) = app.paint.stats.work.last_mut()
+        {
+            *last += started.elapsed().as_secs_f32() * 1000.0;
+        }
+    }
+    let q = corners(app, xf, &layer);
+    if let Some(tex) = app.paint.open.as_ref().and_then(|o| o.texture.as_ref()) {
+        // Drawn once the canvas's own picture has let the layer go (it would show twice).
+        let hidden = app.paint.hidden.id == Some(id) && app.paint.hidden.since.is_some_and(|since| app.paint.caught_up(since));
+        if hidden {
+            painter.add(quad(tex.id(), q, tint(app, id)));
+        } else {
+            ctx.request_repaint();
+        }
+    }
+    painter.add(Shape::closed_line(q.to_vec(), Stroke::new(1.0, t.accent.gamma_multiply(0.7))));
+    // What the renderer hasn't painted yet.
+    for (_, stroke) in app.paint.waiting.iter().filter(|(layer, _)| *layer == id) {
+        waiting_line(app, painter, xf, zoom, stroke, &t);
+    }
+    if let Some(d) = app.paint.drawing.as_ref().filter(|d| d.fed == 0) {
+        waiting_line(app, painter, xf, zoom, &d.stroke, &t);
+    }
+    if app.paint.open.is_none() && app.paint.studio.progress() == Progress::Starting {
+        notice(app, painter, "Preparing the brushes… you can draw already: the strokes are painted in a moment", &t);
+    }
+    // The brush under the pointer.
+    let across = zoom * app.paint.size;
+    if let (Some(p), Some(egui::CursorIcon::None)) = (app.paint.pointer, app.paint.cursor) {
+        painter.circle_stroke(p, across / 2.0, Stroke::new(2.0, Color32::from_black_alpha(140)));
+        painter.circle_stroke(p, across / 2.0, Stroke::new(1.0, Color32::from_white_alpha(230)));
+    }
+}
+
+/// The box of a painting being dragged out, with its size in pixels.
+fn draw_new(app: &FigApp, painter: &egui::Painter) {
+    let t = Tokens::get(painter.ctx());
+    let Some((from, to)) = app.paint.dragging_new else { return };
+    let (w, h) = ((from.x - to.x).abs().round(), (from.y - to.y).abs().round());
+    if w < 4.0 || h < 4.0 {
+        return;
+    }
+    let (x0, y0) = (from.x.min(to.x).round(), from.y.min(to.y).round());
+    let r = Rect::from_two_pos(app.to_screen(x0, y0), app.to_screen(x0 + w, y0 + h));
+    painter.rect_filled(r, 0.0, t.accent.gamma_multiply(0.08));
+    painter.rect_stroke(r, 0.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    let label = format!("{}×{}", w as i64, h as i64);
+    painter.text(pos2(r.center().x, r.max.y + 12.0), Align2::CENTER_CENTER, label, crate::theme::semibold(11.0), t.accent);
+}

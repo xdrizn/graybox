@@ -103,6 +103,10 @@ fn fit(mut opts: Vec<Opt>, room: f32) -> (Vec<Opt>, bool) {
 
 /// Pixel mode's pill, when it is on. True when it drew (the app's own pill is then not shown).
 pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
+    // Paint mode's pill (G18) shows through the same door.
+    if crate::game::paint::toolbar(app, ui) {
+        return true;
+    }
     super::settle(app);
     match app.pixel.mode {
         Mode::Off => false,

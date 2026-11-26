@@ -51,6 +51,8 @@ fn copied(doc: &Document, ids: &[NodeId]) -> Copied {
                     images.insert(img.image.clone(), d.clone());
                 }
             }
+            // Graybox: a paint layer's pixels go along too (G18).
+            crate::cmd::paint_layer::copy_tiles(doc, n, &mut images);
         }
         nodes.push((*i, sub));
     }

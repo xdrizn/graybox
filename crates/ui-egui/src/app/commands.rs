@@ -219,6 +219,9 @@ impl FigApp {
                 "game.claude.toggle" => crate::game::claude::toggle(),
                 // Graybox: Pixel mode on or off (G16).
                 "pixel.mode" => crate::game::pixel::ui_request(self, &r.data),
+                // Graybox: Paint mode on or off (G18).
+                "paint.mode" => crate::game::paint::ui_request(self, &r.data),
+                "paint.brush" => crate::game::paint::brush_request(self, &r.data),
                 "game.settings" => {
                     // Game settings live in the Prototype tab, shown when nothing is selected.
                     self.run("select.none", json!({}));

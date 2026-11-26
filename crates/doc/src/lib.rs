@@ -21,6 +21,8 @@ pub mod ids;
 pub mod library;
 pub mod nine_slice;
 pub mod node;
+// Graybox: the images a paint layer keeps its pixels in (G18).
+pub mod paint_tiles;
 pub mod props;
 pub mod proto;
 pub mod styles;

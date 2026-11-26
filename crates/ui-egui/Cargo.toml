@@ -21,6 +21,8 @@ figcraft-engine = { workspace = true }
 figcraft-format = { workspace = true }
 # Graybox: pixel art (G16).
 figcraft-pixel = { workspace = true }
+# Graybox: paint layers (G18).
+figcraft-paint = { workspace = true }
 # Greybox game layer (docs/game/STATUS.md › Upstream hooks).
 figcraft-game = { workspace = true }
 egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"] }

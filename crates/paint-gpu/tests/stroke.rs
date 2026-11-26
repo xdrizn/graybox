@@ -154,3 +154,160 @@ fn timings_on_a_2048_layer() {
     let png = all.to_png().unwrap();
     eprintln!("the whole layer as one PNG: {} ms, {} KB", t.elapsed().as_millis(), png.len() / 1024);
 }
+
+#[test]
+fn a_stroke_shows_while_it_is_painted_and_is_on_the_layer_only_once_it_ends() {
+    let Some(mut painter) = painter() else { return };
+    let brush = painter.brush("").unwrap();
+    let mut surface = painter.open(&Raster::new(256, 128).unwrap()).unwrap();
+    let s = stroke(Tool::Paint, line((40.0, 64.0), (200.0, 64.0), 1.0));
+    let mut live = surface.begin(&brush, &s);
+    let (first, rest) = s.samples.split_at(20);
+    let mut seen = surface.add(&mut live, first).expect("the first half paints");
+    while surface.unsettled() {
+        seen = surface.settle().unwrap_or(seen);
+    }
+    // the box to show is round the part painted so far (the brush trails the pointer a little), not the whole layer
+    assert!(seen.x <= 40 && seen.right() >= 90 && seen.right() < 200 && seen.y >= 30 && seen.bottom() <= 100, "{seen:?}");
+    let (at, shown) = surface.shown(seen).unwrap();
+    assert_eq!((at, shown.len()), (seen, seen.width as usize * seen.height as usize * 4));
+    let px = |x: u32, y: u32| {
+        let i = ((y - at.y) * at.width + (x - at.x)) as usize * 4;
+        [shown[i], shown[i + 1], shown[i + 2], shown[i + 3]]
+    };
+    let mid = px(80, 64);
+    assert!(mid[3] > 240 && mid[0] > 200 && mid[1] < 60, "the stroke is in what is shown: {mid:?}");
+    assert_eq!(px(80, at.y + 1), [0; 4]);
+    // the layer itself doesn't have it yet
+    assert!(surface.read(seen).unwrap().is_clear());
+    surface.add(&mut live, rest);
+    let rect = surface.end(live).unwrap();
+    assert!(rect.x <= 40 && rect.right() >= 200, "{rect:?}");
+    // ended: what is shown is the layer, pixel for pixel
+    let stored = surface.read(rect).unwrap();
+    assert!(stored.pixel(80 - rect.x, 64 - rect.y)[3] > 240);
+    assert_eq!(surface.shown(rect).unwrap().1, stored.premultiplied());
+}
+
+#[test]
+fn a_cancelled_stroke_leaves_the_layer_as_it_was() {
+    let Some(mut painter) = painter() else { return };
+    let brush = painter.brush("").unwrap();
+    let mut before = Raster::new(128, 64).unwrap();
+    before.put(4, 4, &Raster::from_rgba(8, 8, [0, 0, 255, 255].repeat(64)).unwrap());
+    let mut surface = painter.open(&before).unwrap();
+    let s = stroke(Tool::Paint, line((20.0, 32.0), (100.0, 32.0), 1.0));
+    let mut live = surface.begin(&brush, &s);
+    surface.add(&mut live, &s.samples);
+    let rect = surface.cancel(live).expect("it had painted");
+    assert!(surface.shown(rect).unwrap().1.iter().all(|b| *b == 0), "nothing of it is left on screen");
+    let all = Rect::new(0, 0, 128, 64);
+    assert_eq!(surface.read(all).unwrap(), before);
+    // and the next stroke paints as usual
+    let mut live = surface.begin(&brush, &s);
+    surface.add(&mut live, &s.samples);
+    assert!(surface.end(live).is_some());
+    assert!(surface.read(all).unwrap().pixel(60, 32)[3] > 240);
+}
+
+#[test]
+fn pixels_uploaded_take_the_place_of_what_was_there() {
+    let Some(mut painter) = painter() else { return };
+    let mut surface = painter.open(&Raster::new(64, 64).unwrap()).unwrap();
+    // (as the renderer keeps them: half-clear green)
+    let green = Raster::from_premultiplied(16, 16, [0, 100, 0, 128].repeat(256)).unwrap();
+    surface.upload(Rect::new(8, 8, 16, 16), &green).unwrap();
+    assert_eq!(surface.read(Rect::new(8, 8, 16, 16)).unwrap(), green);
+    assert_eq!(surface.shown(Rect::new(8, 8, 16, 16)).unwrap().1, green.premultiplied());
+    // clear pixels over it take it away
+    surface.upload(Rect::new(8, 8, 8, 16), &Raster::new(8, 16).unwrap()).unwrap();
+    assert!(surface.read(Rect::new(8, 8, 8, 16)).unwrap().is_clear());
+    assert_eq!(surface.read(Rect::new(16, 8, 8, 16)).unwrap().pixel(0, 0), green.pixel(0, 0));
+    // a box of another size than the pixels changes nothing
+    surface.upload(Rect::new(0, 0, 4, 4), &green).unwrap();
+    assert!(surface.read(Rect::new(0, 0, 4, 4)).unwrap().is_clear());
+}
+
+#[test]
+fn the_device_is_made_once_on_its_own_thread_and_shared() {
+    use figcraft_paint_gpu::{Device, Progress};
+    let device = Device::new();
+    assert!(matches!(device.progress(), Progress::Cold));
+    device.start();
+    device.start();
+    assert!(!matches!(device.progress(), Progress::Cold));
+    match device.wait() {
+        Ok(gpu) => {
+            assert!(matches!(device.progress(), Progress::Ready(_)));
+            // a painter on it paints at once, on the same device
+            let mut painter = Painter::on(device.clone());
+            assert_eq!(gpu.device, painter.gpu().unwrap().device);
+            let blank = Raster::new(64, 64).unwrap();
+            assert!(painter.stroke(&blank, &stroke(Tool::Paint, line((10.0, 32.0), (50.0, 32.0), 1.0))).unwrap().is_some());
+        }
+        Err(why) => {
+            eprintln!("skipped: {why}");
+            assert!(matches!(device.progress(), Progress::Failed(_)));
+        }
+    }
+}
+
+/// The live route's speed on a large layer with a mid-size soft brush, as the editor uses it: each
+/// frame adds a few samples, draws, and reads back only the box they changed (run with
+/// `cargo test -p figcraft-paint-gpu --release -- --ignored --nocapture live_route`).
+#[test]
+#[ignore = "a measurement, not a check"]
+fn live_route_timings_on_a_2048_layer() {
+    let Some(mut painter) = painter() else { return };
+    let blank = Raster::new(2048, 2048).unwrap();
+    let soft = painter.brushes().into_iter().find(|n| n.to_lowercase().contains("soft")).unwrap_or_default();
+    for (name, size) in [(soft.as_str(), 60.0), (soft.as_str(), 200.0), ("", 40.0)] {
+        let brush = painter.brush(name).unwrap();
+        let mut surface = painter.open(&blank).unwrap();
+        for round in 0..3 {
+            // 2 s of drawing at 250 samples a second, 4 samples a frame
+            let samples: Vec<Sample> = (0..500)
+                .map(|i| {
+                    let t = i as f32 / 500.0;
+                    Sample {
+                        x: 200.0 + 1600.0 * t,
+                        y: 1024.0 + 500.0 * (t * 9.0 + round as f32).sin(),
+                        pressure: 0.4 + 0.5 * (t * 5.0).sin().abs(),
+                        tilt: 0.0,
+                        azimuth: 0.0,
+                        time_ms: f64::from(i) * 4.0,
+                    }
+                })
+                .collect();
+            let s = Stroke { size, brush: name.into(), ..stroke(Tool::Paint, Vec::new()) };
+            let mut live = surface.begin(&brush, &s);
+            let (mut frames, mut bytes) = (Vec::new(), 0usize);
+            for chunk in samples.chunks(4) {
+                let f = std::time::Instant::now();
+                if let Some(rect) = surface.add(&mut live, chunk) {
+                    bytes += surface.shown(rect).unwrap().1.len();
+                }
+                frames.push(f.elapsed().as_micros());
+            }
+            let ended = std::time::Instant::now();
+            let rect = surface.end(live).unwrap();
+            let end_us = ended.elapsed().as_micros();
+            let r = std::time::Instant::now();
+            let patch = surface.read(rect).unwrap();
+            let read_us = r.elapsed().as_micros();
+            frames.sort_unstable();
+            eprintln!(
+                "{:>14} {size:>5} px, stroke {round}: a frame (4 samples, draw, read the changed box) median {} µs, 95% {} µs, worst {} µs; {} KB read a frame; end {} ms; reading its {}×{} box {} ms",
+                if name.is_empty() { "Round Pen" } else { name },
+                frames[frames.len() / 2],
+                frames[frames.len() * 95 / 100],
+                frames[frames.len() - 1],
+                bytes / frames.len() / 1024,
+                end_us / 1000,
+                patch.width(),
+                patch.height(),
+                read_us / 1000
+            );
+        }
+    }
+}

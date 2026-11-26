@@ -376,6 +376,8 @@ pub(crate) fn enter(app: &mut FigApp, id: NodeId) {
     else {
         return;
     };
+    // One mode at a time: a painting being painted is left (G18).
+    crate::game::paint::leave(app);
     let same = app.pixel.mode == Mode::Edit(id);
     floating::commit(app);
     app.pixel.mode = Mode::Edit(id);
@@ -423,6 +425,7 @@ pub(crate) fn enter_from_switcher(app: &mut FigApp) {
     match app.session.selection().as_slice() {
         [id] if is_pixel_layer(app, *id) => enter(app, *id),
         _ => {
+            crate::game::paint::leave(app);
             app.pixel.mode = Mode::New;
             app.pixel.gesture = None;
             app.ui.right_tab = crate::RightTab::Design;
@@ -570,7 +573,7 @@ pub(crate) fn set_cursor(app: &mut FigApp, ctx: &egui::Context, icon: egui::Curs
 
 /// Whether Pixel mode asked for its own pointer this frame ([`set_cursor`]).
 pub(crate) fn has_cursor(app: &FigApp) -> bool {
-    app.pixel.cursor.is_some()
+    app.pixel.cursor.is_some() || crate::game::paint::has_cursor(app)
 }
 
 /// Layer `id`'s art-pixel space to page space: (its world transform, page units per art pixel).

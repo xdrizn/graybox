@@ -1,0 +1,313 @@
+//! Paint mode's pointer and keys: a press on the canvas starts a stroke, every pointer position
+//! the frame brought is a sample of it, and the release ends it. The stroke is painted on the
+//! open layer's board as it grows; with no board yet (the renderer still starting) it is kept and
+//! painted later.
+
+use egui::{Event, Key, PointerButton, Pos2};
+use figcraft_doc::NodeId;
+use figcraft_paint::Sample;
+use serde_json::json;
+use web_time::Instant;
+
+use super::{Drawing, MAX_BRUSH, Mode, commit, enter, is_paint_layer, layer_of, leave, settle, to_page, union, zoom_of};
+use crate::FigApp;
+
+/// A brush circle smaller than this on screen (points across) is shown as a crosshair.
+pub(super) const CURSOR_FROM: f32 = 6.0;
+
+/// Paint mode's share of the canvas pointer at `pos`. True when it took the pointer (the canvas's
+/// own tools then leave it alone). Off, it only listens for a double-click on a paint layer.
+pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2) -> bool {
+    settle(app);
+    app.paint.cursor = None;
+    app.paint.pointer = Some(pos);
+    match app.paint.mode {
+        Mode::Off => {
+            if resp.double_clicked()
+                && let [id] = app.session.selection().as_slice()
+                && is_paint_layer(app, *id)
+                && under(app, *id, pos)
+            {
+                enter(app, *id);
+                return true;
+            }
+            false
+        }
+        Mode::New => new_painting(app, ui, resp, pos),
+        Mode::Edit(id) => {
+            stroke(app, ui, resp.hovered(), id);
+            if resp.hovered() {
+                let across = layer_of(app, id).and_then(|l| to_page(app, id, &l)).map_or(0.0, |xf| zoom_of(app, xf) * app.paint.size);
+                let icon = if across >= CURSOR_FROM { egui::CursorIcon::None } else { egui::CursorIcon::Crosshair };
+                app.paint.cursor = Some(icon);
+                ui.ctx().set_cursor_icon(icon);
+            }
+            true
+        }
+    }
+}
+
+/// The pointer is off the canvas (over a panel, or out of the window): a stroke goes on, and one
+/// released there ends.
+pub(crate) fn off_canvas(app: &mut FigApp, ui: &egui::Ui) {
+    app.paint.dragging_new = app.paint.dragging_new.filter(|_| ui.input(|i| i.pointer.primary_down()));
+    if let (Mode::Edit(id), true) = (app.paint.mode, app.paint.drawing.is_some()) {
+        stroke(app, ui, false, id);
+    }
+}
+
+/// Whether screen point `pos` is over layer `id`'s box.
+fn under(app: &FigApp, id: NodeId, pos: Pos2) -> bool {
+    let Ok(doc) = app.session.doc() else { return false };
+    let Some(n) = doc.node(id) else { return false };
+    let xf = doc.world_transform(id);
+    if xf.determinant().abs() < 1e-12 {
+        return false;
+    }
+    let p = xf.inverse() * app.to_page(pos);
+    p.x >= 0.0 && p.y >= 0.0 && p.x <= n.width && p.y <= n.height
+}
+
+/// No painting yet: a click makes one of the New painting size there, a drag one of the dragged
+/// size (a pixel a page unit).
+fn new_painting(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2) -> bool {
+    let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+    let page = app.to_page(pos);
+    if resp.hovered() {
+        app.paint.cursor = Some(egui::CursorIcon::Crosshair);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    if pressed && resp.hovered() {
+        app.paint.dragging_new = Some((page, page));
+    }
+    if let Some((from, _)) = app.paint.dragging_new {
+        if down {
+            app.paint.dragging_new = Some((from, page));
+        } else {
+            app.paint.dragging_new = None;
+            let (w, h) = ((from.x - page.x).abs().round(), (from.y - page.y).abs().round());
+            let [nw, nh] = app.paint.new_size.map(f64::from);
+            // A click (no real drag) makes one of the New painting size, its middle there.
+            let (x, y, w, h) =
+                if w < 4.0 || h < 4.0 { (page.x - nw / 2.0, page.y - nh / 2.0, nw, nh) } else { (from.x.min(page.x), from.y.min(page.y), w, h) };
+            create(app, x, y, w, h);
+        }
+    }
+    resp.hovered() || app.paint.dragging_new.is_some()
+}
+
+/// A new paint layer of `w` × `h` pixels with its top left at page point (`x`, `y`), opened at once.
+pub(super) fn create(app: &mut FigApp, x: f64, y: f64, w: f64, h: f64) {
+    let most = f64::from(figcraft_paint::raster::MAX_SIDE);
+    let made = app.run("paint.create", json!({"x": x.round(), "y": y.round(), "width": w.clamp(1.0, most), "height": h.clamp(1.0, most)}));
+    if let Some(id) = made.as_ref().and_then(|r| figcraft_engine::params::id(r, "id")) {
+        enter(app, id);
+        // A painting larger than the view is shown whole, as a new canvas is in a painting app.
+        let zoom = app.session.ds().map(|ds| ds.view.zoom).unwrap_or(1.0);
+        let room = app.canvas.rect.size();
+        if w * zoom > f64::from(room.x) || h * zoom > f64::from(room.y) {
+            app.run("view.zoomSelection", json!({}));
+        }
+    }
+}
+
+/// Layer `id` open: this frame's pointer events grow, start or end the stroke, and what they
+/// brought is painted.
+fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
+    let Some(xf) = layer_of(app, id).and_then(|l| to_page(app, id, &l)) else { return };
+    let inverse = xf.inverse();
+    let (events, now_ms, down) = ui.input(|i| {
+        let pointer = |e: &&Event| matches!(e, Event::PointerMoved(_) | Event::PointerButton { button: PointerButton::Primary, .. });
+        (i.events.iter().filter(pointer).cloned().collect::<Vec<_>>(), i.time * 1000.0, i.pointer.primary_down())
+    });
+    // The events of one frame carry no times of their own: they are laid evenly over it.
+    let before = app.paint.drawing.as_ref().map_or(now_ms, |d| d.clock_ms);
+    let count = events.len().max(1) as f64;
+    for (i, event) in events.iter().enumerate() {
+        let time_ms = before + (now_ms - before).max(0.0) * (i + 1) as f64 / count;
+        match event {
+            Event::PointerButton { pos, pressed: true, .. } => {
+                if hovered && app.paint.drawing.is_none() {
+                    let stroke = app.paint.new_stroke();
+                    app.paint.drawing = Some(Drawing { id, stroke, fed: 0, clock_ms: time_ms });
+                    app.paint.stats = super::Stats::default();
+                    sample(app, inverse, *pos, time_ms);
+                }
+            }
+            Event::PointerMoved(pos) => sample(app, inverse, *pos, time_ms),
+            Event::PointerButton { pos, pressed: false, .. } => {
+                sample(app, inverse, *pos, time_ms);
+                finish(app);
+            }
+            _ => {}
+        }
+    }
+    // A release this mode never saw (it came while the canvas was panned, or off the window).
+    if !down {
+        finish(app);
+    }
+    feed(app);
+    if app.paint.drawing.is_some() {
+        let now = Instant::now();
+        if let Some(last) = app.paint.stats.last_frame.replace(now) {
+            app.paint.stats.frames.push(now.duration_since(last).as_secs_f32() * 1000.0);
+        }
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Screen point `pos` as the next sample of the stroke being drawn.
+fn sample(app: &mut FigApp, inverse: figcraft_geom::Affine, pos: Pos2, time_ms: f64) {
+    let p = inverse * app.to_page(pos);
+    let Some(d) = app.paint.drawing.as_mut() else { return };
+    let next = Sample { x: p.x as f32, y: p.y as f32, pressure: 1.0, tilt: 0.0, azimuth: 0.0, time_ms };
+    let same = d.stroke.samples.last().is_some_and(|l| l.x == next.x && l.y == next.y);
+    if next.is_finite() && !same && d.stroke.samples.len() < figcraft_paint::stroke::MAX_SAMPLES {
+        d.stroke.samples.push(next);
+        d.clock_ms = time_ms;
+    }
+}
+
+/// Paints the samples the board hasn't had yet, when the layer has its board.
+fn feed(app: &mut FigApp) {
+    let Some(mut d) = app.paint.drawing.take() else { return };
+    let started = Instant::now();
+    if let Some(open) = app.paint.open.as_mut().filter(|o| o.id == d.id)
+        && d.fed < d.stroke.samples.len()
+    {
+        if d.fed == 0 && !open.board.begin(&d.stroke) {
+            app.toast(format!("There is no brush called \"{}\"", d.stroke.brush));
+            return;
+        }
+        if let Some(fresh) = d.stroke.samples.get(d.fed..)
+            && let Some(changed) = open.board.add(fresh)
+        {
+            open.stale = union(open.stale, changed);
+        }
+        d.fed = d.stroke.samples.len();
+        app.paint.stats.work.push(started.elapsed().as_secs_f32() * 1000.0);
+    }
+    app.paint.drawing = Some(d);
+}
+
+/// Ends the stroke being drawn: painted to its end and stored (one undo step), or, with no board
+/// yet, kept to be painted once the renderer is ready.
+pub(crate) fn finish(app: &mut FigApp) {
+    let Some(d) = app.paint.drawing.take() else { return };
+    if d.stroke.samples.is_empty() {
+        return;
+    }
+    let Some(mut open) = app.paint.open.take_if(|o| o.id == d.id && !o.board.lost()) else {
+        app.paint.waiting.push((d.id, d.stroke));
+        return;
+    };
+    let started = Instant::now();
+    if d.fed == 0 && !open.board.begin(&d.stroke) {
+        app.toast(format!("There is no brush called \"{}\"", d.stroke.brush));
+        app.paint.open = Some(open);
+        return;
+    }
+    if let Some(rest) = d.stroke.samples.get(d.fed..)
+        && !rest.is_empty()
+        && let Some(changed) = open.board.add(rest)
+    {
+        open.stale = union(open.stale, changed);
+    }
+    if let Some(rect) = open.board.end() {
+        let ended = started.elapsed();
+        commit(app, &mut open, rect);
+        report(app, &d, rect, ended.as_secs_f32() * 1000.0, started.elapsed().as_secs_f32() * 1000.0);
+    }
+    app.paint.open = Some(open);
+}
+
+/// Says in the log how the stroke went (what the owner's "does it keep up" is checked against).
+fn report(app: &mut FigApp, d: &Drawing, rect: figcraft_paint::Rect, end_ms: f32, stored_ms: f32) {
+    let stats = std::mem::take(&mut app.paint.stats);
+    let of = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        let at = |q: usize| v.get((v.len().saturating_sub(1)) * q / 100).copied().unwrap_or(0.0);
+        (at(50), at(95), at(100))
+    };
+    let (frames, work) = (stats.frames.len(), of(stats.work));
+    let frame = of(stats.frames);
+    log::info!(
+        "paint: a stroke of {} samples over {frames} frames: a frame every {:.1} ms (95%: {:.1}, longest {:.1}); painting them took {:.2} ms a frame (95%: {:.2}, longest {:.2}); its end {end_ms:.1} ms, stored with its {}×{} box in {stored_ms:.1} ms (read back {:.1}, written out {:.1}, the document {:.1})",
+        d.stroke.samples.len(),
+        frame.0,
+        frame.1,
+        frame.2,
+        work.0,
+        work.1,
+        work.2,
+        rect.width,
+        rect.height,
+        stats.stored[0],
+        stats.stored[1],
+        stats.stored[2]
+    );
+}
+
+/// Drops the stroke being drawn: the layer is as it was before it.
+fn cancel(app: &mut FigApp) {
+    let Some(d) = app.paint.drawing.take() else { return };
+    if d.fed > 0
+        && let Some(open) = app.paint.open.as_mut().filter(|o| o.id == d.id)
+        && let Some(back) = open.board.cancel()
+    {
+        open.stale = union(open.stale, back);
+    }
+}
+
+/// The brush one step wider or narrower (`[` and `]`): small brushes by a pixel, large ones by more.
+pub(crate) fn step_size(size: f32, up: bool) -> f32 {
+    let step = match size {
+        s if s < 10.0 => 1.0,
+        s if s < 50.0 => 2.0,
+        s if s < 100.0 => 5.0,
+        s if s < 300.0 => 10.0,
+        _ => 25.0,
+    };
+    (if up { size + step } else { size - step }).round().clamp(1.0, MAX_BRUSH)
+}
+
+/// A key pressed in Paint mode: true when it was Paint mode's (the app's shortcuts leave it alone).
+pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
+    if app.paint.mode == Mode::Off {
+        return false;
+    }
+    let Event::Key { key, pressed: true, repeat, modifiers, .. } = ev else { return false };
+    // Esc with a colour picker open closes the picker only.
+    if *key == Key::Escape && crate::colorpicker::close_if_open(app) {
+        return true;
+    }
+    let editing = matches!(app.paint.mode, Mode::Edit(_));
+    if modifiers.command || modifiers.ctrl {
+        // Ctrl+Z under a stroke being drawn drops the stroke; undo, redo, save and the zoom keys
+        // are the app's own.
+        if *key == Key::Z && app.paint.drawing.is_some() {
+            cancel(app);
+            return true;
+        }
+        return false;
+    }
+    if modifiers.alt {
+        return false;
+    }
+    let sizes = matches!(key, Key::OpenBracket | Key::CloseBracket);
+    // The keys of the design tools (letters, digits, Delete) do nothing while a painting is open.
+    let design = editing && (key.name().chars().count() == 1 || matches!(key, Key::Delete | Key::Backspace));
+    if *repeat && !sizes {
+        return design || matches!(key, Key::Escape | Key::Enter);
+    }
+    match key {
+        Key::Escape if app.paint.drawing.is_some() => cancel(app),
+        Key::Escape | Key::Enter => leave(app),
+        Key::B if editing => app.paint.eraser = false,
+        Key::E if editing => app.paint.eraser = true,
+        Key::OpenBracket => app.paint.size = step_size(app.paint.size, false),
+        Key::CloseBracket => app.paint.size = step_size(app.paint.size, true),
+        _ => return design,
+    }
+    true
+}

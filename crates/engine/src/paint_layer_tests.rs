@@ -88,7 +88,7 @@ fn a_new_paint_layer_is_a_clear_layer_of_its_size() {
     assert!(crate::cmd::paint_layer::is_paint(doc, NodeId(id)));
     assert!(doc.images.is_empty(), "a clear layer stores no picture");
     assert_eq!(s.selection(), vec![NodeId(id)]);
-    assert_eq!(ex(&mut s, "paint.get", json!({"id": id})), json!({"width": 600, "height": 300, "tiles": 0}));
+    assert_eq!(ex(&mut s, "paint.get", json!({"id": id})), json!({"width": 600, "height": 300, "scale": 1.0, "tiles": 0}));
     assert!(pixels(&mut s, id).is_clear());
 }
 
@@ -175,11 +175,13 @@ fn the_renderer_draws_the_painting_in_the_layers_box() {
     assert_eq!(at(150, 150), [10, 200, 30, 255]);
     assert_eq!(at(298, 10), [10, 200, 30, 255]);
     assert_eq!(at(450, 150)[3], 0);
-    // stretched with its box when the layer is made twice as wide
+    // made twice as wide, the layer has more room: the painting is not stretched
     ex(&mut s, "node.set", json!({"id": id, "props": {"width": 1200.0}}));
+    assert_eq!((layer(&s, id).width, layer(&s, id).height), (1200, 300));
     let doc = s.doc().unwrap();
     let wide = figcraft_render::render_area(doc, &[NodeId(id)], figcraft_geom::Rect::new(40.0, 50.0, 1240.0, 350.0), 1.0).unwrap();
-    assert_eq!(wide.pixel(500, 150).map(|p| p.alpha()), Some(255));
+    assert_eq!(wide.pixel(298, 150).map(|p| p.alpha()), Some(255));
+    assert_eq!(wide.pixel(302, 150).map(|p| p.alpha()), Some(0));
     assert_eq!(wide.pixel(700, 150).map(|p| p.alpha()), Some(0));
 }
 
@@ -308,4 +310,200 @@ fn a_layer_whose_tiles_went_missing_reads_as_clear_and_can_be_painted_again() {
     assert!(pixels(&mut s, id).is_clear());
     put(&mut s, id, (12, 12), (2, 2), [255, 0, 0, 255]);
     assert_eq!(pixels(&mut s, id).used(), Some(Rect::new(12, 12, 2, 2)));
+}
+
+/// The box round what is painted on layer `id`, in the layer's pixels.
+fn used(s: &mut Session, id: u64) -> Option<Rect> {
+    pixels(s, id).used()
+}
+
+/// Where layer `id`'s top left is on the page, and its size.
+fn page_box(s: &Session, id: u64) -> (f64, f64, f64, f64) {
+    let doc = s.doc().unwrap();
+    let n = doc.node(NodeId(id)).unwrap();
+    let at = doc.world_transform(NodeId(id)) * figcraft_geom::Point::new(0.0, 0.0);
+    (at.x, at.y, n.width, n.height)
+}
+
+#[test]
+fn a_layer_resized_by_its_box_gains_or_loses_pixels_and_the_painting_stays_on_the_page() {
+    let (mut s, id) = painting();
+    // a square at 100..150 of the layer: on the page at 140..190, 150..200
+    put(&mut s, id, (100, 100), (50, 50), [200, 30, 30, 255]);
+    // its left side dragged 60 to the left, its top 20 up (the box moves and grows at once)
+    ex(&mut s, "node.set", json!({"id": id, "props": {"x": -20.0, "y": 30.0, "width": 660.0, "height": 320.0}}));
+    assert_eq!((layer(&s, id).width, layer(&s, id).height), (660, 320));
+    assert_eq!(used(&mut s, id), Some(Rect::new(160, 120, 50, 50)), "the same place on the page");
+    // its right side dragged in to 200 wide: the square (at 160..210) is cut at 200
+    ex(&mut s, "node.set", json!({"id": id, "props": {"width": 200.0}}));
+    assert_eq!(used(&mut s, id), Some(Rect::new(160, 120, 40, 50)));
+    // made wide again: what was cut is gone, and nothing was stretched
+    ex(&mut s, "node.set", json!({"id": id, "props": {"width": 660.0}}));
+    assert_eq!(used(&mut s, id), Some(Rect::new(160, 120, 40, 50)));
+    // undo by undo it all comes back
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(used(&mut s, id), Some(Rect::new(160, 120, 50, 50)));
+    s.undo().unwrap();
+    assert_eq!((layer(&s, id).width, layer(&s, id).height), (600, 300));
+    assert_eq!(used(&mut s, id), Some(Rect::new(100, 100, 50, 50)));
+}
+
+#[test]
+fn a_layer_that_only_moves_keeps_every_pixel() {
+    let (mut s, id) = painting();
+    put(&mut s, id, (0, 0), (600, 300), [1, 2, 3, 255]);
+    let before = layer(&s, id);
+    ex(&mut s, "node.set", json!({"id": id, "props": {"x": 333.0, "y": -77.5}}));
+    assert_eq!(layer(&s, id), before);
+    assert_eq!(used(&mut s, id), Some(Rect::new(0, 0, 600, 300)));
+}
+
+#[test]
+fn canvas_makes_the_layer_bigger_or_smaller_about_an_anchor() {
+    let (mut s, id) = painting();
+    put(&mut s, id, (100, 100), (50, 50), [200, 30, 30, 255]);
+    // 100 more pixels each way, the painting kept in the middle
+    assert_eq!(ex(&mut s, "paint.canvas", json!({"id": id, "width": 800, "height": 500, "anchor": "c"})), json!({"width": 800, "height": 500}));
+    assert_eq!(used(&mut s, id), Some(Rect::new(200, 200, 50, 50)));
+    assert_eq!(page_box(&s, id), (-60.0, -50.0, 800.0, 500.0), "the box grew round the painting, which stayed on the page");
+    // cut back from the right and the bottom
+    ex(&mut s, "paint.canvas", json!({"id": id, "width": 230, "height": 230}));
+    assert_eq!(used(&mut s, id), Some(Rect::new(200, 200, 30, 30)));
+    assert_eq!(page_box(&s, id), (-60.0, -50.0, 230.0, 230.0));
+    // an offset moves the painting inside
+    ex(&mut s, "paint.canvas", json!({"id": id, "offset": [-200, -200]}));
+    assert_eq!(used(&mut s, id), Some(Rect::new(0, 0, 30, 30)));
+    assert_eq!(s.undo_depth().0, 5, "create, put and three resizes: one step each");
+    for junk in
+        [json!({"id": id, "width": 0}), json!({"id": id, "width": 5000}), json!({"id": id, "anchor": "middle"}), json!({"id": id, "offset": [1]})]
+    {
+        assert!(s.execute("paint.canvas", &junk).is_err(), "{junk}");
+    }
+}
+
+#[test]
+fn scale_makes_the_painting_bigger_on_the_page_and_keeps_every_pixel() {
+    let (mut s, id) = painting();
+    put(&mut s, id, (100, 100), (50, 50), [200, 30, 30, 255]);
+    let tiles = layer(&s, id).tiles().clone();
+    assert_eq!(ex(&mut s, "paint.scale", json!({"id": id, "scale": 0.5})), json!({"scale": 0.5, "width": 300.0, "height": 150.0}));
+    assert_eq!(page_box(&s, id), (40.0, 50.0, 300.0, 150.0));
+    assert_eq!((layer(&s, id).width, layer(&s, id).height), (600, 300), "the pixels are all there");
+    assert_eq!(layer(&s, id).tiles(), &tiles);
+    // the renderer draws it half as large: the square is at 50..75 of the layer's box
+    let doc = s.doc().unwrap();
+    let shot = figcraft_render::render_area(doc, &[NodeId(id)], figcraft_geom::Rect::new(40.0, 50.0, 340.0, 200.0), 1.0).unwrap();
+    assert_eq!(shot.pixel(60, 60).map(|p| p.alpha()), Some(255));
+    assert_eq!(shot.pixel(80, 60).map(|p| p.alpha()), Some(0));
+    assert_eq!(shot.pixel(110, 110).map(|p| p.alpha()), Some(0));
+    // by the size it should have on the page
+    assert_eq!(ex(&mut s, "paint.scale", json!({"id": id, "width": 1200}))["scale"], json!(2.0));
+    // at that scale, a box made wider by 100 gains 50 pixels
+    ex(&mut s, "node.set", json!({"id": id, "props": {"width": 1300.0}}));
+    assert_eq!(layer(&s, id).width, 650);
+    for junk in [json!({"id": id}), json!({"id": id, "scale": 0}), json!({"id": id, "scale": 1e9}), json!({"id": id, "width": -4})] {
+        assert!(s.execute("paint.scale", &junk).is_err(), "{junk}");
+    }
+}
+
+#[test]
+fn a_painting_copied_to_another_file_takes_its_pixels_along() {
+    let (mut s, id) = painting();
+    put(&mut s, id, (100, 100), (50, 50), [200, 30, 30, 255]);
+    let want = pixels(&mut s, id);
+    ex(&mut s, "select.set", json!({"ids": [id]}));
+    ex(&mut s, "edit.copy", json!({}));
+    ex(&mut s, "file.new", json!({}));
+    assert!(s.doc().unwrap().images.is_empty());
+    ex(&mut s, "edit.paste", json!({}));
+    let pasted = s.selection()[0].0;
+    assert_eq!(pixels(&mut s, pasted), want);
+}
+
+#[test]
+fn the_documents_used_images_count_a_paintings_tiles() {
+    let (mut s, id) = painting();
+    put(&mut s, id, (250, 250), (20, 20), [200, 30, 30, 255]);
+    let doc = s.doc().unwrap();
+    let used = figcraft_doc::used_images(doc);
+    assert_eq!(used.len(), 4);
+    assert!(layer(&s, id).keys().all(|k| used.contains(k)));
+}
+
+#[test]
+fn mode_asks_the_app_and_refuses_what_is_no_painting() {
+    let (mut s, id) = painting();
+    assert_eq!(ex(&mut s, "paint.mode", json!({"id": id})), json!({"on": true}));
+    assert_eq!(ex(&mut s, "paint.mode", json!({"on": false})), json!({"on": false}));
+    let other = ex(&mut s, "shape.rectangle", json!({"x": 0, "y": 0, "width": 10, "height": 10}))["id"].as_u64().unwrap();
+    assert!(refused(&mut s, "paint.mode", json!({"id": other})).contains("isn't a paint layer"));
+    // with no painting selected it asks for a new one
+    ex(&mut s, "select.set", json!({"ids": [other]}));
+    assert_eq!(ex(&mut s, "paint.mode", json!({})), json!({"on": true}));
+}
+
+#[test]
+fn brush_hands_the_app_the_settings_it_was_given_and_refuses_junk() {
+    let mut s = Session::new();
+    s.ui_requests.clear();
+    let set = ex(&mut s, "paint.brush", json!({"brush": "Soft Pencil", "size": 60, "opacity": 0.5, "color": "#c81e1e", "eraser": true}));
+    assert_eq!(set, json!({"brush": "Soft Pencil", "size": 60.0, "opacity": 0.5, "color": [200, 30, 30], "eraser": true}));
+    let asked = s.ui_requests.iter().find(|r| r.kind == "paint.brush").expect("the app is asked");
+    assert_eq!(asked.data, set);
+    // only what is given is set
+    assert_eq!(ex(&mut s, "paint.brush", json!({"size": 8})), json!({"size": 8.0}));
+    for junk in [json!({"size": 0}), json!({"size": 1e9}), json!({"opacity": 2}), json!({"color": 12}), json!({"brush": 7}), json!({"size": "big"})] {
+        assert!(!refused(&mut s, "paint.brush", junk.clone()).is_empty(), "{junk}");
+    }
+    // with a brush renderer the name must be one of its brushes
+    set_test_rasterizer(Some(Box::new(Squares)));
+    assert!(refused(&mut s, "paint.brush", json!({"brush": "No Such Brush"})).contains("no brush called"));
+    assert_eq!(ex(&mut s, "paint.brush", json!({"brush": ""})), json!({"brush": ""}));
+    set_test_rasterizer(None);
+}
+
+#[test]
+fn svg_and_pdf_exports_carry_the_painting_as_a_picture() {
+    let (mut s, id) = painting();
+    put(&mut s, id, (100, 100), (50, 50), [200, 30, 30, 255]);
+    let doc = s.doc().unwrap();
+    let svg = crate::cmd::file::export_bytes(doc, &[NodeId(id)], figcraft_doc::ExportFormat::Svg, 1.0).unwrap();
+    let svg = String::from_utf8(svg).unwrap();
+    assert!(svg.contains("<image") && svg.contains("data:image/png;base64,"), "{}", &svg[..svg.len().min(300)]);
+    let pdf = crate::cmd::file::export_bytes(doc, &[NodeId(id)], figcraft_doc::ExportFormat::Pdf, 1.0).unwrap();
+    let clear = {
+        let mut blank = Session::new();
+        let other = ex(&mut blank, "paint.create", json!({"x": 40, "y": 50, "width": 600, "height": 300}))["id"].as_u64().unwrap();
+        crate::cmd::file::export_bytes(blank.doc().unwrap(), &[NodeId(other)], figcraft_doc::ExportFormat::Pdf, 1.0).unwrap()
+    };
+    assert!(pdf.len() > clear.len() + 100, "the PDF holds the picture ({} bytes against {} for a clear layer)", pdf.len(), clear.len());
+    // the document itself is as it was: no fill was added to the layer
+    assert!(s.doc().unwrap().node(NodeId(id)).unwrap().fills.is_empty());
+    assert_eq!(s.doc().unwrap().images.len(), 1);
+}
+
+/// A live session carries a painting: the other side gets the stroke's tiles with the layer's
+/// description, and loses them again when the stroke is undone (they are let go only once nothing
+/// shows them, so the session never refuses the change).
+#[test]
+fn a_stroke_and_its_undo_travel_through_a_live_session() {
+    use figcraft_collab::{Mode, Replica, diff};
+    let (mut s, id) = painting();
+    let blank = s.doc().unwrap().clone();
+    let mut there = Replica::new(blank.clone());
+    put(&mut s, id, (100, 100), (300, 200), [200, 30, 30, 255]);
+    let painted = s.doc().unwrap().clone();
+    let sent = diff(&Replica::new(blank.clone()), &painted).unwrap();
+    there.apply(&sent.changes, Mode::Strict).unwrap();
+    assert_eq!(there.document().images.len(), painted.images.len());
+    assert!(painted.images.len() >= 2, "the stroke crossed tiles");
+    let theirs = PaintLayer::load(&there.document().node(NodeId(id)).unwrap().plugin_data).unwrap();
+    let image = |key: &str| there.document().images.get(key).map(|i| i.bytes.as_slice());
+    assert_eq!(theirs.read(figcraft_paint::Rect::new(250, 200, 1, 1), image).unwrap().pixel(0, 0), [200, 30, 30, 255]);
+    ex(&mut s, "edit.undo", json!({}));
+    let back = diff(&Replica::new(painted), s.doc().unwrap()).unwrap();
+    there.apply(&back.changes, Mode::Strict).unwrap();
+    assert!(there.document().images.is_empty(), "the tiles left with the stroke");
+    assert_eq!(there.document(), &blank);
 }

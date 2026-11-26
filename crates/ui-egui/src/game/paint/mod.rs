@@ -1,15 +1,656 @@
-//! Graybox painting (G18): the app's side of paint layers.
+//! Graybox painting (G18): a paint layer painted in place on the canvas, live.
 //!
-//! So far this hands the engine the brush renderer (`figcraft-paint-gpu`: ProCraft's engine on a GPU
-//! device of its own), so `paint.stroke` paints real brush strokes in the desktop app. In the
-//! browser build there is none: paint layers show there, read-only.
+//! The brush renderer (`figcraft-paint-gpu`: ProCraft's engine on a GPU device of its own) holds the
+//! open layer. Each frame the samples the pointer brought are painted there, the box they changed
+//! is read back and put in the picture drawn over the canvas, so the stroke shows under the pointer
+//! while it is drawn. When the stroke ends, its box goes into the document with `paint.put` (one
+//! undo step); an undo, a redo or anything else that changes the layer's tiles is sent back to the
+//! renderer. The renderer takes seconds to start the first time: it starts in the background when
+//! a file with a paint layer is open or Paint mode is entered, and strokes drawn before it is ready
+//! are kept, shown as plain lines and painted in order once it is. In the browser build there is
+//! no renderer: paint layers show there, read-only.
 
-/// Run every frame: the first time, gives the engine what paints strokes. Nothing is made on the
-/// GPU until the first stroke.
-pub(crate) fn tick() {
+use std::sync::Arc;
+
+use egui::Pos2;
+use figcraft_doc::{Document, NodeId};
+use figcraft_geom::{Affine, Point};
+use figcraft_paint::layer::KEY;
+use figcraft_paint::{PaintLayer, Rect, Stroke};
+use web_time::Instant;
+
+use crate::FigApp;
+
+mod board;
+mod draw;
+mod input;
+mod panel;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use board::{Board, Progress, Studio};
+pub(crate) use draw::draw;
+pub(crate) use input::{input, key, off_canvas};
+pub(crate) use panel::{section, toolbar};
+
+/// The inks a brush starts with, before a colour is chosen.
+const INK_DARK: [u8; 3] = [0x1b, 0x1d, 0x29];
+const INK_LIGHT: [u8; 3] = [0xf2, 0xf2, 0xf2];
+/// The widest a brush is set to here, in the layer's pixels.
+pub(crate) const MAX_BRUSH: f32 = 1000.0;
+/// How long the picture drawn over the canvas waits for the canvas's own picture to follow a
+/// change of what it hides, at most.
+const CATCH_UP: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// Whether Paint mode is on and what it paints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Off,
+    /// On with no paint layer yet: a click or a drag on the canvas makes one.
+    New,
+    Edit(NodeId),
+}
+
+/// A paint layer on its board, and the picture of it drawn over the canvas.
+pub(crate) struct Open {
+    pub(crate) id: NodeId,
+    pub(crate) board: Box<dyn Board>,
+    /// The layer's description when the board last held exactly its pixels, and its text.
+    pub(crate) synced: PaintLayer,
+    seen: String,
+    pub(crate) texture: Option<egui::TextureHandle>,
+    /// The texture shows hard pixels (zoomed in), as the canvas does.
+    pub(crate) nearest: bool,
+    /// The part of the texture that is out of date.
+    pub(crate) stale: Option<Rect>,
+}
+
+/// The stroke under the pointer.
+pub(crate) struct Drawing {
+    pub(crate) id: NodeId,
+    /// As asked so far: its samples grow while the pointer moves.
+    pub(crate) stroke: Stroke,
+    /// How many of its samples the board has painted (0: the board hasn't begun it).
+    pub(crate) fed: usize,
+    /// The last sample's time.
+    pub(crate) clock_ms: f64,
+}
+
+/// What the canvas's own picture leaves out because it is drawn live over it, since when, and
+/// that picture for the document it was last asked about.
+#[derive(Default)]
+struct Hidden {
+    id: Option<NodeId>,
+    since: Option<Instant>,
+    view: Option<(Arc<Document>, Arc<Document>)>,
+}
+
+/// How a stroke went, for the log: the time between frames while it was drawn and the time each
+/// frame spent painting and showing it.
+#[derive(Default)]
+pub(crate) struct Stats {
+    pub(crate) frames: Vec<f32>,
+    pub(crate) work: Vec<f32>,
+    pub(crate) last_frame: Option<Instant>,
+    /// The last stroke's way into the document, in milliseconds: reading it back from the
+    /// renderer, writing it as the command's text, the command itself.
+    pub(crate) stored: [f32; 3],
+}
+
+/// Paint mode's state: the brush and its settings, the open layer, what is being drawn.
+pub struct Editor {
+    pub(crate) mode: Mode,
+    /// The file ([`figcraft_engine::DocState::uid`]) the mode is on in.
+    file: u64,
+    pub(crate) eraser: bool,
+    /// The brush's name in the library ("": the default one), its colour (sRGB), its width in the
+    /// layer's pixels and its opacity.
+    pub(crate) brush: String,
+    pub(crate) color: [u8; 3],
+    pub(crate) size: f32,
+    pub(crate) opacity: f32,
+    /// The New painting size, in pixels.
+    pub(crate) new_size: [u32; 2],
+    pub(crate) studio: Box<dyn Studio>,
+    pub(crate) open: Option<Open>,
+    /// The layer just left, still drawn until the canvas shows it again, and when it was left.
+    linger: Option<(Open, Instant)>,
+    pub(crate) drawing: Option<Drawing>,
+    /// Strokes drawn before the renderer was ready, oldest first, each with its layer.
+    pub(crate) waiting: Vec<(NodeId, Stroke)>,
+    /// A new painting being dragged out (page points).
+    pub(crate) dragging_new: Option<(Point, Point)>,
+    /// Where the pointer was last seen on the canvas.
+    pub(crate) pointer: Option<Pos2>,
+    /// The pointer Paint mode asked for this frame.
+    pub(crate) cursor: Option<egui::CursorIcon>,
+    hidden: Hidden,
+    /// When the canvas's picture on screen was asked for (the latest known), and the latencies
+    /// last read from the canvas, to see a new picture land.
+    canvas_asked: Option<Instant>,
+    canvas_latency: (Option<u64>, Option<u64>),
+    /// What the next stroke's random parts start from.
+    seed: u32,
+    pub(crate) stats: Stats,
+    /// The last look for a paint layer in the open file (the renderer starts when there is one).
+    scanned: Option<(usize, Instant)>,
+    /// The Painting section of the Design panel is folded away.
+    pub(crate) panel_closed: bool,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Off,
+            file: 0,
+            eraser: false,
+            brush: String::new(),
+            color: INK_DARK,
+            size: 12.0,
+            opacity: 1.0,
+            new_size: [2048, 2048],
+            studio: board::studio(),
+            open: None,
+            linger: None,
+            drawing: None,
+            waiting: Vec::new(),
+            dragging_new: None,
+            pointer: None,
+            cursor: None,
+            hidden: Hidden::default(),
+            canvas_asked: None,
+            canvas_latency: (None, None),
+            seed: 1,
+            stats: Stats::default(),
+            scanned: None,
+            panel_closed: false,
+        }
+    }
+}
+
+impl Editor {
+    /// The stroke a press starts now.
+    pub(crate) fn new_stroke(&mut self) -> Stroke {
+        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        Stroke {
+            brush: self.brush.clone(),
+            tool: if self.eraser { figcraft_paint::Tool::Erase } else { figcraft_paint::Tool::Paint },
+            color: self.color.map(|c| f32::from(c) / 255.0),
+            size: self.size.clamp(1.0, MAX_BRUSH),
+            opacity: self.opacity.clamp(0.0, 1.0),
+            pen: false,
+            seed: self.seed,
+            samples: Vec::new(),
+        }
+    }
+
+    /// The layer the canvas's own picture leaves out now: the one open, once its picture can be
+    /// drawn over the canvas.
+    fn hides(&self) -> Option<NodeId> {
+        match (self.mode, &self.open) {
+            (Mode::Edit(id), Some(open)) if open.id == id && open.texture.is_some() => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether the canvas shows a picture asked for after `since` (or has had long enough to).
+    fn caught_up(&self, since: Instant) -> bool {
+        self.canvas_asked.is_some_and(|asked| asked >= since) || since.elapsed() >= CATCH_UP
+    }
+
+    /// Notes a picture the canvas has just put on screen (its latencies changed: `preview`,
+    /// `refined`, in ms from asking to showing).
+    fn watch_canvas(&mut self, preview: Option<f64>, refined: Option<f64>) {
+        let now = Instant::now();
+        let bits = (preview.map(f64::to_bits), refined.map(f64::to_bits));
+        let landed = |new: Option<f64>, old: Option<u64>| {
+            let ms = new.filter(|ms| Some(ms.to_bits()) != old && ms.is_finite() && *ms >= 0.0)?;
+            now.checked_sub(std::time::Duration::from_secs_f64((ms / 1000.0).min(3600.0)))
+        };
+        let asked = [landed(preview, self.canvas_latency.0), landed(refined, self.canvas_latency.1)].into_iter().flatten().max();
+        if let Some(asked) = asked {
+            self.canvas_asked = Some(self.canvas_asked.map_or(asked, |a| a.max(asked)));
+        }
+        self.canvas_latency = bits;
+    }
+}
+
+/// The canvas picture's document: the layer being painted with nothing on it (it is drawn live
+/// over the canvas) and flat. The same document comes back while nothing changes.
+pub(crate) fn view(e: &mut Editor, doc: Arc<Document>) -> Arc<Document> {
+    let hide = e.hides();
+    if hide != e.hidden.id {
+        e.hidden = Hidden { id: hide, since: Some(Instant::now()), view: None };
+    }
+    let Some(id) = hide else { return doc };
+    if let Some((asked, out)) = &e.hidden.view
+        && Arc::ptr_eq(asked, &doc)
+    {
+        return out.clone();
+    }
+    let mut d = (*doc).clone();
+    if let Some(n) = d.node_mut(id)
+        && let Some(paint) = PaintLayer::load(&n.plugin_data)
+    {
+        paint.cleared().save(&mut n.plugin_data);
+        n.plugin_data.remove(figcraft_doc::tilt::KEY);
+    }
+    let out = Arc::new(d);
+    e.hidden.view = Some((doc, out.clone()));
+    out
+}
+
+/// Whether Paint mode is on.
+pub(crate) fn active(app: &FigApp) -> bool {
+    app.paint.mode != Mode::Off
+}
+
+/// Whether Paint mode or Pixel mode is on: the canvas is theirs, the selection shows no handles.
+pub(crate) fn or_pixel(app: &FigApp) -> bool {
+    active(app) || crate::game::pixel::active(app)
+}
+
+/// Whether Paint mode asked for its own pointer this frame.
+pub(crate) fn has_cursor(app: &FigApp) -> bool {
+    app.paint.cursor.is_some()
+}
+
+/// Whether layer `id` is a paint layer.
+pub(crate) fn is_paint_layer(app: &FigApp, id: NodeId) -> bool {
+    app.session.doc().ok().and_then(|d| d.node(id)).is_some_and(|n| figcraft_paint::layer::is_paint(&n.plugin_data))
+}
+
+/// The description of paint layer `id` as the document has it.
+pub(crate) fn layer_of(app: &FigApp, id: NodeId) -> Option<PaintLayer> {
+    app.session.doc().ok().and_then(|d| d.node(id)).and_then(|n| PaintLayer::load(&n.plugin_data))
+}
+
+/// Layer `id`'s pixels to page space.
+pub(crate) fn to_page(app: &FigApp, id: NodeId, paint: &PaintLayer) -> Option<Affine> {
+    let doc = app.session.doc().ok()?;
+    doc.node(id)?;
+    let xf = doc.world_transform(id) * Affine::scale(paint.scale());
+    (xf.determinant().abs() > 1e-12).then_some(xf)
+}
+
+/// Screen points a pixel of the layer spans (along its width).
+pub(crate) fn zoom_of(app: &FigApp, xf: Affine) -> f32 {
+    let at = |x: f64| {
+        let p = xf * Point::new(x, 0.0);
+        app.to_screen(p.x, p.y)
+    };
+    at(0.0).distance(at(1.0))
+}
+
+fn file_of(app: &FigApp) -> u64 {
+    app.session.ds().map(|ds| ds.uid).unwrap_or(0)
+}
+
+/// Until a colour is chosen the brush has the ink that shows on what is behind the painting: the
+/// light one over a dark page, the dark one over a light page (a first stroke nobody can see reads
+/// as a brush that does not work).
+fn first_ink(app: &mut FigApp, id: NodeId) {
+    if ![INK_DARK, INK_LIGHT].contains(&app.paint.color) {
+        return;
+    }
+    let Some((w, h)) = layer_of(app, id).map(|paint| paint.page_size()) else { return };
+    let Ok(doc) = app.session.doc() else { return };
+    let middle = doc.world_transform(id) * figcraft_geom::Point::new(w / 2.0, h / 2.0);
+    let Some([r, g, b, _]) = figcraft_engine::cmd::pixel::page_color(&app.session, middle.x, middle.y) else { return };
+    let light = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+    app.paint.color = if light < 128.0 { INK_LIGHT } else { INK_DARK };
+}
+
+/// Paint mode on for layer `id`: selected, in Design, the renderer woken.
+pub(crate) fn enter(app: &mut FigApp, id: NodeId) {
+    let paints = app
+        .session
+        .doc()
+        .ok()
+        .and_then(|d| d.node(id))
+        .is_some_and(|n| !matches!(n.kind, figcraft_doc::NodeKind::Instance { .. }) && figcraft_paint::layer::is_paint(&n.plugin_data));
+    if !paints {
+        return;
+    }
+    if app.session.active_read_only().is_some() {
+        app.toast("This file can't be changed: its paintings show as they are");
+        return;
+    }
+    // One mode at a time: a sprite being edited is left.
+    if crate::game::pixel::active(app) {
+        crate::game::pixel::leave(app);
+    }
+    if app.paint.mode != Mode::Edit(id) {
+        close(app);
+    }
+    app.paint.mode = Mode::Edit(id);
+    app.paint.file = file_of(app);
+    app.paint.dragging_new = None;
+    crate::game::pixel::end_canvas_press(app);
+    app.ui.right_tab = crate::RightTab::Design;
+    if app.session.selection() != vec![id] {
+        app.run("select.set", serde_json::json!({"ids": [id.0]}));
+    }
+    app.paint.studio.wake();
+    first_ink(app, id);
+    // The layer just left and opened again is taken back as it is.
+    if let Some((open, _)) = app.paint.linger.take_if(|(o, _)| o.id == id && !o.board.lost()) {
+        app.paint.open = Some(open);
+    }
+}
+
+/// Paint mode on with nothing to paint yet (the selected paint layer, when there is one).
+pub(crate) fn enter_new(app: &mut FigApp) {
+    if let [id] = app.session.selection().as_slice()
+        && is_paint_layer(app, *id)
+    {
+        let id = *id;
+        enter(app, id);
+        if app.paint.mode == Mode::Edit(id) {
+            return;
+        }
+    }
+    if app.session.active_read_only().is_some() {
+        app.toast("This file can't be changed: its paintings show as they are");
+        return;
+    }
+    if crate::game::pixel::active(app) {
+        crate::game::pixel::leave(app);
+    }
+    close(app);
+    app.paint.mode = Mode::New;
+    app.paint.file = file_of(app);
+    app.paint.dragging_new = None;
+    app.ui.right_tab = crate::RightTab::Design;
+    app.paint.studio.wake();
+}
+
+/// Ends what is being drawn and lets the open layer go: it stays drawn over the canvas until the
+/// canvas shows it again.
+fn close(app: &mut FigApp) {
+    input::finish(app);
+    if let Some(open) = app.paint.open.take() {
+        app.paint.linger = open.texture.is_some().then(|| (open, Instant::now()));
+    }
+}
+
+/// Paint mode off (back to Design). A stroke being drawn ends as it is; strokes still waiting for
+/// the renderer are painted when it is ready.
+pub(crate) fn leave(app: &mut FigApp) {
+    close(app);
+    app.paint.mode = Mode::Off;
+    app.paint.dragging_new = None;
+    app.paint.cursor = None;
+}
+
+/// The `paint.mode` request a command made.
+pub(crate) fn ui_request(app: &mut FigApp, data: &serde_json::Value) {
+    let on = data.get("on").and_then(serde_json::Value::as_bool).unwrap_or(true);
+    match data.get("id").and_then(figcraft_engine::params::id_of) {
+        Some(id) if on => enter(app, id),
+        _ if on => enter_new(app),
+        _ => leave(app),
+    }
+}
+
+/// The `paint.brush` request a command made: the settings it gives are the brush's from now on.
+pub(crate) fn brush_request(app: &mut FigApp, data: &serde_json::Value) {
+    let e = &mut app.paint;
+    if let Some(name) = data.get("brush").and_then(serde_json::Value::as_str) {
+        e.brush = name.to_string();
+    }
+    if let Some(size) = data.get("size").and_then(serde_json::Value::as_f64) {
+        e.size = (size as f32).clamp(1.0, MAX_BRUSH);
+    }
+    if let Some(opacity) = data.get("opacity").and_then(serde_json::Value::as_f64) {
+        e.opacity = (opacity as f32).clamp(0.0, 1.0);
+    }
+    if let Some(color) = data.get("color").and_then(serde_json::Value::as_array) {
+        let byte = |i: usize| color.get(i).and_then(serde_json::Value::as_u64).map_or(0, |v| v.min(255) as u8);
+        e.color = [byte(0), byte(1), byte(2)];
+    }
+    if let Some(eraser) = data.get("eraser").and_then(serde_json::Value::as_bool) {
+        e.eraser = eraser;
+    }
+}
+
+/// Keeps the mode consistent with the app: the same file, Design shown, the layer still there and
+/// a paint layer, and the one selected.
+pub(crate) fn settle(app: &mut FigApp) {
+    if app.paint.mode == Mode::Off {
+        return;
+    }
+    if app.ui.right_tab != crate::RightTab::Design || app.session.ds().is_err() || file_of(app) != app.paint.file || crate::game::pixel::active(app) {
+        leave(app);
+        return;
+    }
+    if let Mode::Edit(id) = app.paint.mode {
+        if !is_paint_layer(app, id) {
+            leave(app);
+            return;
+        }
+        // Another layer selected (Layers panel, undo): another painting is painted in its place;
+        // anything else ends Paint mode.
+        let sel = app.session.selection();
+        if sel != [id] {
+            match sel.as_slice() {
+                [other] if is_paint_layer(app, *other) => enter(app, *other),
+                _ => leave(app),
+            }
+        }
+    }
+}
+
+/// Run every frame: gives the engine what paints `paint.stroke`, starts the brush renderer once
+/// the open file has a paint layer, and paints the strokes that waited for it.
+pub(crate) fn tick(app: &mut FigApp) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| figcraft_engine::cmd::paint_layer::set_rasterizer(Some(Box::new(figcraft_paint_gpu::Painter::new()))));
+        ONCE.call_once(|| {
+            let painter = figcraft_paint_gpu::Painter::on(figcraft_paint_gpu::Device::shared().clone());
+            figcraft_engine::cmd::paint_layer::set_rasterizer(Some(Box::new(painter)));
+        });
+    }
+    warm_up(app);
+    paint_waiting(app);
+}
+
+/// Starts the renderer (in the background) the first time the open file is seen to have a paint
+/// layer, so the first stroke doesn't wait for it. The file is looked through at most once a
+/// second, and only when it changed.
+fn warm_up(app: &mut FigApp) {
+    if app.paint.studio.woken() {
+        return;
+    }
+    let Ok(ds) = app.session.ds() else { return };
+    let at = Arc::as_ptr(&ds.doc) as usize;
+    let now = Instant::now();
+    if app.paint.scanned.is_some_and(|(seen, when)| seen == at || now.duration_since(when) < std::time::Duration::from_secs(1)) {
+        return;
+    }
+    let found = ds.doc.nodes().any(|n| figcraft_paint::layer::is_paint(&n.plugin_data));
+    app.paint.scanned = Some((at, now));
+    if found {
+        app.paint.studio.wake();
+    }
+}
+
+/// The text of layer `id`'s description in `doc`.
+fn description(doc: &Document, id: NodeId) -> Option<&str> {
+    doc.node(id)?.plugin_data.get(KEY).map(String::as_str)
+}
+
+fn image<'a>(doc: &'a Document) -> impl Fn(&str) -> Option<&'a [u8]> {
+    move |key| doc.images.get(key).map(|i| i.bytes.as_slice())
+}
+
+fn union(a: Option<Rect>, b: Rect) -> Option<Rect> {
+    if b.is_empty() {
+        return a;
+    }
+    let Some(a) = a.filter(|a| !a.is_empty()) else { return Some(b) };
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Some(Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y))
+}
+
+/// A board holding layer `id` as the document has it. None when the layer can't be read or the
+/// renderer can't hold it (said in a toast).
+fn make_open(app: &mut FigApp, id: NodeId) -> Option<Open> {
+    let read = app.session.doc().ok().and_then(|doc| {
+        let text = description(doc, id)?.to_string();
+        let paint = PaintLayer::load(&doc.node(id)?.plugin_data)?;
+        let pixels = paint.pixels(image(doc))?;
+        Some((text, paint, pixels))
+    });
+    let Some((seen, synced, pixels)) = read else {
+        app.toast("This painting couldn't be read");
+        return None;
+    };
+    match app.paint.studio.open(&pixels) {
+        Ok(board) => Some(Open { id, board, synced, seen, texture: None, nearest: false, stale: None }),
+        Err(why) => {
+            app.toast(format!("This painting can't be painted here: {why}"));
+            None
+        }
+    }
+}
+
+/// Makes `open`'s board hold what the document has: the tiles that are no longer the same (an
+/// undo, a redo, a command, another hand) are sent to it. False when the board can't follow (the
+/// layer is gone or has another size: it has to be opened again).
+fn follow(app: &FigApp, open: &mut Open) -> bool {
+    let Ok(doc) = app.session.doc() else { return false };
+    let Some(text) = description(doc, open.id) else { return false };
+    if text == open.seen {
+        return true;
+    }
+    let Some(paint) = doc.node(open.id).and_then(|n| PaintLayer::load(&n.plugin_data)) else { return false };
+    if (paint.width, paint.height, paint.origin()) != (open.synced.width, open.synced.height, open.synced.origin()) {
+        return false;
+    }
+    let (was, now) = (open.synced.tiles(), paint.tiles());
+    let changed: Vec<&String> = was.keys().chain(now.keys()).filter(|name| was.get(*name) != now.get(*name)).collect();
+    let mut done = std::collections::BTreeSet::new();
+    for name in changed {
+        if !done.insert(name) {
+            continue;
+        }
+        let Some(area) = paint.tile_area(name) else { continue };
+        let Some(pixels) = paint.read(area, image(doc)) else { return false };
+        if open.board.upload(area, &pixels).is_err() {
+            return false;
+        }
+        open.stale = union(open.stale, area);
+    }
+    open.seen = text.to_string();
+    open.synced = paint;
+    true
+}
+
+/// Keeps the open layer's board the same as the document, and opens it once the renderer is
+/// ready. Not under a stroke being painted.
+pub(crate) fn sync(app: &mut FigApp) {
+    let Mode::Edit(id) = app.paint.mode else { return };
+    if app.paint.drawing.as_ref().is_some_and(|d| d.fed > 0) {
+        return;
+    }
+    if let Some(mut open) = app.paint.open.take() {
+        if open.id == id && !open.board.lost() && follow(app, &mut open) {
+            app.paint.open = Some(open);
+            return;
+        }
+        if open.board.lost() {
+            app.paint.studio.wake();
+        }
+    }
+    match app.paint.studio.progress() {
+        Progress::Starting => {}
+        Progress::Ready => match make_open(app, id) {
+            Some(open) => app.paint.open = Some(open),
+            None => leave(app),
+        },
+        Progress::Failed(why) => {
+            app.paint.waiting.clear();
+            app.paint.drawing = None;
+            leave(app);
+            app.toast(format!("Painting isn't available: {why}"));
+        }
+    }
+}
+
+/// Stores what the stroke that just ended on `open`'s board changed (`rect`) in the document, as
+/// one undo step. When the document doesn't take it, the board goes back to what the document has.
+pub(crate) fn commit(app: &mut FigApp, open: &mut Open, rect: Rect) -> bool {
+    use base64::Engine;
+    let id = open.id;
+    let in_step = app.session.doc().ok().and_then(|d| description(d, id)) == Some(open.seen.as_str());
+    let started = Instant::now();
+    let ms = |since: Instant| since.elapsed().as_secs_f32() * 1000.0;
+    let stored = match open.board.read(rect) {
+        Ok(pixels) => {
+            let read = ms(started);
+            let text = base64::engine::general_purpose::STANDARD.encode(pixels.rgba());
+            let params = serde_json::json!({"id": id.0, "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height, "pixels": text});
+            let written = ms(started);
+            let done = app.run("paint.put", params).is_some();
+            app.paint.stats.stored = [read, written - read, ms(started) - written];
+            done
+        }
+        Err(why) => {
+            app.toast(format!("The stroke couldn't be kept: {why}"));
+            false
+        }
+    };
+    open.stale = union(open.stale, rect);
+    let doc = app.session.doc().ok();
+    if stored && in_step {
+        // The board holds exactly what was stored: nothing to send back to it.
+        if let Some((text, paint)) = doc.and_then(|d| Some((description(d, id)?, PaintLayer::load(&d.node(id)?.plugin_data)?))) {
+            open.seen = text.to_string();
+            open.synced = paint;
+        }
+    } else if !stored {
+        let was = doc.and_then(|d| PaintLayer::load(&d.node(id)?.plugin_data)?.read(rect, image(d)));
+        if let Some(was) = was {
+            let _ = open.board.upload(rect, &was);
+        }
+    }
+    stored
+}
+
+/// Paints the strokes that were drawn before the renderer was ready, in the order they were
+/// drawn, each one undo step.
+fn paint_waiting(app: &mut FigApp) {
+    if app.paint.waiting.is_empty() {
+        return;
+    }
+    match app.paint.studio.progress() {
+        Progress::Starting => return,
+        Progress::Failed(why) => {
+            app.paint.waiting.clear();
+            app.toast(format!("Painting isn't available: {why}"));
+            return;
+        }
+        Progress::Ready => {}
+    }
+    for (id, stroke) in std::mem::take(&mut app.paint.waiting) {
+        if app.paint.mode == Mode::Edit(id) {
+            sync(app);
+        }
+        // The open board when it is this layer's, else one for this stroke.
+        let own = app.paint.open.take_if(|o| o.id == id);
+        let kept = own.is_some();
+        let Some(mut open) = own.or_else(|| is_paint_layer(app, id).then(|| make_open(app, id)).flatten()) else { continue };
+        if open.board.begin(&stroke) {
+            open.board.add(&stroke.samples);
+            if let Some(rect) = open.board.end() {
+                commit(app, &mut open, rect);
+            }
+        }
+        if kept || (app.paint.mode == Mode::Edit(id) && app.paint.open.is_none()) {
+            app.paint.open = Some(open);
+        }
     }
 }

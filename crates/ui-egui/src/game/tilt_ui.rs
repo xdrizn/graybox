@@ -120,7 +120,7 @@ fn knob(app: &FigApp) -> Option<(NodeId, Tilt, Pos2, Pos2)> {
     if ds.vector_edit.is_some() || ds.text_edit.is_some() || app.session.tool.dev_mode || app.session.tool.tool != ToolId::Move {
         return None;
     }
-    if crate::game::pixel::active(app) || figcraft_engine::tools::locked_in(&ds.doc, id) {
+    if crate::game::paint::or_pixel(app) || figcraft_engine::tools::locked_in(&ds.doc, id) {
         return None;
     }
     let n = ds.doc.node(id).filter(|n| turnable(n))?;

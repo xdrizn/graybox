@@ -2276,6 +2276,7 @@ dependencies = [
  "figcraft-game",
  "figcraft-geom",
  "figcraft-layout",
+ "figcraft-paint",
  "figcraft-paint-gpu",
  "figcraft-pathops",
  "figcraft-pixel",

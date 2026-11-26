@@ -172,6 +172,9 @@ pub fn normalize(doc: &mut Document, before: &Document) {
     board::settle_routes(doc, before, &touched);
     board::settle_stamps(doc, before, &touched);
     touched.extend(doc.take_dirty());
+    // Graybox: a paint layer made bigger or smaller gains or loses pixels, never stretched (G18.1).
+    cmd::paint_layer::settle(doc, before, &touched);
+    touched.extend(doc.take_dirty());
     // 5. Ready-for-dev layers whose contents changed show "Changed".
     mark_dev_changes(doc, before, &touched);
     doc.take_dirty();

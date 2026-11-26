@@ -16,7 +16,8 @@ use crate::widgets::{self, Lead};
 
 /// Draws the section when exactly one pixel layer is selected. Returns whether it drew.
 pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) -> bool {
-    if text_section(app, ui, doc, sel) {
+    // A paint layer's Painting section sits in the same place (G18).
+    if text_section(app, ui, doc, sel) || crate::game::paint::section(app, ui, doc, sel) {
         return true;
     }
     let [id] = sel else { return false };
