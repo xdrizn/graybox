@@ -4,7 +4,9 @@
 //! the renderer is ready, the keys, a new painting; the five tools (brush, eraser, smudge, fill,
 //! eyedropper), each drawing tool's own size and opacity, the colour, and the Pixel / Vector switch;
 //! the brush list (the real library, with stand-in previews): a brush for each tool, the search,
-//! the brushes used last, brush files imported and removed, and what the preferences keep.
+//! the brushes used last, brush files imported and removed, and what the preferences keep; the
+//! pen (touches that carry pressure, as a tablet's pen arrives): its pressure in the stroke, the
+//! pressure curve, and the readout that says whether pressure is arriving.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,6 +18,7 @@ use figcraft_paint::{Raster, Rect, Sample, Stroke};
 use serde_json::json;
 
 use super::board::{Imported, Preview, ShelfSet};
+use super::pen::{self, Heard};
 use super::{Board, Kind, Mode, Progress, Studio, Tool, brushes, panel};
 use crate::layers_drag_tests::Ui;
 
@@ -32,6 +35,8 @@ pub(crate) struct State {
     pub(crate) fills: Vec<((u32, u32), f32)>,
     /// The brush of each stroke its boards began.
     pub(crate) begun: Vec<String>,
+    /// Each stroke its boards began: whether it was a pen's, and its samples' pressures.
+    pub(crate) strokes: Vec<(bool, Vec<f32>)>,
     /// The brush library (the real one, read when first asked for) and how often it changed.
     library: Option<figcraft_paint_gpu::library::Library>,
     version: u64,
@@ -158,6 +163,7 @@ impl Board for Plain {
             return false;
         }
         self.state.borrow_mut().begun.push(stroke.brush.clone());
+        self.state.borrow_mut().strokes.push((stroke.pen, Vec::new()));
         self.open = Some((stroke.clone(), self.layer.clone(), None));
         true
     }
@@ -175,6 +181,9 @@ impl Board for Plain {
             }
         };
         let dab = Raster::from_rgba(side, side, ink.repeat((side * side) as usize)).unwrap();
+        if let Some((_, pressures)) = self.state.borrow_mut().strokes.last_mut() {
+            pressures.extend(samples.iter().map(|s| s.pressure));
+        }
         let mut fresh = None;
         for s in samples {
             let (x, y) = ((s.x - stroke.size / 2.0).floor() as i64, (s.y - stroke.size / 2.0).floor() as i64);
@@ -1236,4 +1245,227 @@ fn a_brush_file_is_imported_as_a_set_of_its_own_and_removed_again() {
 fn line(u: &mut Ui, a: (f64, f64), b: (f64, f64)) {
     let (a, b) = (at(u, a.0, a.1), at(u, b.0, b.1));
     stroke(u, a, b);
+}
+
+/// A touch at `p` as a window brings it: the touch, then the pointer events made of it.
+fn touch(phase: &str, p: Pos2, force: Option<f32>) -> Vec<Event> {
+    let mut events = Vec::new();
+    let mut asked = json!({"touch": [p.x, p.y], "phase": phase});
+    if let Some(f) = force {
+        asked["force"] = json!(f);
+    }
+    assert!(pen::control_touch(&asked, &mut events).unwrap());
+    events
+}
+
+/// A pen's stroke along the layer's row 30: it comes near, lands at `forces[0]`, moves on with
+/// the rest (10 pixels each) and leaves.
+fn pen_stroke(u: &mut Ui, forces: &[f32]) {
+    let points: Vec<Pos2> = (0..forces.len()).map(|i| at(u, 10.0 + 10.0 * i as f64, 30.0)).collect();
+    u.frame(touch("move", points[0], None));
+    for (i, (f, p)) in forces.iter().zip(&points).enumerate() {
+        u.frame(touch(if i == 0 { "start" } else { "move" }, *p, Some(*f)));
+    }
+    u.frame(touch("end", points[points.len() - 1], None));
+    u.frame(vec![]);
+}
+
+fn close_to(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4)
+}
+
+#[test]
+fn a_pens_pressure_reaches_the_stroke_and_a_mouses_stroke_has_none() {
+    let (mut u, fake, id) = painting(64, 64);
+    open(&mut u, id);
+    let before = undo_steps(&u);
+    pen_stroke(&mut u, &[0.25, 0.5, 1.0, 0.75]);
+    assert_eq!(undo_steps(&u), before + 1, "the pen's stroke is one undo step");
+    let (was_pen, pressures) = fake.0.borrow().strokes.last().cloned().unwrap();
+    assert!(was_pen, "a stroke that brings pressure is the pen's");
+    assert!(close_to(&pressures, &[0.25, 0.5, 1.0, 0.75]), "{pressures:?}");
+    assert_ne!(stored(&u, id, 30, 30), [0; 4], "and it is painted");
+    // the mouse: the brush at its full width
+    let (a, b) = (at(&u, 10.0, 50.0), at(&u, 40.0, 50.0));
+    stroke(&mut u, a, b);
+    let (was_pen, pressures) = fake.0.borrow().strokes.last().cloned().unwrap();
+    assert!(!was_pen);
+    assert!(!pressures.is_empty() && pressures.iter().all(|p| *p == 1.0), "{pressures:?}");
+}
+
+#[test]
+fn the_pressure_curve_bends_the_pens_pressure_for_every_brush() {
+    let (mut u, fake, id) = painting(64, 64);
+    open(&mut u, id);
+    u.app.run("paint.pen", json!({"curve": 2}));
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.pen.curve.bend(), 2.0);
+    pen_stroke(&mut u, &[0.5, 1.0, 0.1]);
+    let (_, pressures) = fake.0.borrow().strokes.last().cloned().unwrap();
+    // a firmer hand: a half gives a quarter, all of it all, a tenth a hundredth
+    assert!(close_to(&pressures, &[0.25, 1.0, 0.01]), "{pressures:?}");
+    for junk in [json!({}), json!({"curve": 0}), json!({"curve": "x"})] {
+        u.app.run("paint.pen", junk);
+    }
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.pen.curve.bend(), 2.0, "junk changes nothing");
+}
+
+#[test]
+fn the_readout_says_whether_pressure_is_arriving() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    assert_eq!(u.app.paint.pen.says().0, pen::SAYS_WAITING);
+    // its button is in the pill and opens it
+    assert!(!u.app.paint.pen.open);
+    let b = button(&mut u, pen::BUTTON);
+    assert_eq!(b, panel::pen_button(&u.app));
+    click(&mut u, b);
+    assert!(u.app.paint.pen.open);
+    // (that click was the mouse's)
+    let (says, more, good) = u.app.paint.pen.says();
+    assert_eq!((says, good), (pen::SAYS_NONE, Some(false)));
+    assert!(more.contains("mouse") && more.contains("Windows Ink"), "{more}");
+    // the pen down: its pressure is there, live
+    let p = at(&u, 20.0, 30.0);
+    let near = touch("move", p, None);
+    u.frame(near);
+    let down = touch("start", p, Some(0.4));
+    u.frame(down);
+    assert_eq!(u.app.paint.pen.says().0, pen::SAYS_NOW);
+    assert_eq!(u.app.paint.pen.now, Some(0.4));
+    let harder = touch("move", at(&u, 30.0, 30.0), Some(0.9));
+    u.frame(harder);
+    assert_eq!(u.app.paint.pen.now, Some(0.9));
+    assert_eq!(u.app.paint.pen.range, Some((0.4, 0.9)));
+    // lifted: it says so still, with what the press had
+    let lift = touch("end", at(&u, 30.0, 30.0), None);
+    u.frame(lift);
+    u.frame(vec![]);
+    let (says, more, good) = u.app.paint.pen.says();
+    assert_eq!((says, good, u.app.paint.pen.now), (pen::SAYS_ARRIVING, Some(true), None));
+    assert!(more.contains("40% to 90%"), "{more}");
+    assert_eq!(u.app.paint.pen.last, Heard::Pressure);
+    assert!(u.app.paint.pen.open, "the readout stays while the canvas is painted on");
+    // the mouse again: it says the press had none, and that the pen did work
+    let (a, b) = (at(&u, 10.0, 50.0), at(&u, 40.0, 50.0));
+    stroke(&mut u, a, b);
+    let (says, more, good) = u.app.paint.pen.says();
+    assert_eq!((says, good), (pen::SAYS_NONE, None), "no warning: the pen was seen to work");
+    assert!(more.contains("the pen works"), "{more}");
+    // a finger: a touch with no pressure, painted at the brush's full width
+    let finger = touch("start", at(&u, 20.0, 10.0), None);
+    u.frame(finger);
+    let lift = touch("end", at(&u, 20.0, 10.0), None);
+    u.frame(lift);
+    u.frame(vec![]);
+    assert_eq!(u.app.paint.pen.last, Heard::Touch);
+    // Esc closes the readout, and only then the mode
+    key_press(&mut u, Key::Escape);
+    assert!(!u.app.paint.pen.open);
+    assert_eq!(u.app.paint.mode, Mode::Edit(id));
+    key_press(&mut u, Key::Escape);
+    assert_eq!(u.app.paint.mode, Mode::Off);
+}
+
+#[test]
+fn the_curve_is_dragged_in_the_readout_and_kept_in_the_preferences() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    let b = panel::pen_button(&u.app);
+    click(&mut u, b);
+    let graph = panel::pen_graph(&u.app);
+    assert!(u.app.canvas.rect.contains_rect(graph), "{graph:?}");
+    // dragged to a quarter of the way up: half the pen's pressure gives a quarter
+    let low = egui::pos2(graph.center().x, graph.max.y - graph.height() * 0.25);
+    u.frame(vec![Event::PointerMoved(graph.center())]);
+    press(&mut u, graph.center(), true);
+    u.frame(vec![Event::PointerMoved(low)]);
+    press(&mut u, low, false);
+    u.frame(vec![]);
+    assert!((u.app.paint.pen.curve.bend() - 2.0).abs() < 0.05, "{}", u.app.paint.pen.curve.bend());
+    assert!(u.app.paint.drawing.is_none(), "a press in the readout paints nothing");
+    assert_eq!(undo_steps(&u), 1, "only the painting's making");
+    // kept when Paint mode is left (or a moment after it changed), and read at the next start
+    key_press(&mut u, Key::Escape);
+    key_press(&mut u, Key::Escape);
+    assert_eq!(u.app.paint.mode, Mode::Off);
+    let kept = u.app.session.prefs.plugin_settings["graybox.paint"]["pressure"].as_f64().unwrap();
+    assert!((kept - 2.0).abs() < 0.05, "{kept}");
+    let prefs = u.app.session.prefs.clone();
+    let (mut again, _, id) = painting(64, 64);
+    again.app.session.prefs = prefs;
+    open(&mut again, id);
+    assert!((again.app.paint.pen.curve.bend() - 2.0).abs() < 0.05);
+    // Reset gives the tablet's own pressure back
+    let b = panel::pen_button(&again.app);
+    click(&mut again, b);
+    let reset = button(&mut again, "Reset");
+    click(&mut again, reset);
+    assert_eq!(again.app.paint.pen.curve.bend(), 1.0);
+}
+
+#[test]
+fn a_pen_that_lands_without_pressure_is_a_pen_as_soon_as_it_has_some() {
+    let (mut u, fake, id) = painting(64, 64);
+    open(&mut u, id);
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 20.0, 30.0));
+    let near = touch("move", a, None);
+    u.frame(near);
+    // (its landing and its next word in one frame, before anything is painted)
+    let mut landing = touch("start", a, None);
+    landing.extend(touch("move", b, Some(0.3)));
+    u.frame(landing);
+    let lift = touch("end", b, None);
+    u.frame(lift);
+    u.frame(vec![]);
+    let (was_pen, pressures) = fake.0.borrow().strokes.last().cloned().unwrap();
+    assert!(was_pen);
+    assert!(close_to(&pressures, &[0.3, 0.3]), "{pressures:?}");
+}
+
+#[test]
+fn a_touch_the_system_takes_back_ends_the_stroke_where_it_was() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    let before = undo_steps(&u);
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 30.0, 30.0));
+    let near = touch("move", a, None);
+    u.frame(near);
+    let down = touch("start", a, Some(0.5));
+    u.frame(down);
+    let on = touch("move", b, Some(0.5));
+    u.frame(on);
+    assert!(u.app.paint.drawing.is_some());
+    let gone = touch("cancel", b, None);
+    u.frame(gone);
+    u.frame(vec![]);
+    assert!(u.app.paint.drawing.is_none());
+    assert_eq!(undo_steps(&u), before + 1, "what was drawn is kept, as one step");
+    assert_eq!(u.app.paint.pen.now, None);
+}
+
+#[test]
+fn the_control_channels_touch_is_a_touch_and_the_pointer_events_made_of_it() {
+    let mut events = Vec::new();
+    assert!(!pen::control_touch(&json!({"move": [1, 2]}), &mut events).unwrap(), "not a touch");
+    assert!(events.is_empty());
+    assert!(pen::control_touch(&json!({"touch": [10, 20], "phase": "start", "force": 0.5}), &mut events).unwrap());
+    let p = egui::pos2(10.0, 20.0);
+    assert!(matches!(events[0], Event::Touch { phase: egui::TouchPhase::Start, force: Some(f), pos, .. } if f == 0.5 && pos == p));
+    assert_eq!(events[1], Event::PointerMoved(p));
+    assert!(matches!(events[2], Event::PointerButton { pressed: true, button: PointerButton::Primary, .. }));
+    assert_eq!(events.len(), 3);
+    events.clear();
+    assert!(pen::control_touch(&json!({"touch": [10, 20], "phase": "end"}), &mut events).unwrap());
+    assert!(matches!(events[0], Event::Touch { phase: egui::TouchPhase::End, force: None, .. }));
+    assert!(matches!(events[1], Event::PointerButton { pressed: false, .. }));
+    assert_eq!(events[2], Event::PointerGone);
+    for junk in [json!({"touch": 5}), json!({"touch": [1]}), json!({"touch": [1e300, 1e300]}), json!({"touch": [1, 2], "phase": "hover"})] {
+        assert!(pen::control_touch(&junk, &mut Vec::new()).is_err(), "{junk}");
+    }
+    // a pressure out of range is brought into it; one that is no number is none
+    events.clear();
+    pen::control_touch(&json!({"touch": [1, 2], "force": 7}), &mut events).unwrap();
+    assert!(matches!(events[0], Event::Touch { phase: egui::TouchPhase::Move, force: Some(f), .. } if f == 1.0));
 }

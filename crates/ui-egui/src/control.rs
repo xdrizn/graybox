@@ -1125,6 +1125,8 @@ fn ui_input(app: &mut FigApp, ctx: &Context, p: &Value) -> Result<Value, String>
         } else if let Some(g) = e.get("gamepad") {
             let names = figcraft_doc::proto::GAMEPAD_BUTTONS.join(", ");
             pads.push(pad_name(g).ok_or_else(|| format!("unknown controller button {g} (an index 0-16 or one of {names})"))?.to_string());
+        } else if crate::game::paint::control_touch(e, &mut events)? {
+            // Graybox: a pen or finger touch, with its pressure (G18.4).
         } else if b(e, "leave") {
             events.push(egui::Event::PointerGone);
         } else if let Some(h) = e.get("hold") {

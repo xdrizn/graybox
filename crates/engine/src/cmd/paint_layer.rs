@@ -118,6 +118,13 @@ pub fn specs() -> Vec<CommandSpec> {
             brush
         ),
         spec!(
+            "paint.pen",
+            "Set the pen's pressure curve",
+            "{curve (0.25–4: how hard the pen has to be pressed. 1 is the tablet's own pressure; below 1 a light hand already gives a strong stroke; above 1 it has to be pressed harder)}  the app's pressure curve, for every brush; kept with the person's settings → what was set",
+            false,
+            pen
+        ),
+        spec!(
             "paint.brushes",
             "List the brushes",
             "{search? (only the brushes whose name, or whose set's name, holds these words)}  the brush library, set by set: the sets that come with the app, then the imported ones → {count, sets: [{name, brushes: [the names paint.brush and paint.stroke take]}]}",
@@ -508,6 +515,15 @@ fn brush(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.request_ui("paint.brush", Value::Object(set.clone()));
     Ok(Value::Object(set))
+}
+
+fn pen(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.pen";
+    let curve = get(p, "curve").and_then(Value::as_f64).filter(|c| c.is_finite() && (0.25..=4.0).contains(c));
+    let curve = curve.ok_or_else(|| bad(cmd, "`curve` must be a number from 0.25 to 4"))?;
+    let set = json!({"curve": curve});
+    s.request_ui("paint.pen", set.clone());
+    Ok(set)
 }
 
 /// The file endings `paint.brush.import` takes.

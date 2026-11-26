@@ -1,7 +1,8 @@
 //! Paint mode's pill (the bottom toolbar while it is on): the tools, the colour, the options of
-//! the tool in hand (its brush, size and opacity) and Done, each in a place of its own whatever
-//! the tool, so the pill never changes its width and the colour never moves; over it the Pixel / Vector switch, which also sits over the app's
-//! own pill while the vector pencil is in hand. And the Painting section of the Design panel for
+//! the tool in hand (its brush, size and opacity), the pen's button and Done, each in a place of
+//! its own whatever the tool, so the pill never changes its width and the colour never moves; over
+//! it the Pixel / Vector switch, which also sits over the app's own pill while the vector pencil
+//! is in hand. And the Painting section of the Design panel for
 //! one selected paint layer: Paint, its size in pixels and how large it is on the page.
 
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -79,6 +80,8 @@ fn edit_width(label: bool) -> f32 {
         + GAP
         + OPTIONS_W
         + GAP
+        + TOOL_CELL
+        + GAP
         + label_w
         + DIVIDER
         + GAP
@@ -107,6 +110,24 @@ fn swatch_cell(rect: Rect) -> Rect {
 fn brush_cell(rect: Rect) -> Rect {
     let x = swatch_cell(rect).max.x + GAP + DIVIDER + GAP;
     Rect::from_min_size(pos2(x, rect.center().y - 12.0), vec2(super::brushes::BUTTON_W, 24.0))
+}
+
+/// Where the pen's button is in the pill at `rect`: after the options' room.
+fn pen_cell(rect: Rect) -> Rect {
+    let x = brush_cell(rect).min.x + OPTIONS_W + GAP;
+    Rect::from_center_size(pos2(x + TOOL_CELL / 2.0, rect.center().y), vec2(TOOL_CELL, TOOL_CELL))
+}
+
+/// Where the pen's button and the graph of its pressure curve are now.
+#[cfg(test)]
+pub(super) fn pen_button(app: &FigApp) -> egui::Pos2 {
+    pen_cell(edit_rect(app)).center()
+}
+
+#[cfg(test)]
+pub(super) fn pen_graph(app: &FigApp) -> Rect {
+    let rect = edit_rect(app);
+    super::pen::graph_at(app, rect)
 }
 
 /// Where `tool`'s button is in the pill as it is laid out now (tests click it as a person would).
@@ -354,7 +375,9 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
         }
         x += f.width() + GAP;
     }
-    let mut x = after;
+    let pen = pen_cell(rect);
+    super::pen::button(app, ui, pen, &t);
+    let mut x = after + TOOL_CELL + GAP;
     divider(ui, &t, x, cy);
     x += DIVIDER + GAP;
     if label {
@@ -366,6 +389,7 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
         leave(app);
     }
     super::brushes::show(app, ui, rect, button);
+    super::pen::show(app, ui, rect);
     rect
 }
 

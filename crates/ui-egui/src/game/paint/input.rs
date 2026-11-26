@@ -4,12 +4,13 @@
 //! renderer still starting) it is kept and painted later. The fill pours the colour where it is
 //! clicked; the eyedropper (or Alt held with any tool) takes the colour the page shows there.
 
-use egui::{Event, Key, PointerButton, Pos2};
+use egui::{Event, Key, Pos2};
 use figcraft_doc::NodeId;
 use figcraft_paint::Sample;
 use serde_json::json;
 use web_time::Instant;
 
+use super::pen::From;
 use super::{Drawing, Job, MAX_BRUSH, Mode, Tool, commit, enter, is_paint_layer, layer_of, leave, settle, to_page, union, zoom_of};
 use crate::FigApp;
 
@@ -144,29 +145,31 @@ pub(super) fn create(app: &mut FigApp, x: f64, y: f64, w: f64, h: f64) {
 fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
     let Some(xf) = layer_of(app, id).and_then(|l| to_page(app, id, &l)) else { return };
     let inverse = xf.inverse();
-    let (events, now_ms, down) = ui.input(|i| {
-        let pointer = |e: &&Event| matches!(e, Event::PointerMoved(_) | Event::PointerButton { button: PointerButton::Primary, .. });
-        (i.events.iter().filter(pointer).cloned().collect::<Vec<_>>(), i.time * 1000.0, i.pointer.primary_down())
-    });
+    // (each pointer event with where it came from: the mouse, or a pen with its pressure)
+    super::pen::listen(app, ui.ctx());
+    let events = app.paint.pen.events.clone();
+    let (now_ms, down) = ui.input(|i| (i.time * 1000.0, i.pointer.primary_down()));
     // The events of one frame carry no times of their own: they are laid evenly over it.
     let before = app.paint.drawing.as_ref().map_or(now_ms, |d| d.clock_ms);
     let count = events.len().max(1) as f64;
-    for (i, event) in events.iter().enumerate() {
+    for (i, (event, from)) in events.iter().enumerate() {
         let time_ms = before + (now_ms - before).max(0.0) * (i + 1) as f64 / count;
         match event {
             Event::PointerButton { pos, pressed: true, .. } => {
                 if hovered
                     && app.paint.drawing.is_none()
-                    && let Some(stroke) = app.paint.new_stroke()
+                    && let Some(mut stroke) = app.paint.new_stroke()
                 {
-                    app.paint.drawing = Some(Drawing { id, stroke, fed: 0, clock_ms: time_ms });
+                    // A press that brings pressure is a pen's: the brush answers to it.
+                    stroke.pen = matches!(from, From::Touch(Some(_)));
+                    app.paint.drawing = Some(Drawing { id, stroke, fed: 0, clock_ms: time_ms, touch: matches!(from, From::Touch(_)) });
                     app.paint.stats = super::Stats::default();
-                    sample(app, inverse, *pos, time_ms);
+                    sample(app, inverse, *pos, time_ms, *from);
                 }
             }
-            Event::PointerMoved(pos) => sample(app, inverse, *pos, time_ms),
+            Event::PointerMoved(pos) => sample(app, inverse, *pos, time_ms, *from),
             Event::PointerButton { pos, pressed: false, .. } => {
-                sample(app, inverse, *pos, time_ms);
+                sample(app, inverse, *pos, time_ms, *from);
                 finish(app);
             }
             _ => {}
@@ -186,12 +189,26 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
     }
 }
 
-/// Screen point `pos` as the next sample of the stroke being drawn.
-fn sample(app: &mut FigApp, inverse: figcraft_geom::Affine, pos: Pos2, time_ms: f64) {
+/// Screen point `pos` as the next sample of the stroke being drawn, with the pressure of where it
+/// came from.
+fn sample(app: &mut FigApp, inverse: figcraft_geom::Affine, pos: Pos2, time_ms: f64, from: From) {
     let p = inverse * app.to_page(pos);
+    let pen = &app.paint.pen;
     let Some(d) = app.paint.drawing.as_mut() else { return };
-    let next = Sample { x: p.x as f32, y: p.y as f32, pressure: 1.0, tilt: 0.0, azimuth: 0.0, time_ms };
-    let same = d.stroke.samples.last().is_some_and(|l| l.x == next.x && l.y == next.y);
+    // A touch that landed with no pressure and has some before anything is painted is a pen's
+    // after all (a pen can land so lightly that its first word has none).
+    if d.touch && !d.stroke.pen && d.fed == 0 && matches!(from, From::Touch(Some(_))) {
+        d.stroke.pen = true;
+        let first = pen.pressure(true, from, None);
+        for s in &mut d.stroke.samples {
+            s.pressure = first;
+        }
+    }
+    let before = d.stroke.samples.last().map(|l| l.pressure);
+    let pressure = pen.pressure(d.stroke.pen, from, before);
+    let next = Sample { x: p.x as f32, y: p.y as f32, pressure, tilt: 0.0, azimuth: 0.0, time_ms };
+    // (a pen pressed harder where it stands is a sample too)
+    let same = d.stroke.samples.last().is_some_and(|l| l.x == next.x && l.y == next.y && (l.pressure - next.pressure).abs() < 0.01);
     if next.is_finite() && !same && d.stroke.samples.len() < figcraft_paint::stroke::MAX_SAMPLES {
         d.stroke.samples.push(next);
         d.clock_ms = time_ms;
@@ -311,8 +328,8 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     if *key == Key::Escape && crate::colorpicker::close_if_open(app) {
         return true;
     }
-    // And with the brush list open, the list.
-    if *key == Key::Escape && super::brushes::close_if_open(app) {
+    // And with the brush list open, the list; with the pen's readout, the readout.
+    if *key == Key::Escape && (super::brushes::close_if_open(app) || super::pen::close_if_open(app)) {
         return true;
     }
     let editing = matches!(app.paint.mode, Mode::Edit(_));

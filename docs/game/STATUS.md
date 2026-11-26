@@ -3,6 +3,39 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.4 (2026-11-26): Pen. A tablet's pen now paints with its **pressure**: the brush answers to
+  it as each brush is made to (a pen's line swells and thins, an airbrush gets denser). The mouse
+  paints as before, at the brush's full size.
+  - **The readout**: a pen button in the pill (after the tool's options) opens a small panel that
+    says plainly what is arriving: **"Receiving pressure  62%"** with a bar while the pen is down,
+    **"Pressure is arriving"** with the range of the last press ("5% to 100%") after it,
+    **"The last press had no pressure"** when a press came in as a mouse (with what to do: turn on
+    "Use Windows Ink" in Wacom Tablet Properties) or as a touch without pressure, and
+    **"Waiting for the pen"** before any press. It counts every press in the window and stays open
+    while the canvas is painted on, so the pressure can be watched during a stroke. The button's
+    light turns green once pressure has arrived (it is never a warning for someone with a mouse).
+  - **The pressure curve** (in the same panel): one handle dragged up for a lighter hand (a light
+    press already paints strongly) or down for a heavier one; Reset, or a double click, gives the
+    tablet's own pressure back. It is the app's, for every brush, before the brush's own answer to
+    pressure, and is kept with the other Paint settings.
+  - **Command**: `paint.pen {curve}` (0.25 to 4; 1 is the tablet's own).
+  - **Measured** (release build, this machine, Direct3D 12, pen strokes of 61 to 121 samples): a
+    frame every 5.0 ms (95%: 5.7 ms); painting the new samples 0.5 to 2.4 ms a frame; the stroke
+    stored in 1.4 to 6 ms.
+  - **Checked in the app** (scratch file, scratch `APPDATA`): strokes whose pressure rises, falls
+    and pulses, sent as a pen's touches through the control channel (the line swells and pinches
+    with it); the readout in each of its states; the curve dragged, set by command, kept, and
+    back after a restart. And **Windows's own pen path**, with a synthetic pen made by the system
+    (`CreateSyntheticPointerDevice`: the pointer messages a tablet with Windows Ink sends): the
+    app heard its hover, its landing at 5%, every pressure up to 100% and its lift, painted the
+    stroke where it was drawn and said "Pressure is arriving, 5% to 100%". Two strokes of two; a
+    first try, made the moment the synthetic pen was created, brought nothing to the app (most
+    likely the system's device was not ready; the same stroke sent again arrived whole).
+  - **Only the owner can check**: his One by Wacom itself. Whether its driver has Windows Ink on
+    (the readout says so at the first press), the range his hand reaches, and the feel.
+  - **Known limits**: with Windows Ink turned off in the tablet's driver the pen is a mouse to
+    the app, without pressure (see Decisions); no tilt is read (his tablet has none); the curve
+    has one handle; the vector pencil does not use the curve yet (G18.8).
 - G18.3 (2026-11-26): Brushes. The pill has a **brush button** (the brush of the tool in hand, by
   name) that opens the **brush list** over it: the sets in a column, each brush as a row with its
   name and a stroke painted with it, a search over every set, and **Recent** (the eight brushes
@@ -1439,6 +1472,32 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.4 (2026-11-26), taken without the owner:
+  - **The pen is read through Windows Ink** (the system's pointer messages, which the app's
+    windowing library turns into touches that carry pressure). The other way a tablet can speak
+    (WinTab, used when "Use Windows Ink" is off in the driver) is not read: it needs direct system
+    calls, which this repository forbids (`unsafe_code = "forbid"`). Wacom's driver normally has Windows
+    Ink on by default; when it is off the readout says the press came in as a mouse and how to
+    turn it on.
+  - **No tilt**: the windowing library gives a touch's pressure and not its lean, and the owner's
+    tablet has none. A stroke's samples carry no tilt and the brush engine is told the pen does not
+    say how it leans. PLAN's "pressure and tilt" is ticked with this said.
+  - **The pressure curve is one bend** (an exponent, 0.25 to 4), not a curve of many points: it
+    answers "I have to press too hard" and "it is full too soon", which is what an app's pressure
+    curve is used for. More points can come if the owner asks.
+  - **A stroke is the pen's when its press brings pressure** (the brush engine then treats it as a
+    pen: no made-up taper). A press without pressure (the mouse, a finger) paints at the brush's
+    full size. A pen that lands so lightly that its first word has no pressure becomes a pen's
+    stroke at its next word, before anything is painted.
+  - A pen that stops saying its pressure during a stroke (as it leaves the tablet) keeps the last
+    one; the brush ends the stroke in its own way. A pen pressed harder where it stands is a new
+    sample.
+  - A touch the system takes back (no release ever comes) **ends the stroke and keeps it**.
+  - The readout **stays open while painting** (unlike the brush list, which a press outside
+    closes) and the brush list hides it while that is open; Esc closes it before it leaves Paint
+    mode.
+  - Each touch is written to the log at debug level
+    (`RUST_LOG=figcraft_ui_egui::game::paint::pen=debug`), to see what a tablet really sends.
 - G18.3 (2026-11-26), taken without the owner (what a Procreate user would expect):
   - **Only ProCraft's original library ships** (204 brushes, 21 sets, `procraft_engine::library`:
     "designed for ProCraft"). ProCraft also has a 394-brush "stock" library in 37 sets, which its
@@ -1863,6 +1922,10 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.4 Pen: `crates/ui-egui/src/app/commands.rs` UI request (`"paint.pen"` →
+  `game::paint::pen_request`); `crates/ui-egui/src/control.rs` `ui_input` (a `{touch}` event →
+  `game::paint::control_touch`, which makes the touch and the pointer events a window makes of
+  it); `docs/control-protocol.md` (that event, in `ui.input`'s list).
 - G18.3 Brushes: `crates/ui-egui/src/app/commands.rs` UI requests (`"paint.brush.import"` and
   `"paint.brush.remove"` → `game::paint::library_request`); `crates/ui-egui/src/icons/draw.rs`
   `draw_painting` (the smudge redrawn). Everything else is in our own files

@@ -26,6 +26,7 @@ mod brushes;
 mod draw;
 mod input;
 mod panel;
+mod pen;
 #[cfg(test)]
 mod tests;
 
@@ -199,6 +200,8 @@ pub(crate) struct Drawing {
     pub(crate) fed: usize,
     /// The last sample's time.
     pub(crate) clock_ms: f64,
+    /// It began with a touch (a pen, or a finger), not the mouse.
+    pub(crate) touch: bool,
 }
 
 /// What the canvas's own picture leaves out because it is drawn live over it, since when, and
@@ -268,6 +271,8 @@ pub struct Editor {
     pub(crate) panel_closed: bool,
     /// The brush list, and the brushes painted with last.
     pub(crate) picker: brushes::Picker,
+    /// The pen: its pressure curve, and what has been heard of it.
+    pub(crate) pen: pen::Pen,
 }
 
 impl Default for Editor {
@@ -299,6 +304,7 @@ impl Default for Editor {
             scanned: None,
             panel_closed: false,
             picker: brushes::Picker::default(),
+            pen: pen::Pen::default(),
         }
     }
 }
@@ -604,6 +610,7 @@ fn close(app: &mut FigApp) {
 pub(crate) fn leave(app: &mut FigApp) {
     close(app);
     app.paint.picker.open = false;
+    app.paint.pen.open = false;
     brushes::keep_now(app);
     app.paint.mode = Mode::Off;
     app.paint.dragging_new = None;
@@ -649,6 +656,20 @@ pub(crate) fn brush_request(app: &mut FigApp, data: &serde_json::Value) {
     if app.paint.mode == Mode::Off {
         brushes::keep_now(app);
     }
+}
+
+/// The `paint.pen` request a command made: the pen's pressure curve.
+pub(crate) fn pen_request(app: &mut FigApp, data: &serde_json::Value) {
+    pen::request(app, data);
+    if app.paint.mode == Mode::Off {
+        brushes::keep_now(app);
+    }
+}
+
+/// A pen or finger touch for the control channel's `ui.input`: the touch and the pointer events
+/// a window makes of it, as they come from a tablet. Whether `e` was one.
+pub(crate) fn control_touch(e: &serde_json::Value, events: &mut Vec<egui::Event>) -> Result<bool, String> {
+    pen::control_touch(e, events)
 }
 
 /// The `paint.brush.import` and `paint.brush.remove` requests a command made.

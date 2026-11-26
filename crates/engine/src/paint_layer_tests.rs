@@ -633,6 +633,17 @@ fn brushes_lists_the_library_set_by_set() {
 }
 
 #[test]
+fn the_pens_pressure_curve_is_asked_of_the_app() {
+    let mut s = Session::new();
+    s.ui_requests.clear();
+    assert_eq!(ex(&mut s, "paint.pen", json!({"curve": 2})), json!({"curve": 2.0}));
+    assert_eq!(s.ui_requests.iter().find(|r| r.kind == "paint.pen").map(|r| r.data.clone()), Some(json!({"curve": 2.0})));
+    for junk in [json!({}), json!({"curve": "soft"}), json!({"curve": 0.1}), json!({"curve": 9}), json!({"curve": null})] {
+        assert!(!refused(&mut s, "paint.pen", junk.clone()).is_empty(), "{junk}");
+    }
+}
+
+#[test]
 fn importing_and_removing_brushes_is_asked_of_the_app() {
     let mut s = Session::new();
     s.ui_requests.clear();

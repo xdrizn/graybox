@@ -167,6 +167,9 @@ undoable) and `paint.brush {brush, size, opacity, color, eraser}` (what the next
 mode are painted with; not undoable; it is how a script or the control channel sets the brush
 until G18.2 gives it a UI).
 
+Added in G18.4: `paint.pen {curve}` (the app's pressure curve, 0.25 to 4; asks the app, not
+undoable).
+
 Added in G18.3: `paint.brushes {search?}` (the library set by set, the names `paint.brush` and
 `paint.stroke` take); `paint.brush.import {path?}` (asks the app to import a `.brush`,
 `.brushset` or `.abr` file; with no path the app asks for one, which a programmatic call
@@ -240,6 +243,30 @@ and sets brush, size and opacity on the tool in hand.
   opacity; the fill's tolerance; the eyedropper's hint), the layer's size, Done. Its width is
   the same for every tool.
 
+### The pen (as built in G18.4)
+
+- **How a pen arrives.** On Windows the windowing library (winit) reads the system's pointer
+  messages (Windows Ink) and gives a pen as *touches*, each with its pressure (0 to 1; none while
+  it hovers, or lifts); the interface library (egui) passes each on as `Event::Touch` and, right
+  after it, the pointer events it makes of it (a move; a press at the landing; a release at the
+  lift). A mouse brings pointer events alone. In a browser a stylus arrives the same way.
+- **`game/paint/pen.rs`**: `listen` goes through a frame's events once and gives every pointer
+  event where it came from (`From::Mouse`, or `From::Touch(pressure)`: the touch just before it,
+  with nothing else between). `input::stroke` draws from that list: a press that brings pressure
+  starts a pen's stroke (`Stroke::pen`, which the brush engine takes as a stylus), and each
+  sample's pressure is the touch's through the app's curve. It also keeps what the readout shows:
+  the pressure now, the least and most of the last press, what the last press came in as, and
+  whether any pressure has arrived since the app started.
+- **The pressure curve** is `figcraft_paint::pen::Curve` (pure, tested): `pressure.powf(bend)`,
+  bend 0.25 to 4; its handle is where half pressure lands (`through_half`). Kept in the
+  preferences as `plugin_settings["graybox.paint"].pressure`.
+- **Not read**: tilt (winit's touches have none), and a tablet speaking WinTab only (Windows Ink
+  off): reading either needs direct system calls. A One by Wacom has no tilt.
+- **Checking it without a tablet**: the control channel's `ui.input` takes
+  `{touch: [x, y], phase: start | move | end | cancel, force?}` (what egui would get from a
+  window); and Windows can make a synthetic pen (`CreateSyntheticPointerDevice`) whose messages
+  take the real path through winit, which is how G18.4 was checked.
+
 ### How an interactive stroke runs (as built in G18.1)
 
 1. Opening a paint layer (double-click, the Paint button, `paint.mode`) makes a `Surface` from its
@@ -293,6 +320,8 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   - Enter on a selected paint layer outside Paint mode still starts upstream's vector edit (the
     double-click and the Paint button are the ways in). A layer with no fill can't be clicked on
     its clear parts from Design. The layer's name keeps the size it was made with.
+- Left by G18.4: no tilt and no WinTab (see "The pen"); the pressure curve has one handle; the
+  vector pencil does not go through the curve yet (G18.8).
 - Left by G18.3: a dual brush (a brush's second stroke) paints with its first part (none of the
   app's own brushes is dual; imported ones can be); brush files can't be dropped on the window;
   the list has no arrow keys; there is no brush editor (size and opacity are the tool's, the rest

@@ -222,6 +222,8 @@ impl FigApp {
                 // Graybox: Paint mode on or off (G18).
                 "paint.mode" => crate::game::paint::ui_request(self, &r.data),
                 "paint.brush" => crate::game::paint::brush_request(self, &r.data),
+                // Graybox: the pen's pressure curve (G18.4).
+                "paint.pen" => crate::game::paint::pen_request(self, &r.data),
                 // Graybox: a brush file imported, or an imported one removed (G18.3).
                 "paint.brush.import" | "paint.brush.remove" => crate::game::paint::library_request(self, &r.kind, &r.data),
                 "game.settings" => {

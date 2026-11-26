@@ -75,7 +75,7 @@ pub(crate) struct Picker {
     housed: bool,
     /// What the preferences hold of the tools' brushes and the recent ones, and since when that is
     /// no longer what is set.
-    kept: Option<([Tip; 3], Vec<String>)>,
+    kept: Option<([Tip; 3], Vec<String>, f32)>,
     changed: Option<Instant>,
     /// The search field takes the keyboard on the next frame.
     focus: bool,
@@ -188,13 +188,22 @@ fn load(app: &mut FigApp) {
         app.paint.picker.recent =
             recent.iter().filter_map(Value::as_str).filter(|k| k.chars().count() <= 300).take(MAX_RECENT).map(str::to_string).collect();
     }
-    app.paint.picker.kept = Some((app.paint.tips.clone(), app.paint.picker.recent.clone()));
+    if let Some(bend) = kept.get("pressure").and_then(Value::as_f64) {
+        app.paint.pen.curve = figcraft_paint::pen::Curve::new(bend as f32);
+    }
+    app.paint.picker.kept = Some(now(app));
+}
+
+/// What is kept, as it is now: each tool's brush, size and opacity, the brushes used last and the
+/// pen's pressure curve.
+fn now(app: &FigApp) -> ([Tip; 3], Vec<String>, f32) {
+    (app.paint.tips.clone(), app.paint.picker.recent.clone(), app.paint.pen.curve.bend())
 }
 
 /// Writes each tool's brush, size and opacity and the brushes used last to the preferences, when
 /// they are no longer what the preferences hold.
 pub(crate) fn keep_now(app: &mut FigApp) {
-    let now = (app.paint.tips.clone(), app.paint.picker.recent.clone());
+    let now = now(app);
     app.paint.picker.changed = None;
     if app.paint.picker.kept.as_ref() == Some(&now) || !app.paint.picker.loaded {
         return;
@@ -203,6 +212,7 @@ pub(crate) fn keep_now(app: &mut FigApp) {
     let kept = app.session.prefs.plugin_settings.entry(SETTINGS.to_string()).or_default();
     kept.insert("tips".to_string(), json!(tips));
     kept.insert("recent".to_string(), json!(now.1));
+    kept.insert("pressure".to_string(), json!(now.2));
     app.session.prefs_unsaved = true;
     app.paint.picker.kept = Some(now);
 }
@@ -210,7 +220,7 @@ pub(crate) fn keep_now(app: &mut FigApp) {
 /// Keeps the tools' brushes and the recent ones a moment after they last changed (not while a
 /// number is being dragged or a stroke drawn).
 pub(crate) fn keep(app: &mut FigApp, ctx: &egui::Context) {
-    let same = app.paint.picker.kept.as_ref().is_some_and(|(tips, recent)| *tips == app.paint.tips && *recent == app.paint.picker.recent);
+    let same = app.paint.picker.kept.as_ref() == Some(&now(app));
     if same {
         app.paint.picker.changed = None;
         return;
