@@ -51,6 +51,8 @@ pub(super) fn appearance(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[N
     let op_of = |n: &Node| (f64::from(n.opacity) * 100.0).round();
     let op = common(doc, sel, op_of);
     let radius_ok = crate::selection_cache::every(doc, sel, |n| n.kind.has_corner_radius());
+    // Graybox: a painting has no corner radius to set (G18.2).
+    let radius_ok = radius_ok && !crate::game::paint::in_selection(doc, sel);
     // Only rectangles and frames round each corner on its own; a boolean group has one radius for
     // every sharp corner of its result.
     let indep_ok = radius_ok && crate::selection_cache::every(doc, sel, |n| n.kind.has_independent_corners());

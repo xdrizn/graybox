@@ -153,7 +153,7 @@ fn main_width(groups: &[Group], board: bool) -> f32 {
     let tools: f32 = groups.iter().map(|g| TOOL_CELL + if g.has_flyout() { FLYOUT_GAP + FLYOUT_W } else { 0.0 }).sum();
     // The end, and the gaps that aren't a group's own: after Actions and after the divider (and
     // between a board's two buttons, which the end counts as one item).
-    // Graybox: the mode switcher (Draw · Pixel · Design), then Play and the Claude chat button (no Game settings button).
+    // Graybox: the mode switcher (Paint · Pixel · Design), then Play and the Claude chat button (no Game settings button).
     let (end, gaps) = if board { (2.0 * TOOL_CELL, 3.0) } else { ((MODES as f32 + 2.0) * TOOL_CELL, 4.0) };
     PAD * 2.0 + tools + (groups.len() as f32 + gaps) * GAP + TOOL_CELL + DIVIDER + end
 }
@@ -305,13 +305,14 @@ fn actions_button(app: &mut FigApp, ui: &mut Ui, x: f32, cy: f32, t: &Tokens) ->
 /// button by Play: `crate::game::inspect_button`).
 const MODES: usize = 3;
 
-/// The mode switcher from `x`: Draw · Pixel · Design.
+/// The mode switcher from `x`: Paint · Pixel · Design.
 fn mode_switcher(app: &mut FigApp, ui: &mut Ui, x: f32, cy: f32, t: &Tokens) {
-    // Graybox: Pixel mode (G16) after Draw; no Prototype or Inspect buttons.
-    let modes: [(Icon, &str); MODES] = [(Icon::Pencil, tr("Draw")), (Icon::PixelArt, "Pixel"), (Icon::Frame, tr("Design"))];
+    // Graybox: Draw is Paint (G18.2: brushes on a paint layer, or the vector pencil); Pixel mode
+    // (G16) after it; no Prototype or Inspect buttons.
+    let modes: [(Icon, &str); MODES] = [(Icon::PaintBrush, "Paint"), (Icon::PixelArt, "Pixel"), (Icon::Frame, tr("Design"))];
     let active = match app.ui.right_tab {
         crate::RightTab::Design if crate::game::pixel::active(app) => 1,
-        // Graybox: drawing and erasing are Draw mode.
+        // Graybox: drawing and erasing with the vector pencil are Paint mode's Vector side.
         crate::RightTab::Design if matches!(app.session.tool.tool, ToolId::Pencil | ToolId::Eraser) => 0,
         crate::RightTab::Design => 2,
         // Prototype or Inspect (chosen in the right panel): no mode lit.
@@ -348,11 +349,14 @@ fn pick_mode(app: &mut FigApp, i: usize) {
         crate::game::pixel::enter_from_switcher(app);
         return;
     }
+    // Graybox: Paint is 0: a painting's brushes or the vector pencil, whichever it was last (G18.2).
+    if i == 0 {
+        crate::game::paint::enter_from_switcher(app);
+        return;
+    }
     crate::game::pixel::leave(app);
     app.ui.right_tab = crate::RightTab::Design;
-    if i == 0 {
-        app.run("tool.set", json!({"tool": "pencil"}));
-    } else if matches!(app.session.tool.tool, ToolId::Pencil | ToolId::Eraser) {
+    if matches!(app.session.tool.tool, ToolId::Pencil | ToolId::Eraser) {
         app.run("tool.set", json!({"tool": "move"}));
     }
 }

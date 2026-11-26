@@ -38,6 +38,9 @@ const INK_DARK: [u8; 3] = [0x1b, 0x1d, 0x29];
 const INK_LIGHT: [u8; 3] = [0xf2, 0xf2, 0xf2];
 /// The widest a brush is set to here, in the layer's pixels.
 pub(crate) const MAX_BRUSH: f32 = 1000.0;
+/// How unlike the pixel clicked a fill's area may be until it is set: a flat area with its soft
+/// edge, not the next colour.
+const DEFAULT_TOLERANCE: f32 = 0.1;
 /// How long the picture drawn over the canvas waits for the canvas's own picture to follow a
 /// change of what it hides, at most.
 const CATCH_UP: std::time::Duration = std::time::Duration::from_millis(1000);
@@ -50,6 +53,126 @@ pub(crate) enum Mode {
     /// On with no paint layer yet: a click or a drag on the canvas makes one.
     New,
     Edit(NodeId),
+}
+
+/// What the mode switcher's Paint draws with: brushes on a paint layer, or the vector pencil.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Kind {
+    #[default]
+    Pixel,
+    Vector,
+}
+
+/// Paint mode's tools.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Tool {
+    #[default]
+    Brush,
+    Eraser,
+    /// Drags the paint that is there along with the brush.
+    Smudge,
+    /// Pours the colour into the area clicked.
+    Fill,
+    /// Takes the colour the page shows under the pointer.
+    Eyedropper,
+}
+
+impl Tool {
+    pub(crate) const ALL: [Tool; 5] = [Tool::Brush, Tool::Eraser, Tool::Smudge, Tool::Fill, Tool::Eyedropper];
+
+    /// Its name in the `paint.brush` command.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Tool::Brush => "brush",
+            Tool::Eraser => "eraser",
+            Tool::Smudge => "smudge",
+            Tool::Fill => "fill",
+            Tool::Eyedropper => "eyedropper",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.name() == name)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Tool::Brush => "Brush",
+            Tool::Eraser => "Eraser",
+            Tool::Smudge => "Smudge",
+            Tool::Fill => "Fill",
+            Tool::Eyedropper => "Eyedropper",
+        }
+    }
+
+    /// Its key (the same letters as Pixel mode's pencil, eraser, bucket and eyedropper).
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Tool::Brush => "B",
+            Tool::Eraser => "E",
+            Tool::Smudge => "S",
+            Tool::Fill => "G",
+            Tool::Eyedropper => "I",
+        }
+    }
+
+    pub(crate) fn icon(self) -> crate::icons::Icon {
+        use crate::icons::Icon;
+        match self {
+            Tool::Brush => Icon::PaintBrush,
+            Tool::Eraser => Icon::Eraser,
+            Tool::Smudge => Icon::Smudge,
+            Tool::Fill => Icon::PaintBucket,
+            Tool::Eyedropper => Icon::Eyedropper,
+        }
+    }
+
+    /// Which tip it draws its strokes with (none: it draws no stroke).
+    fn tip(self) -> Option<usize> {
+        match self {
+            Tool::Brush => Some(0),
+            Tool::Eraser => Some(1),
+            Tool::Smudge => Some(2),
+            Tool::Fill | Tool::Eyedropper => None,
+        }
+    }
+
+    /// Whether it draws strokes.
+    pub(crate) fn strokes(self) -> bool {
+        self.tip().is_some()
+    }
+}
+
+/// What a tool draws its strokes with. The brush, the eraser and the smudge each keep their own.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tip {
+    /// The brush's name in the library ("": the default one).
+    pub(crate) brush: String,
+    /// Its width in the layer's pixels.
+    pub(crate) size: f32,
+    /// How much of the stroke shows, 0 to 1 (the smudge: how strongly it drags).
+    pub(crate) opacity: f32,
+}
+
+impl Tip {
+    fn of(size: f32) -> Tip {
+        Tip { brush: String::new(), size, opacity: 1.0 }
+    }
+}
+
+/// A fill asked for: the layer's pixel, the colour and how unlike that pixel the area may be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pour {
+    pub(crate) at: (u32, u32),
+    pub(crate) color: [f32; 3],
+    pub(crate) tolerance: f32,
+}
+
+/// What waits for the renderer: drawn or asked for before it was ready.
+#[derive(Clone, Debug)]
+pub(crate) enum Job {
+    Stroke(Stroke),
+    Fill(Pour),
 }
 
 /// A paint layer on its board, and the picture of it drawn over the canvas.
@@ -103,13 +226,17 @@ pub struct Editor {
     pub(crate) mode: Mode,
     /// The file ([`figcraft_engine::DocState::uid`]) the mode is on in.
     file: u64,
-    pub(crate) eraser: bool,
-    /// The brush's name in the library ("": the default one), its colour (sRGB), its width in the
-    /// layer's pixels and its opacity.
-    pub(crate) brush: String,
+    /// What the mode switcher's Paint was last used as.
+    pub(crate) kind: Kind,
+    pub(crate) tool: Tool,
+    /// Alt is held: the eyedropper has the pointer until it is let go.
+    pub(crate) picking: bool,
+    /// The brush's, the eraser's and the smudge's own brush, size and opacity.
+    pub(crate) tips: [Tip; 3],
+    /// The colour painted and filled with (sRGB).
     pub(crate) color: [u8; 3],
-    pub(crate) size: f32,
-    pub(crate) opacity: f32,
+    /// How unlike the pixel clicked a fill's area may be, 0 to 1.
+    pub(crate) tolerance: f32,
     /// The New painting size, in pixels.
     pub(crate) new_size: [u32; 2],
     pub(crate) studio: Box<dyn Studio>,
@@ -117,8 +244,9 @@ pub struct Editor {
     /// The layer just left, still drawn until the canvas shows it again, and when it was left.
     linger: Option<(Open, Instant)>,
     pub(crate) drawing: Option<Drawing>,
-    /// Strokes drawn before the renderer was ready, oldest first, each with its layer.
-    pub(crate) waiting: Vec<(NodeId, Stroke)>,
+    /// Strokes drawn and fills asked for before the renderer was ready, oldest first, each with
+    /// its layer.
+    pub(crate) waiting: Vec<(NodeId, Job)>,
     /// A new painting being dragged out (page points).
     pub(crate) dragging_new: Option<(Point, Point)>,
     /// Where the pointer was last seen on the canvas.
@@ -144,11 +272,13 @@ impl Default for Editor {
         Self {
             mode: Mode::Off,
             file: 0,
-            eraser: false,
-            brush: String::new(),
+            kind: Kind::Pixel,
+            tool: Tool::Brush,
+            picking: false,
+            // (an eraser and a smudge are wider than the line they work on)
+            tips: [Tip::of(12.0), Tip::of(24.0), Tip::of(24.0)],
             color: INK_DARK,
-            size: 12.0,
-            opacity: 1.0,
+            tolerance: DEFAULT_TOLERANCE,
             new_size: [2048, 2048],
             studio: board::studio(),
             open: None,
@@ -170,19 +300,43 @@ impl Default for Editor {
 }
 
 impl Editor {
-    /// The stroke a press starts now.
-    pub(crate) fn new_stroke(&mut self) -> Stroke {
+    /// The tool the pointer has now: the eyedropper while Alt is held.
+    pub(crate) fn tool_now(&self) -> Tool {
+        if self.picking { Tool::Eyedropper } else { self.tool }
+    }
+
+    /// What the tool in hand draws its strokes with (none: it draws no stroke).
+    pub(crate) fn tip(&self) -> Option<&Tip> {
+        self.tips.get(self.tool.tip()?)
+    }
+
+    pub(crate) fn tip_mut(&mut self) -> Option<&mut Tip> {
+        self.tips.get_mut(self.tool.tip()?)
+    }
+
+    /// The stroke a press starts now (none: the tool in hand draws no stroke).
+    pub(crate) fn new_stroke(&mut self) -> Option<Stroke> {
+        let tip = self.tip()?.clone();
         self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        Stroke {
-            brush: self.brush.clone(),
-            tool: if self.eraser { figcraft_paint::Tool::Erase } else { figcraft_paint::Tool::Paint },
+        Some(Stroke {
+            brush: tip.brush,
+            tool: match self.tool {
+                Tool::Eraser => figcraft_paint::Tool::Erase,
+                Tool::Smudge => figcraft_paint::Tool::Smudge,
+                _ => figcraft_paint::Tool::Paint,
+            },
             color: self.color.map(|c| f32::from(c) / 255.0),
-            size: self.size.clamp(1.0, MAX_BRUSH),
-            opacity: self.opacity.clamp(0.0, 1.0),
+            size: tip.size.clamp(1.0, MAX_BRUSH),
+            opacity: tip.opacity.clamp(0.0, 1.0),
             pen: false,
             seed: self.seed,
             samples: Vec::new(),
-        }
+        })
+    }
+
+    /// The fill a click at the layer's pixel `at` asks for now.
+    pub(crate) fn new_pour(&self, at: (u32, u32)) -> Pour {
+        Pour { at, color: self.color.map(|c| f32::from(c) / 255.0), tolerance: self.tolerance.clamp(0.0, 1.0) }
     }
 
     /// The layer the canvas's own picture leaves out now: the one open, once its picture can be
@@ -259,6 +413,30 @@ pub(crate) fn has_cursor(app: &FigApp) -> bool {
 /// Whether layer `id` is a paint layer.
 pub(crate) fn is_paint_layer(app: &FigApp, id: NodeId) -> bool {
     app.session.doc().ok().and_then(|d| d.node(id)).is_some_and(|n| figcraft_paint::layer::is_paint(&n.plugin_data))
+}
+
+/// Whether `n` is a paint layer itself (an instance shows its main's painting and is an instance).
+fn paints(n: &figcraft_doc::Node) -> bool {
+    !matches!(n.kind, figcraft_doc::NodeKind::Instance { .. }) && figcraft_paint::layer::is_paint(&n.plugin_data)
+}
+
+/// Whether a paint layer is among `sel`.
+pub(crate) fn in_selection(doc: &Document, sel: &[NodeId]) -> bool {
+    crate::selection_cache::with_nodes(doc, sel, |it| it.flatten().any(paints))
+}
+
+/// What the Design panel's header calls `sel` when a paint layer is in it: "Painting",
+/// "Paintings", or `mixed` with other layers among them. None with no paint layer: the panel
+/// names the selection as it does any other.
+pub(crate) fn kind_label(doc: &Document, sel: &[NodeId], mixed: &str) -> Option<String> {
+    if !in_selection(doc, sel) {
+        return None;
+    }
+    Some(match sel {
+        _ if !crate::selection_cache::every(doc, sel, paints) => mixed.to_string(),
+        [_] => "Painting".into(),
+        _ => "Paintings".into(),
+    })
 }
 
 /// The description of paint layer `id` as the document has it.
@@ -366,6 +544,47 @@ pub(crate) fn enter_new(app: &mut FigApp) {
     app.paint.studio.wake();
 }
 
+/// The mode switcher's Paint was chosen: brushes on a painting (the selected one, or a new one),
+/// or the vector pencil, whichever Paint was last used as.
+pub(crate) fn enter_from_switcher(app: &mut FigApp) {
+    match app.paint.kind {
+        Kind::Pixel => pixel(app),
+        Kind::Vector => vector(app),
+    }
+}
+
+/// Paint with brushes on a paint layer.
+pub(crate) fn pixel(app: &mut FigApp) {
+    app.paint.kind = Kind::Pixel;
+    app.ui.right_tab = crate::RightTab::Design;
+    // A path or a line being drawn with a design tool ends as Esc ends it.
+    if app.session.tool.tool != figcraft_engine::ToolId::Move {
+        app.run("tool.set", serde_json::json!({"tool": "move"}));
+    }
+    enter_new(app);
+}
+
+/// Draw vector strokes with the pencil.
+pub(crate) fn vector(app: &mut FigApp) {
+    app.paint.kind = Kind::Vector;
+    leave(app);
+    crate::game::pixel::leave(app);
+    app.ui.right_tab = crate::RightTab::Design;
+    app.run("tool.set", serde_json::json!({"tool": "pencil"}));
+}
+
+/// Whether the vector pencil or its eraser is in hand in a design file: Paint's Vector side.
+pub(crate) fn vector_active(app: &FigApp) -> bool {
+    use figcraft_engine::ToolId;
+    app.paint.mode == Mode::Off
+        && !crate::game::pixel::active(app)
+        && app.ui.right_tab == crate::RightTab::Design
+        && matches!(app.session.tool.tool, ToolId::Pencil | ToolId::Eraser)
+        && app.session.active_read_only().is_none()
+        && app.session.ds().is_ok_and(|ds| ds.vector_edit.is_none())
+        && !app.session.doc().is_ok_and(figcraft_engine::board::is_board)
+}
+
 /// Ends what is being drawn and lets the open layer go: it stays drawn over the canvas until the
 /// canvas shows it again.
 fn close(app: &mut FigApp) {
@@ -394,24 +613,73 @@ pub(crate) fn ui_request(app: &mut FigApp, data: &serde_json::Value) {
     }
 }
 
-/// The `paint.brush` request a command made: the settings it gives are the brush's from now on.
+/// The `paint.brush` request a command made: the tool it names is in hand, and the brush, size
+/// and opacity it gives are that tool's from now on.
 pub(crate) fn brush_request(app: &mut FigApp, data: &serde_json::Value) {
     let e = &mut app.paint;
-    if let Some(name) = data.get("brush").and_then(serde_json::Value::as_str) {
-        e.brush = name.to_string();
-    }
-    if let Some(size) = data.get("size").and_then(serde_json::Value::as_f64) {
-        e.size = (size as f32).clamp(1.0, MAX_BRUSH);
-    }
-    if let Some(opacity) = data.get("opacity").and_then(serde_json::Value::as_f64) {
-        e.opacity = (opacity as f32).clamp(0.0, 1.0);
+    if let Some(tool) = data.get("tool").and_then(serde_json::Value::as_str).and_then(Tool::named) {
+        e.tool = tool;
     }
     if let Some(color) = data.get("color").and_then(serde_json::Value::as_array) {
         let byte = |i: usize| color.get(i).and_then(serde_json::Value::as_u64).map_or(0, |v| v.min(255) as u8);
         e.color = [byte(0), byte(1), byte(2)];
     }
-    if let Some(eraser) = data.get("eraser").and_then(serde_json::Value::as_bool) {
-        e.eraser = eraser;
+    if let Some(tolerance) = data.get("tolerance").and_then(serde_json::Value::as_f64) {
+        e.tolerance = (tolerance as f32).clamp(0.0, 1.0);
+    }
+    // (with the fill or the eyedropper in hand they are the brush's)
+    let Some(tip) = e.tips.get_mut(e.tool.tip().unwrap_or(0)) else { return };
+    if let Some(name) = data.get("brush").and_then(serde_json::Value::as_str) {
+        tip.brush = name.to_string();
+    }
+    if let Some(size) = data.get("size").and_then(serde_json::Value::as_f64) {
+        tip.size = (size as f32).clamp(1.0, MAX_BRUSH);
+    }
+    if let Some(opacity) = data.get("opacity").and_then(serde_json::Value::as_f64) {
+        tip.opacity = (opacity as f32).clamp(0.0, 1.0);
+    }
+}
+
+/// The colour the page shows at screen point `pos` becomes the colour painted with.
+pub(crate) fn pick(app: &mut FigApp, pos: Pos2) {
+    let p = app.to_page(pos);
+    if let Some([r, g, b, _]) = figcraft_engine::cmd::pixel::page_color(&app.session, p.x, p.y) {
+        app.paint.color = [r, g, b];
+    }
+}
+
+/// Pours the colour into layer `id` from its pixel `at`: one undo step. Before the renderer is
+/// ready it is kept, and done in its turn once it is.
+pub(crate) fn pour(app: &mut FigApp, id: NodeId, at: (u32, u32)) {
+    let job = app.paint.new_pour(at);
+    if !app.paint.waiting.is_empty() {
+        app.paint.waiting.push((id, Job::Fill(job)));
+        return;
+    }
+    let Some(mut open) = app.paint.open.take_if(|o| o.id == id && !o.board.lost()) else {
+        app.paint.waiting.push((id, Job::Fill(job)));
+        return;
+    };
+    run_pour(app, &mut open, job);
+    app.paint.open = Some(open);
+}
+
+fn run_pour(app: &mut FigApp, open: &mut Open, job: Pour) {
+    let started = Instant::now();
+    match open.board.fill(job.at, job.color, job.tolerance) {
+        Ok(Some(rect)) => {
+            let filled = started.elapsed().as_secs_f32() * 1000.0;
+            commit(app, open, rect);
+            log::info!(
+                "paint: a fill of a {}×{} box took {filled:.1} ms, stored in {:.1} ms more",
+                rect.width,
+                rect.height,
+                started.elapsed().as_secs_f32() * 1000.0 - filled
+            );
+        }
+        // (the colour that is there already: nothing to do)
+        Ok(None) => {}
+        Err(why) => app.toast(format!("The fill couldn't be done: {why}")),
     }
 }
 
@@ -620,8 +888,8 @@ pub(crate) fn commit(app: &mut FigApp, open: &mut Open, rect: Rect) -> bool {
     stored
 }
 
-/// Paints the strokes that were drawn before the renderer was ready, in the order they were
-/// drawn, each one undo step.
+/// Paints the strokes drawn and does the fills asked for before the renderer was ready, in the
+/// order they came, each one undo step.
 fn paint_waiting(app: &mut FigApp) {
     if app.paint.waiting.is_empty() {
         return;
@@ -635,7 +903,7 @@ fn paint_waiting(app: &mut FigApp) {
         }
         Progress::Ready => {}
     }
-    for (id, stroke) in std::mem::take(&mut app.paint.waiting) {
+    for (id, job) in std::mem::take(&mut app.paint.waiting) {
         if app.paint.mode == Mode::Edit(id) {
             sync(app);
         }
@@ -643,11 +911,16 @@ fn paint_waiting(app: &mut FigApp) {
         let own = app.paint.open.take_if(|o| o.id == id);
         let kept = own.is_some();
         let Some(mut open) = own.or_else(|| is_paint_layer(app, id).then(|| make_open(app, id)).flatten()) else { continue };
-        if open.board.begin(&stroke) {
-            open.board.add(&stroke.samples);
-            if let Some(rect) = open.board.end() {
-                commit(app, &mut open, rect);
+        match job {
+            Job::Stroke(stroke) => {
+                if open.board.begin(&stroke) {
+                    open.board.add(&stroke.samples);
+                    if let Some(rect) = open.board.end() {
+                        commit(app, &mut open, rect);
+                    }
+                }
             }
+            Job::Fill(pour) => run_pour(app, &mut open, pour),
         }
         if kept || (app.paint.mode == Mode::Edit(id) && app.paint.open.is_none()) {
             app.paint.open = Some(open);

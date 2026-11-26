@@ -1,13 +1,17 @@
-//! Paint mode's pill (the bottom toolbar while it is on) and the Painting section of the Design
-//! panel for one selected paint layer: Paint, its size in pixels and how large it is on the page.
+//! Paint mode's pill (the bottom toolbar while it is on): the tools, the colour, the options of
+//! the tool in hand and Done; over it the Pixel / Vector switch, which also sits over the app's
+//! own pill while the vector pencil is in hand. And the Painting section of the Design panel for
+//! one selected paint layer: Paint, its size in pixels and how large it is on the page.
 
-use egui::{Align2, CornerRadius, Id, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use figcraft_doc::{Document, NodeId};
 use figcraft_paint::PaintLayer;
 use serde_json::json;
 
-use super::{MAX_BRUSH, Mode, enter, leave, settle};
+use super::{Kind, MAX_BRUSH, Mode, Tool, enter, leave, settle};
 use crate::FigApp;
+use crate::colorpicker::PickerTarget;
+use crate::game::pixel::colors::PAINT;
 use crate::icons::Icon;
 use crate::theme::Tokens;
 use crate::toolbar::{DIVIDER, DONE_W, GAP, PAD, TOOL_CELL, divider, done_button, pill, pretty_shortcut, tool_cell};
@@ -22,6 +26,131 @@ pub(crate) const PRESETS: [(&str, &str, u32, u32); 4] = [
 ];
 const PRESET_W: f32 = 46.0;
 const FIELD_W: f32 = 64.0;
+/// The layer's size in the pill ("2048 × 2048 px"), left out on a narrow canvas.
+const LABEL_W: f32 = 96.0;
+/// A cell of the Pixel / Vector switch, and the names its two sides go by.
+const KIND_CELL: f32 = 58.0;
+const KIND_H: f32 = 24.0;
+pub(crate) const KIND_PIXEL: &str = "Pixel painting";
+pub(crate) const KIND_VECTOR: &str = "Vector drawing";
+
+/// A number the pill shows for the tool in hand.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Size,
+    Opacity,
+    Tolerance,
+}
+
+impl Field {
+    fn width(self) -> f32 {
+        match self {
+            Field::Size => FIELD_W,
+            Field::Opacity => 100.0,
+            Field::Tolerance => 108.0,
+        }
+    }
+}
+
+/// The numbers shown for `tool`.
+fn fields(tool: Tool) -> &'static [Field] {
+    match tool {
+        Tool::Brush | Tool::Eraser | Tool::Smudge => &[Field::Size, Field::Opacity],
+        Tool::Fill => &[Field::Tolerance],
+        Tool::Eyedropper => &[],
+    }
+}
+
+/// The pill's width for `tool`, with the layer's size or not.
+fn edit_width(tool: Tool, label: bool) -> f32 {
+    let fields = fields(tool);
+    let fields_w: f32 = fields.iter().map(|f| f.width() + GAP).sum::<f32>() + if fields.is_empty() { 0.0 } else { DIVIDER + GAP };
+    let label_w = if label { LABEL_W + GAP } else { 0.0 };
+    PAD * 2.0
+        + Tool::ALL.len() as f32 * (TOOL_CELL + GAP)
+        + DIVIDER
+        + GAP
+        + TOOL_CELL
+        + GAP
+        + DIVIDER
+        + GAP
+        + fields_w
+        + label_w
+        + DIVIDER
+        + GAP
+        + DONE_W
+}
+
+/// The pill's width on a canvas `room` wide, and whether the layer's size shows in it.
+fn edit_fit(tool: Tool, room: f32) -> (f32, bool) {
+    let label = edit_width(tool, true) <= room;
+    (edit_width(tool, label), label)
+}
+
+/// Where `tool`'s button is in the pill as it is laid out now (tests click it as a person would).
+#[cfg(test)]
+pub(super) fn tool_button(app: &FigApp, tool: Tool) -> egui::Pos2 {
+    let (width, _) = edit_fit(app.paint.tool, app.canvas.rect.width() - 16.0);
+    let rect = crate::toolbar::pill_rect(app.canvas.rect, width);
+    let i = Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0) as f32;
+    pos2(rect.min.x + PAD + i * (TOOL_CELL + GAP) + TOOL_CELL / 2.0, rect.center().y)
+}
+
+/// Where the two sides of the Pixel / Vector switch are over a pill at `pill` (Pixel, Vector).
+fn kind_cells(pill: Rect) -> (Rect, [Rect; 2]) {
+    let size = vec2(2.0 * KIND_CELL + 6.0, KIND_H + 6.0);
+    let rect = Rect::from_center_size(pos2(pill.center().x, pill.min.y - 8.0 - size.y / 2.0), size);
+    let seg = rect.shrink(3.0);
+    (rect, [0.0, 1.0].map(|i| Rect::from_min_size(pos2(seg.min.x + i * KIND_CELL, seg.min.y), vec2(KIND_CELL, KIND_H))))
+}
+
+/// The pill the switch sits over now: Paint mode's own, or the app's with the vector pencil.
+#[cfg(test)]
+pub(super) fn kind_button(app: &FigApp, kind: Kind) -> egui::Pos2 {
+    let width = match app.paint.mode {
+        Mode::Off => crate::toolbar::bar_width(app),
+        Mode::New => new_width(),
+        Mode::Edit(_) => edit_fit(app.paint.tool, app.canvas.rect.width() - 16.0).0,
+    };
+    let (_, cells) = kind_cells(crate::toolbar::pill_rect(app.canvas.rect, width));
+    cells[usize::from(kind == Kind::Vector)].center()
+}
+
+/// The Pixel / Vector switch over the pill at `pill`: paint with brushes on a paint layer, or draw
+/// vector strokes with the pencil.
+fn kind_switch(app: &mut FigApp, ui: &mut Ui, pill: Rect) {
+    let t = Tokens::get(ui.ctx());
+    let on = if super::active(app) { Kind::Pixel } else { Kind::Vector };
+    let (rect, cells) = kind_cells(pill);
+    // It takes the press over the canvas, as the pill does (the pencil would draw under it).
+    ui.interact(rect, ui.scope_id().with("paint_kind"), Sense::CLICK | Sense::DRAG);
+    ui.painter().rect_filled(rect.expand(2.0).translate(vec2(0.0, 1.0)), CornerRadius::same(11), Color32::from_black_alpha(18));
+    ui.painter().rect_filled(rect, CornerRadius::same(9), t.panel);
+    ui.painter().rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(rect.shrink(3.0), CornerRadius::same(6), t.field);
+    let sides = [
+        (Kind::Pixel, "Pixel", KIND_PIXEL, "Paint with brushes on a paint layer"),
+        (Kind::Vector, "Vector", KIND_VECTOR, "Draw vector strokes with the pencil"),
+    ];
+    for ((kind, label, name, tip), r) in sides.into_iter().zip(cells) {
+        let lit = kind == on;
+        let resp = ui.interact(r, ui.scope_id().with(("paint_kind", label)), Sense::click()).on_hover_text(tip);
+        crate::a11y::toggle(&resp, name, lit);
+        if lit {
+            ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(4), t.panel);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(6), t.hover);
+        }
+        let (font, color) = if lit { (crate::theme::semibold(11.5), t.text) } else { (crate::theme::regular(11.5), t.text_secondary) };
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, color);
+        if resp.clicked() && !lit {
+            match kind {
+                Kind::Pixel => super::pixel(app),
+                Kind::Vector => super::vector(app),
+            }
+        }
+    }
+}
 
 /// Draws the Painting section when exactly one paint layer is selected. Returns whether it drew.
 pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) -> bool {
@@ -43,7 +172,7 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
     let fold = if closed { (Icon::ChevronRight, "Show the Painting settings") } else { (Icon::Chevron, "Hide the Painting settings") };
     let mut buttons = vec![fold];
     if !editing {
-        buttons.push((Icon::Pencil, "Paint (double-click)"));
+        buttons.push((Icon::PaintBrush, "Paint (double-click)"));
     }
     match widgets::section_header_resp(ui, "Painting", &buttons, false) {
         (Some(0), _) => app.paint.panel_closed = !closed,
@@ -74,88 +203,132 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
 /// Paint mode's pill, when it is on. True when it drew (the app's own pill is then not shown).
 pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
     settle(app);
-    match app.paint.mode {
-        Mode::Off => false,
-        Mode::New => {
-            new_pill(app, ui);
-            true
+    let pill = match app.paint.mode {
+        Mode::Off => {
+            // Paint's Vector side: the app's own pill with the pencil in hand, the switch over it
+            // (not under the Actions palette, which opens there).
+            if super::vector_active(app) && app.ui.palette.is_none() {
+                let bar = crate::toolbar::pill_rect(app.canvas.rect, crate::toolbar::bar_width(app));
+                kind_switch(app, ui, bar);
+            }
+            return false;
         }
-        Mode::Edit(id) => {
-            edit_pill(app, ui, id);
-            true
-        }
-    }
+        Mode::New => new_pill(app, ui),
+        Mode::Edit(id) => edit_pill(app, ui, id),
+    };
+    kind_switch(app, ui, pill);
+    true
 }
 
 /// A number in the pill, dragged or typed.
-fn field(ui: &mut Ui, x: f32, cy: f32, value: &mut f64, range: std::ops::RangeInclusive<f64>, prefix: &str, tip: &str) {
-    let r = Rect::from_min_size(pos2(x, cy - 12.0), vec2(FIELD_W, 24.0));
-    ui.put(r, egui::DragValue::new(value).range(range).prefix(format!("{prefix} ")).speed(0.5).max_decimals(0)).on_hover_text(tip);
+#[allow(clippy::too_many_arguments)]
+fn field(ui: &mut Ui, x: f32, cy: f32, w: f32, value: &mut f64, range: std::ops::RangeInclusive<f64>, prefix: &str, suffix: &str, tip: &str) {
+    let r = Rect::from_min_size(pos2(x, cy - 12.0), vec2(w, 24.0));
+    ui.put(r, egui::DragValue::new(value).range(range).prefix(format!("{prefix} ")).suffix(suffix).speed(0.5).max_decimals(0)).on_hover_text(tip);
 }
 
-fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) {
+/// The colour painted and filled with: a click opens Graybox's colour picker.
+fn swatch(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens) {
+    let at = Rect::from_center_size(r.center(), vec2(20.0, 20.0));
+    let resp = ui.interact(at, ui.scope_id().with("paint_color"), Sense::click()).on_hover_text("Colour  ·  hold Alt to take one from the canvas");
+    crate::a11y::named_button(&resp, "Colour");
+    let [red, green, blue] = app.paint.color;
+    ui.painter().rect_filled(at, CornerRadius::same(4), Color32::from_rgb(red, green, blue));
+    ui.painter().rect_stroke(at, CornerRadius::same(4), Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
+    app.picker_control(PickerTarget::Pixel { which: PAINT }, &resp);
+}
+
+fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
     let t = Tokens::get(ui.ctx());
-    let size = super::layer_of(app, id).map(|l| format!("{} × {} px", l.width, l.height)).unwrap_or_default();
-    let galley = ui.painter().layout_no_wrap(size, crate::theme::regular(11.5), t.text_secondary);
-    let width =
-        PAD * 2.0 + 2.0 * TOOL_CELL + GAP * 2.0 + DIVIDER + GAP + FIELD_W + GAP + DIVIDER + GAP + galley.size().x + GAP + DIVIDER + GAP + DONE_W;
+    let (width, label) = edit_fit(app.paint.tool, app.canvas.rect.width() - 16.0);
     let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t);
     let cy = rect.center().y;
     let mut x = rect.min.x + PAD;
-    for (eraser, icon, label, key) in [(false, Icon::Pencil, "Brush", "B"), (true, Icon::Eraser, "Eraser", "E")] {
+    for tool in Tool::ALL {
         let r = Rect::from_center_size(pos2(x + TOOL_CELL / 2.0, cy), vec2(TOOL_CELL, TOOL_CELL));
-        let tip = format!("{label}  {}", pretty_shortcut(key));
-        if tool_cell(ui, &t, r, ("paint_tool", label), icon, app.paint.eraser == eraser, &tip).clicked() {
-            app.paint.eraser = eraser;
+        let more = match tool {
+            Tool::Smudge => "\nDrags the paint that is there",
+            Tool::Fill => "\nPours the colour into the area clicked",
+            Tool::Eyedropper => "\nTakes the colour under the pointer (Alt, with any tool)",
+            Tool::Brush | Tool::Eraser => "",
+        };
+        let tip = format!("{}  {}{more}", tool.label(), pretty_shortcut(tool.key()));
+        if tool_cell(ui, &t, r, ("paint_tool", tool.label()), tool.icon(), app.paint.tool == tool, &tip).clicked() {
+            app.paint.tool = tool;
         }
         x += TOOL_CELL + GAP;
     }
     divider(ui, &t, x, cy);
     x += DIVIDER + GAP;
-    let mut brush = f64::from(app.paint.size);
-    field(ui, x, cy, &mut brush, 1.0..=f64::from(MAX_BRUSH), "Size", "Brush size, in the painting's pixels  ·  [ and ]");
-    app.paint.size = brush as f32;
-    x += FIELD_W + GAP;
+    swatch(app, ui, Rect::from_center_size(pos2(x + TOOL_CELL / 2.0, cy), vec2(TOOL_CELL, TOOL_CELL)), &t);
+    x += TOOL_CELL + GAP;
     divider(ui, &t, x, cy);
     x += DIVIDER + GAP;
-    let w = galley.size().x;
-    ui.painter().galley(pos2(x, cy - galley.size().y / 2.0), galley, t.text_secondary);
-    x += w + GAP;
+    let shown = fields(app.paint.tool);
+    for f in shown {
+        match f {
+            Field::Size => {
+                let mut v = app.paint.tip().map_or(1.0, |tip| f64::from(tip.size));
+                field(ui, x, cy, f.width(), &mut v, 1.0..=f64::from(MAX_BRUSH), "Size", "", "Its width, in the painting's pixels  ·  [ and ]");
+                if let Some(tip) = app.paint.tip_mut() {
+                    tip.size = v as f32;
+                }
+            }
+            Field::Opacity => {
+                let mut v = app.paint.tip().map_or(100.0, |tip| f64::from(tip.opacity * 100.0).round());
+                let (name, tip) = match app.paint.tool {
+                    Tool::Smudge => ("Strength", "How strongly it drags the paint  ·  1 to 9, 0 for all of it"),
+                    _ => ("Opacity", "How much of the stroke shows  ·  1 to 9, 0 for all of it"),
+                };
+                field(ui, x, cy, f.width(), &mut v, 1.0..=100.0, name, "%", tip);
+                if let Some(tip) = app.paint.tip_mut() {
+                    tip.opacity = (v / 100.0) as f32;
+                }
+            }
+            Field::Tolerance => {
+                let mut v = f64::from(app.paint.tolerance * 100.0).round();
+                field(ui, x, cy, f.width(), &mut v, 0.0..=100.0, "Tolerance", "%", "How unlike the colour clicked the filled area may be");
+                app.paint.tolerance = (v / 100.0) as f32;
+            }
+        }
+        x += f.width() + GAP;
+    }
+    if !shown.is_empty() {
+        divider(ui, &t, x, cy);
+        x += DIVIDER + GAP;
+    }
+    if label {
+        let size = super::layer_of(app, id).map(|l| format!("{} × {} px", l.width, l.height)).unwrap_or_default();
+        ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, size, crate::theme::regular(11.5), t.text_secondary);
+        x += LABEL_W + GAP;
+    }
     if done_button(ui, &t, x, cy, &format!("Done  {}", pretty_shortcut("Esc"))) {
         leave(app);
     }
+    rect
 }
 
-/// The pill with no painting yet: how to make one, the sizes offered and the size itself.
-fn new_pill(app: &mut FigApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    let hint = "Click or drag on the canvas for a painting, or";
-    let galley = ui.painter().layout_no_wrap(hint.to_string(), crate::theme::regular(12.0), t.text_secondary);
-    let create_w = 64.0;
+/// The width of the pill with no painting yet (its hint is one line of fixed text).
+fn new_width() -> f32 {
     let presets_w = PRESETS.len() as f32 * (PRESET_W + 4.0) - 4.0;
     let fields_w = 2.0 * FIELD_W + 14.0;
-    let width = PAD * 2.0
-        + galley.size().x
-        + GAP
-        + create_w
-        + GAP
-        + DIVIDER
-        + GAP
-        + presets_w
-        + GAP
-        + DIVIDER
-        + GAP
-        + fields_w
-        + GAP
-        + DIVIDER
-        + GAP
-        + DONE_W;
-    let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t);
+    PAD * 2.0 + NEW_HINT_W + GAP + NEW_CREATE_W + GAP + DIVIDER + GAP + presets_w + GAP + DIVIDER + GAP + fields_w + GAP + DIVIDER + GAP + DONE_W
+}
+
+/// The room the New pill's hint takes, and its Create button.
+const NEW_HINT_W: f32 = 262.0;
+const NEW_CREATE_W: f32 = 64.0;
+
+/// The pill with no painting yet: how to make one, the sizes offered and the size itself.
+fn new_pill(app: &mut FigApp, ui: &mut Ui) -> Rect {
+    let t = Tokens::get(ui.ctx());
+    let hint = "Click or drag on the canvas for a painting, or";
+    let create_w = NEW_CREATE_W;
+    let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, new_width(), &t);
     let cy = rect.center().y;
     let mut x = rect.min.x + PAD;
-    let w = galley.size().x;
-    ui.painter().galley(pos2(x, cy - galley.size().y / 2.0), galley, t.text_secondary);
-    x += w + GAP;
+    ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, hint, crate::theme::regular(12.0), t.text_secondary);
+    x += NEW_HINT_W + GAP;
     let create = Rect::from_min_size(pos2(x, cy - 14.0), vec2(create_w, 28.0));
     let resp = ui
         .interact(create, ui.scope_id().with("paint_new_create"), Sense::click())
@@ -164,7 +337,7 @@ fn new_pill(app: &mut FigApp, ui: &mut Ui) {
     ui.painter().text(create.center(), Align2::CENTER_CENTER, "Create", crate::theme::semibold(11.5), t.text);
     if resp.clicked() {
         create_in_view(app);
-        return;
+        return rect;
     }
     x += create_w + GAP;
     divider(ui, &t, x, cy);
@@ -197,7 +370,7 @@ fn new_pill(app: &mut FigApp, ui: &mut Ui) {
             x += 14.0;
         }
         let mut v = f64::from(app.paint.new_size[i]);
-        field(ui, x, cy, &mut v, 1.0..=most, prefix, tip);
+        field(ui, x, cy, FIELD_W, &mut v, 1.0..=most, prefix, "", tip);
         app.paint.new_size[i] = v.round().clamp(1.0, most) as u32;
         x += FIELD_W;
     }
@@ -205,6 +378,7 @@ fn new_pill(app: &mut FigApp, ui: &mut Ui) {
     if done_button(ui, &t, x, cy, &format!("Done  {}", pretty_shortcut("Esc"))) {
         leave(app);
     }
+    rect
 }
 
 /// A painting of the New painting size in the middle of the view, opened at once.

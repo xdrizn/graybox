@@ -15,6 +15,8 @@ pub const MAX_SIZE: f32 = 4096.0;
 pub enum Tool {
     Paint,
     Erase,
+    /// Drags the paint that is there along with the brush; lays none of its own.
+    Smudge,
 }
 
 /// One point of the pen's path, in the layer's pixels.
@@ -72,6 +74,14 @@ pub trait Rasterizer: Send {
     /// Paints `stroke` over `layer` and gives the pixels it changed (None when it changed none).
     /// The error says, for the person who asked, why it couldn't.
     fn stroke(&mut self, layer: &Raster, stroke: &Stroke) -> Result<Option<Patch>, String>;
+
+    /// Pours `color` (RGB, 0 to 1) into the part of `layer` joined to the pixel at `at` whose
+    /// colour is within `tolerance` (0 to 1) of that pixel's, soft edges kept soft. The pixels it
+    /// changed (None when it changed none).
+    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Patch>, String> {
+        let _ = (layer, at, color, tolerance);
+        Err("this brush renderer doesn't fill".to_string())
+    }
 
     /// The names of the brushes it knows, in library order.
     fn brushes(&self) -> Vec<String>;

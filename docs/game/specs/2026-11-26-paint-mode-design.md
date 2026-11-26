@@ -168,6 +168,34 @@ undoable) and `paint.brush {brush, size, opacity, color, eraser}` (what the next
 mode are painted with; not undoable; it is how a script or the control channel sets the brush
 until G18.2 gives it a UI).
 
+Added in G18.2: `paint.stroke` takes `tool` (`paint`, `erase`, `smudge`; `erase: true` is the
+older spelling); `paint.fill {id, x, y, color?, tolerance?}` pours a colour over the joined area
+of like colour through the rasterizer (one undo step; `tolerance` 0 to 1, 0.1 when not given);
+`paint.brush` takes `tool` (`brush`, `eraser`, `smudge`, `fill`, `eyedropper`) and `tolerance`,
+and sets brush, size and opacity on the tool in hand.
+
+### Paint mode's tools (as built in G18.2)
+
+- The toolbar's mode switcher is Paint · Pixel · Design. Paint is two things under one name: the
+  brushes on a paint layer (**Pixel**) and the vector pencil (**Vector**), chosen with a small
+  switch that floats over the pill. The switch shows over Paint mode's own pill, and over the
+  app's toolbar while the pencil or its eraser is in hand.
+- Five tools: brush, eraser, smudge, fill, eyedropper (B, E, S, G, I). Brush, eraser and smudge
+  are strokes (`figcraft_paint::Tool::{Paint, Erase, Smudge}`) and each keeps its own brush, size
+  and opacity. Fill and eyedropper are clicks.
+- **The live tip**: ProCraft's path smoothing holds back the last points of a stroke until the
+  next sample comes, which showed as the stroke trailing the pointer. Each frame the stroke is
+  now drawn up to the pointer with a tip that is taken back when the next sample arrives
+  (`StrokeBuilder::add_kept`, `tip_now`, `set_tip`), and the pen-up lays only what it changes
+  (`finish_changed` / `end_with`). With no stabilisation the tip is under the pointer.
+- **Fill** (`crates/paint-gpu/src/fill.rs`): the whole layer is read, ProCraft's flood finds the
+  joined area within the tolerance, and where the seed is clear the fill runs under the edges of
+  the paint around it (`under_edges`), so a ring filled inside keeps no pale rim. The patch is
+  uploaded to the board and stored like a stroke.
+- **Eyedropper**: takes the colour the page shows under the pointer (everything drawn there, not
+  the layer alone). Alt holds it with any tool.
+- **Colour**: Graybox's own picker, through slot `PAINT` of `game/pixel/colors.rs`.
+
 ### How an interactive stroke runs (as built in G18.1)
 
 1. Opening a paint layer (double-click, the Paint button, `paint.mode`) makes a `Surface` from its
@@ -214,9 +242,7 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   - **The open layer is drawn above everything** while it is open, and ignores blend, clipping and
     what is in front of it; leaving Paint mode shows it in its place again. G18.6 (layers) draws
     it in place.
-  - **The live stroke trails the pointer by about two samples** and catches up at pen up: that is
-    ProCraft's smoothing. Its `StrokeBuilder` can draw a live tip up to the pointer (`preview`,
-    `add_tipped`, `tip_now`); G18.5 (stabilisation) decides how much lag is wanted and draws it.
+  - (Done in G18.2: the live stroke no longer trails the pointer; see "Paint mode's tools".)
   - A mouse stroke's start changes from a round end to a taper at pen up (ProCraft lays the whole
     stroke again at its end, `replace_stamps`).
   - Zoomed far out, the open layer's texture has no smaller copies (mips): fine lines shimmer.
@@ -225,8 +251,11 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
     its clear parts from Design. The layer's name keeps the size it was made with.
 - G18.3: dual brushes (a brush's second stroke) and brush-file images (`use_full_shape` /
   `use_full_grain`) are not wired yet; brushes that have them paint with their first part.
-- The end of a stroke lays the whole stroke again (`replace_stamps`); ProCraft's own app only lays
-  what the end changes (`finish_changed` / `end_with`). Worth doing when big brushes feel slow.
+- (Done in G18.2: the end of a stroke lays only what it changes, `finish_changed` / `end_with`.)
+- Left by G18.2: the pill's width follows the tool, so the swatch moves when the tool changes
+  (Pixel mode's pill does the same); a corner radius given to a paint layer by command still clips
+  it though neither the Design panel nor the canvas offers one; the Layers panel shows a paint layer with the
+  rectangle's icon.
 
 ### Direction (as written before the spike; still holds)
 

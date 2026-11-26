@@ -71,9 +71,16 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "paint.stroke",
             "Paint a brush stroke",
-            "{id, points: [[x, y, pressure?, time?], …] (the layer's pixels; pressure 0–1, default 1; time in milliseconds from the stroke's start, default a steady hand's), brush? (its name in the brush library, default Round Pen), color? (default black), size? (the brush's width in pixels, default 12), opacity? (0–1, default 1), erase?, pen? (the points carry real pen pressure; default: whether any has one), seed? (the same seed paints the same stroke)}  one undo step → {changed, x, y, width, height (the box it changed)}",
+            "{id, points: [[x, y, pressure?, time?], …] (the layer's pixels; pressure 0–1, default 1; time in milliseconds from the stroke's start, default a steady hand's), brush? (its name in the brush library, default Round Pen), color? (default black), size? (the brush's width in pixels, default 12), opacity? (0–1, default 1), tool? (paint|erase|smudge, default paint; smudge drags the paint that is there), erase? (true: the same as tool erase), pen? (the points carry real pen pressure; default: whether any has one), seed? (the same seed paints the same stroke)}  one undo step → {changed, x, y, width, height (the box it changed)}",
             true,
             stroke
+        ),
+        spec!(
+            "paint.fill",
+            "Fill with colour",
+            "{id, x, y (a pixel of the layer), color? (default black), tolerance? (0–1, default 0.1: how unlike the pixel's colour the filled area may be)}  pours the colour into the area joined to that pixel, soft edges kept soft; one undo step → {changed, x, y, width, height (the box it changed)}",
+            true,
+            fill
         ),
         spec!(
             "paint.put",
@@ -106,7 +113,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "paint.brush",
             "Set the brush",
-            "{brush? (its name in the brush library; \"\": the default one), size? (its width in the painting's pixels, 1–1000), opacity? (0–1), color?, eraser? (true: it takes paint away)}  what the strokes drawn next in Paint mode are painted with; only what is given changes → what was set",
+            "{tool? (brush|eraser|smudge|fill|eyedropper: Paint mode's tool), brush? (its name in the brush library; \"\": the default one), size? (its width in the painting's pixels, 1–1000), opacity? (0–1) (brush, size and opacity are the tool's own: the brush, the eraser and the smudge each keep theirs), color?, tolerance? (0–1: how unlike the colour clicked the fill's area may be), eraser? (true: the same as tool eraser; false: tool brush)}  what Paint mode paints with next; only what is given changes → what was set",
             false,
             brush
         ),
@@ -434,9 +441,24 @@ fn mode(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"on": true}))
 }
 
+/// Paint mode's tools, as `paint.brush` names them.
+pub const TOOLS: [&str; 5] = ["brush", "eraser", "smudge", "fill", "eyedropper"];
+
 fn brush(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "paint.brush";
     let mut set = serde_json::Map::new();
+    // (the tool first: the app sets the brush, size and opacity given with it on that tool)
+    match (get(p, "tool"), get(p, "eraser")) {
+        (None | Some(Value::Null), None | Some(Value::Null)) => {}
+        (Some(Value::String(t)), _) if TOOLS.contains(&t.as_str()) => {
+            set.insert("tool".into(), json!(t));
+        }
+        (Some(v), _) if !v.is_null() => return Err(bad(cmd, "`tool` must be brush, eraser, smudge, fill or eyedropper")),
+        (_, Some(Value::Bool(on))) => {
+            set.insert("tool".into(), json!(if *on { "eraser" } else { "brush" }));
+        }
+        _ => return Err(bad(cmd, "`eraser` must be true or false")),
+    }
     match get(p, "brush") {
         None | Some(Value::Null) => {}
         Some(Value::String(name)) if name.chars().count() <= 200 => {
@@ -449,7 +471,7 @@ fn brush(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Some(_) => return Err(bad(cmd, "`brush` must be a brush's name")),
     }
-    for (key, least, most) in [("size", 1.0, 1000.0), ("opacity", 0.0, 1.0)] {
+    for (key, least, most) in [("size", 1.0, 1000.0), ("opacity", 0.0, 1.0), ("tolerance", 0.0, 1.0)] {
         match get(p, key) {
             None | Some(Value::Null) => {}
             Some(v) => {
@@ -462,13 +484,6 @@ fn brush(s: &mut Session, p: &Value) -> Result<Value> {
         let c = color_of(v).ok_or_else(|| bad(cmd, "`color` must be a colour"))?;
         let byte = |v: f32| if v.is_finite() { (v.clamp(0.0, 1.0) * 255.0).round() as u8 } else { 0 };
         set.insert("color".into(), json!([byte(c.r), byte(c.g), byte(c.b)]));
-    }
-    match get(p, "eraser") {
-        None | Some(Value::Null) => {}
-        Some(Value::Bool(on)) => {
-            set.insert("eraser".into(), json!(on));
-        }
-        Some(_) => return Err(bad(cmd, "`eraser` must be true or false")),
     }
     s.request_ui("paint.brush", Value::Object(set.clone()));
     Ok(Value::Object(set))
@@ -555,7 +570,14 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let stroke = Stroke {
         brush,
-        tool: if boolean(p, "erase").unwrap_or(false) { Tool::Erase } else { Tool::Paint },
+        tool: match get(p, "tool") {
+            None | Some(Value::Null) if boolean(p, "erase").unwrap_or(false) => Tool::Erase,
+            None | Some(Value::Null) => Tool::Paint,
+            Some(Value::String(t)) if t == "paint" => Tool::Paint,
+            Some(Value::String(t)) if t == "erase" => Tool::Erase,
+            Some(Value::String(t)) if t == "smudge" => Tool::Smudge,
+            Some(_) => return Err(bad(cmd, "`tool` must be paint, erase or smudge")),
+        },
         color,
         size: unit("size", 12.0, 0.5, MAX_SIZE)?,
         opacity: unit("opacity", 1.0, 0.0, 1.0)?,
@@ -568,6 +590,40 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad(cmd, "brush strokes are painted on the GPU, by the desktop app: there is no brush renderer here (paint.put stores pixels painted elsewhere)"))?
         .map_err(|why| bad(cmd, why))?;
     let Some(patch) = painted else { return Ok(json!({"changed": false})) };
+    let changed = write(s, id, i64::from(patch.x), i64::from(patch.y), &patch.raster)?;
+    Ok(json!({"changed": changed, "x": patch.x, "y": patch.y, "width": patch.raster.width(), "height": patch.raster.height()}))
+}
+
+const NO_RENDERER: &str = "it is painted by the desktop app's brush renderer: there is none here (paint.put stores pixels painted elsewhere)";
+
+fn fill(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.fill";
+    let id = req_id(cmd, p, "id")?;
+    let paint = layer_of(cmd, s.doc()?, id)?;
+    let at = |key: &str, side: u32| -> Result<u32> {
+        whole(cmd, p, key, 0.0, f64::from(side.saturating_sub(1)))?
+            .map(|v| v as u32)
+            .ok_or_else(|| bad(cmd, format!("`{key}` is needed: a pixel of the layer")))
+    };
+    let (x, y) = (at("x", paint.width)?, at("y", paint.height)?);
+    let color = match get(p, "color") {
+        None | Some(Value::Null) => [0.0; 3],
+        Some(v) => {
+            let c = color_of(v).ok_or_else(|| bad(cmd, "`color` must be a colour"))?;
+            [c.r, c.g, c.b].map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 })
+        }
+    };
+    let tolerance = match get(p, "tolerance") {
+        None | Some(Value::Null) => 0.1,
+        Some(v) => v
+            .as_f64()
+            .filter(|f| f.is_finite() && (0.0..=1.0).contains(f))
+            .map(|f| f as f32)
+            .ok_or_else(|| bad(cmd, "`tolerance` must be a number from 0 to 1"))?,
+    };
+    let pixels = paint.pixels(image(s.doc()?)).ok_or_else(|| bad(cmd, "the layer's pixels couldn't be read"))?;
+    let filled = with_rasterizer(|r| r.fill(&pixels, (x, y), color, tolerance)).ok_or_else(|| bad(cmd, NO_RENDERER))?.map_err(|why| bad(cmd, why))?;
+    let Some(patch) = filled else { return Ok(json!({"changed": false})) };
     let changed = write(s, id, i64::from(patch.x), i64::from(patch.y), &patch.raster)?;
     Ok(json!({"changed": changed, "x": patch.x, "y": patch.y, "width": patch.raster.width(), "height": patch.raster.height()}))
 }

@@ -9,7 +9,7 @@ use figcraft_geom::{Affine, Point};
 use figcraft_paint::PaintLayer;
 use web_time::Instant;
 
-use super::{Mode, Open, Progress, layer_of, leave, settle, sync, to_page, union, zoom_of};
+use super::{Job, Mode, Open, Progress, Tool, layer_of, leave, settle, sync, to_page, union, zoom_of};
 use crate::FigApp;
 use crate::theme::Tokens;
 
@@ -133,7 +133,7 @@ fn waiting_line(app: &FigApp, painter: &egui::Painter, xf: Affine, zoom: f32, st
         .collect();
     let width = (stroke.size * zoom).max(1.0);
     let color = match stroke.tool {
-        figcraft_paint::Tool::Erase => t.text_tertiary.gamma_multiply(0.4),
+        figcraft_paint::Tool::Erase | figcraft_paint::Tool::Smudge => t.text_tertiary.gamma_multiply(0.4),
         figcraft_paint::Tool::Paint => {
             let [r, g, b] = stroke.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
             Color32::from_rgb(r, g, b).gamma_multiply(stroke.opacity.clamp(0.1, 1.0))
@@ -197,8 +197,10 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
     }
     painter.add(Shape::closed_line(q.to_vec(), Stroke::new(1.0, t.accent.gamma_multiply(0.7))));
     // What the renderer hasn't painted yet.
-    for (_, stroke) in app.paint.waiting.iter().filter(|(layer, _)| *layer == id) {
-        waiting_line(app, painter, xf, zoom, stroke, &t);
+    for (layer, job) in &app.paint.waiting {
+        if let (true, Job::Stroke(stroke)) = (*layer == id, job) {
+            waiting_line(app, painter, xf, zoom, stroke, &t);
+        }
     }
     if let Some(d) = app.paint.drawing.as_ref().filter(|d| d.fed == 0) {
         waiting_line(app, painter, xf, zoom, &d.stroke, &t);
@@ -207,10 +209,18 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
         notice(app, painter, "Preparing the brushes… you can draw already: the strokes are painted in a moment", &t);
     }
     // The brush under the pointer.
-    let across = zoom * app.paint.size;
+    let across = zoom * app.paint.tip().map_or(0.0, |t| t.size);
     if let (Some(p), Some(egui::CursorIcon::None)) = (app.paint.pointer, app.paint.cursor) {
         painter.circle_stroke(p, across / 2.0, Stroke::new(2.0, Color32::from_black_alpha(140)));
         painter.circle_stroke(p, across / 2.0, Stroke::new(1.0, Color32::from_white_alpha(230)));
+    }
+    // The eyedropper: a ring of the colour it has, beside the pointer.
+    if let (Some(p), Some(egui::CursorIcon::Crosshair), Tool::Eyedropper) = (app.paint.pointer, app.paint.cursor, app.paint.tool_now()) {
+        let [r, g, b] = app.paint.color;
+        let at = p + vec2(18.0, -18.0);
+        painter.circle_filled(at, 9.0, Color32::from_rgb(r, g, b));
+        painter.circle_stroke(at, 9.0, Stroke::new(2.0, Color32::from_black_alpha(140)));
+        painter.circle_stroke(at, 9.0, Stroke::new(1.0, Color32::from_white_alpha(230)));
     }
 }
 

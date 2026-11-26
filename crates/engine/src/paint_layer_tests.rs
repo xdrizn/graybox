@@ -63,6 +63,8 @@ impl Rasterizer for Squares {
                 [(stroke.color[0] * 255.0) as u8, (stroke.color[1] * 255.0) as u8, (stroke.color[2] * 255.0) as u8, (stroke.opacity * 255.0) as u8]
             }
             Tool::Erase => [0; 4],
+            // (told apart from paint by its colour: the stand-in drags nothing)
+            Tool::Smudge => [1, 2, 3, 255],
         };
         let dab = Raster::from_rgba(side, side, px.repeat((side * side) as usize)).ok_or("too wide")?;
         let mut changed = false;
@@ -70,6 +72,13 @@ impl Rasterizer for Squares {
             changed |= out.put(s.x as i64 - i64::from(side / 2), s.y as i64 - i64::from(side / 2), &dab);
         }
         Ok(changed.then_some(Patch { x: 0, y: 0, raster: out }))
+    }
+
+    /// Fills the whole row of the point: enough to follow a fill through the engine.
+    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Patch>, String> {
+        let px = [(color[0] * 255.0) as u8, (color[1] * 255.0) as u8, (color[2] * 255.0) as u8, (tolerance * 255.0).round() as u8];
+        let raster = Raster::from_rgba(layer.width(), 1, px.repeat(layer.width() as usize)).ok_or("too wide")?;
+        Ok((layer.crop(Rect::new(0, at.1, layer.width(), 1)).as_ref() != Some(&raster)).then_some(Patch { x: 0, y: at.1, raster }))
     }
 
     fn brushes(&self) -> Vec<String> {
@@ -250,6 +259,14 @@ fn a_stroke_reaches_the_rasterizer_as_it_was_asked_for() {
     assert!((pen.color[0] - 1.0).abs() < 0.01 && (pen.color[1] - 0.5).abs() < 0.01 && pen.color[2] < 0.01);
     // `pen` says so whatever the points carry
     assert!(asked(&mut s, json!({"id": id, "points": [[0, 0]], "pen": true})).pen);
+    // the tool by its name (`erase` is the older way to say one of them)
+    for (name, tool) in [("paint", Tool::Paint), ("erase", Tool::Erase), ("smudge", Tool::Smudge)] {
+        assert_eq!(asked(&mut s, json!({"id": id, "points": [[0, 0]], "tool": name})).tool, tool);
+    }
+    assert_eq!(asked(&mut s, json!({"id": id, "points": [[0, 0]], "tool": "smudge", "erase": true})).tool, Tool::Smudge);
+    for junk in [json!("blur"), json!(2), json!(["smudge"])] {
+        assert!(refused(&mut s, "paint.stroke", json!({"id": id, "points": [[0, 0]], "tool": junk})).contains("paint, erase or smudge"));
+    }
     set_test_rasterizer(None);
 }
 
@@ -444,16 +461,72 @@ fn mode_asks_the_app_and_refuses_what_is_no_painting() {
 }
 
 #[test]
+fn a_fill_goes_through_the_rasterizer_and_is_one_undo_step() {
+    let (mut s, id) = painting();
+    // no renderer here: said so, nothing changed
+    set_test_rasterizer(None);
+    assert!(refused(&mut s, "paint.fill", json!({"id": id, "x": 5, "y": 7})).contains("brush renderer"));
+    set_test_rasterizer(Some(Box::new(Squares)));
+    put(&mut s, id, (0, 0), (2, 2), [9, 9, 9, 255]);
+    let done = ex(&mut s, "paint.fill", json!({"id": id, "x": 5, "y": 7, "color": "#c81e1e", "tolerance": 0.2}));
+    assert_eq!(done, json!({"changed": true, "x": 0, "y": 7, "width": 600, "height": 1}));
+    // (the stand-in fills the point's row, the tolerance as its alpha)
+    assert_eq!(pixels(&mut s, id).used(), Some(Rect::new(0, 0, 600, 8)));
+    assert_eq!(pixels(&mut s, id).pixel(599, 7), [200, 30, 30, 51]);
+    // the same fill again changes nothing and is no undo step: one undo takes the fill away,
+    // and what was painted before it stays
+    assert_eq!(ex(&mut s, "paint.fill", json!({"id": id, "x": 5, "y": 7, "color": "#c81e1e", "tolerance": 0.2})), json!({"changed": false}));
+    ex(&mut s, "edit.undo", json!({}));
+    assert_eq!(pixels(&mut s, id).used(), Some(Rect::new(0, 0, 2, 2)));
+    // black and a tolerance of a tenth when none are given
+    ex(&mut s, "paint.fill", json!({"id": id, "x": 0, "y": 40}));
+    assert_eq!(pixels(&mut s, id).pixel(300, 40), [0, 0, 0, 26]);
+    set_test_rasterizer(None);
+}
+
+#[test]
+fn a_fill_off_the_layer_or_with_junk_is_refused() {
+    let (mut s, id) = painting();
+    set_test_rasterizer(Some(Box::new(Squares)));
+    for junk in [
+        json!({"id": id}),
+        json!({"id": id, "x": 5}),
+        json!({"id": id, "x": 600, "y": 0}),
+        json!({"id": id, "x": 0, "y": 300}),
+        json!({"id": id, "x": -1, "y": 0}),
+        json!({"id": id, "x": 1e308, "y": 0}),
+        json!({"id": id, "x": "left", "y": 0}),
+        json!({"id": id, "x": 0, "y": 0, "color": 12}),
+        json!({"id": id, "x": 0, "y": 0, "tolerance": 2}),
+        json!({"id": id, "x": 0, "y": 0, "tolerance": "some"}),
+        json!({"id": 999_999, "x": 0, "y": 0}),
+    ] {
+        assert!(!refused(&mut s, "paint.fill", junk.clone()).is_empty(), "{junk}");
+    }
+    assert!(pixels(&mut s, id).is_clear());
+    set_test_rasterizer(None);
+}
+
+#[test]
 fn brush_hands_the_app_the_settings_it_was_given_and_refuses_junk() {
     let mut s = Session::new();
     s.ui_requests.clear();
     let set = ex(&mut s, "paint.brush", json!({"brush": "Soft Pencil", "size": 60, "opacity": 0.5, "color": "#c81e1e", "eraser": true}));
-    assert_eq!(set, json!({"brush": "Soft Pencil", "size": 60.0, "opacity": 0.5, "color": [200, 30, 30], "eraser": true}));
+    assert_eq!(set, json!({"tool": "eraser", "brush": "Soft Pencil", "size": 60.0, "opacity": 0.5, "color": [200, 30, 30]}));
     let asked = s.ui_requests.iter().find(|r| r.kind == "paint.brush").expect("the app is asked");
     assert_eq!(asked.data, set);
     // only what is given is set
     assert_eq!(ex(&mut s, "paint.brush", json!({"size": 8})), json!({"size": 8.0}));
     for junk in [json!({"size": 0}), json!({"size": 1e9}), json!({"opacity": 2}), json!({"color": 12}), json!({"brush": 7}), json!({"size": "big"})] {
+        assert!(!refused(&mut s, "paint.brush", junk.clone()).is_empty(), "{junk}");
+    }
+    // the tool by its name; `eraser` is the older way to say two of them
+    for tool in ["brush", "eraser", "smudge", "fill", "eyedropper"] {
+        assert_eq!(ex(&mut s, "paint.brush", json!({"tool": tool})), json!({"tool": tool}));
+    }
+    assert_eq!(ex(&mut s, "paint.brush", json!({"eraser": false})), json!({"tool": "brush"}));
+    assert_eq!(ex(&mut s, "paint.brush", json!({"tool": "fill", "tolerance": 0.25})), json!({"tool": "fill", "tolerance": 0.25}));
+    for junk in [json!({"tool": "airbrush"}), json!({"tool": 3}), json!({"eraser": "yes"}), json!({"tolerance": 1.5}), json!({"tolerance": "wide"})] {
         assert!(!refused(&mut s, "paint.brush", junk.clone()).is_empty(), "{junk}");
     }
     // with a brush renderer the name must be one of its brushes
@@ -506,4 +579,14 @@ fn a_stroke_and_its_undo_travel_through_a_live_session() {
     there.apply(&back.changes, Mode::Strict).unwrap();
     assert!(there.document().images.is_empty(), "the tiles left with the stroke");
     assert_eq!(there.document(), &blank);
+}
+
+/// A painting is not a rounded rectangle: the canvas offers it no corner radius handles (G18.2).
+#[test]
+fn a_paint_layer_has_no_corner_radius_handles() {
+    let (mut s, id) = painting();
+    let rect = ex(&mut s, "shape.rectangle", json!({"x": 0, "y": 400, "width": 200, "height": 100}))["id"].as_u64().unwrap();
+    let doc = s.doc().unwrap();
+    assert_eq!(crate::shape_handles::handles(doc, &[NodeId(rect)], 1.0).len(), 4, "a rectangle has one a corner");
+    assert!(crate::shape_handles::handles(doc, &[NodeId(id)], 1.0).is_empty());
 }

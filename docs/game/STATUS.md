@@ -3,6 +3,71 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.2 (2026-11-26): Paint mode. The toolbar's mode switcher reads **Paint · Pixel · Design**
+  (Draw is gone); Paint is brushes on a paint layer, with a small **Pixel / Vector** switch over
+  the pill that goes to the vector pencil and back. The pill has five tools, the colour, and the
+  numbers of the tool in hand.
+  - **The stroke's tip is under the pointer.** G18.1's stroke trailed the pointer by about two
+    samples and caught up at pen up. The cause was **the engine holding back the last points**
+    (ProCraft's path smoothing waits for the next sample before it lays the last stretch), not a
+    frame of read-back. ProCraft's own answer is ported: a live tip drawn up to the pointer each
+    frame and taken back when the next sample comes (`add_kept`, `tip_now`, `set_tip`), and the
+    pen-up lays only what it changes (`finish_changed` / `end_with`) instead of the whole stroke
+    again. A delay is now only what stabilisation (G18.5) will add when it is turned on.
+  - **Tools**: Brush (B), Eraser (E), Smudge (S), Fill (G), Eyedropper (I), by key or in the pill.
+    Brush, eraser and smudge each keep their own brush, size and opacity (the smudge's opacity
+    reads "Strength"); `[` `]` size, 1 to 9 and 0 opacity in tenths. Alt held with any tool is
+    the eyedropper. The eyedropper takes the colour the page shows under it and shows it in a ring
+    beside the pointer. The fill pours the colour over the joined area of like colour, with a
+    Tolerance field (10% first); poured where the layer is clear it runs under the edge of the
+    paint around it, so no pale rim is left. A fill is one undo step, like a stroke.
+  - **Colour**: the pill's swatch opens Graybox's own picker (slot `PAINT` of
+    `game/pixel/colors.rs`); the colour is opaque (opacity is the tool's).
+  - **The switch**: Pixel / Vector floats over Paint mode's pill, and over the app's own toolbar
+    while the vector pencil or its eraser is in hand. Paint remembers which of the two it was for
+    the session. With nothing selected Paint gives the New painting pill; with a painting selected
+    it opens it.
+  - **Design panel**: a selected paint layer is called **Painting** (several: Paintings; with
+    other layers: Mixed), and Corner radius is not offered for it, in the panel or as handles on
+    the canvas.
+  - **Engine**: `paint.stroke` takes `tool` (paint, erase, smudge); new `paint.fill {id, x, y,
+    color?, tolerance?}` through the rasterizer (one undo step); `paint.brush` takes `tool` and
+    `tolerance`. The fill itself is ProCraft's (`procraft_engine::fill`), in
+    `crates/paint-gpu/src/fill.rs` (desktop only, as it uses threads).
+  - **Icons**: a brush and a smudge blot, drawn in code from primitives (`icons/draw.rs`
+    `draw_painting`), original.
+  - **Measured** (RTX 4070, Direct3D 12, release build, a 2048×2048 layer shown whole at 36%,
+    through the control channel): with the live tip, "Soft Pencil" 60 px: a short stroke 0.72 ms a
+    frame (95%: 1.20, longest 1.53); two strokes of 901 samples across the layer 1.86 ms (95%:
+    2.39, longest 8.95) and 0.56 ms (95%: 0.76, longest 1.05) a frame; a frame every 5.0 to 5.1 ms
+    while dragging; stored at pen up in 38 to 47 ms for a box of nearly the whole layer. Smudge
+    90 px: 0.59 ms a frame (95%: 2.55). Fill: a 400×488 box in 31.9 ms + 5.0 ms to store; the
+    whole 2048×2048 layer in 90.0 ms + 63.2 ms to store. The renderer was ready 10.3 s after the
+    start, in the background.
+  - Tests: `paint_layer_tests` 25 (engine: the fill through the rasterizer and its undo, junk
+    refused, `tool` on the stroke and the brush), `figcraft-paint-gpu` 5 + 11 on the real GPU
+    (+ 2 ignored timing tests: the tip, a smudge, a fill inside a ring with no pale rim),
+    `game::paint::tests` 25 (keys and pill pick the five tools; each stroking tool's own size and
+    opacity; the smudge reaching the renderer; a fill clicked, undone, and one waiting for the
+    renderer; the eyedropper and Alt; the colour set in the picker; the switcher's Paint, the
+    switch to the pencil and back; when the switch shows; the Design panel's name and no corner
+    radius), upstream's `pen_mode_tests` changed for Paint; a
+    painting has no radius handles (engine).
+  - **In the app** (release build, its own `APPDATA`, a scratch file, the window off screen): the
+    pill with the five tools, the swatch, Size, Opacity and the switch; a stroke photographed with
+    the button still down ending under the brush circle; G picked Fill (Tolerance 10%); a fill
+    inside a ring and one outside it, undone and redone; the smudge picked in the pill smeared the
+    paint; I and a click on red made the swatch red; the swatch opened the picker.
+    From a new file with nothing selected, Paint in the mode switcher gave the New painting pill
+    with the switch over it; Vector gave the app's toolbar with the pencil lit and the switch
+    still over it; Pixel came back to the New painting pill; Create made a 2048×2048 painting;
+    after Esc the Design panel read "Painting" with Opacity alone, and the canvas showed no
+    radius handles.
+  - Not checked: a real pen and how the stroke feels in the hand (only Adriel can say); the
+    browser build in a browser (it compiles; Paint mode there shows paintings read-only).
+  - Known limits: the pill's width follows the tool in hand, as Pixel mode's does, so the swatch
+    moves when the tool changes; the eyedropper reads the page as shown (what is under or over the
+    painting counts); a corner radius given to a paint layer by command still clips it.
 - G18.1 (2026-11-26): the paint layer can be made and painted on with the pointer. A painting is
   made with a size (2048×2048 offered first), opened by a double-click or the Design panel's Paint
   button, drawn on with a brush or the eraser, the stroke showing under the pointer while it is
@@ -74,7 +139,7 @@
     his clipboard).
   - Known limits (in the spec, "Left by G18.1"): the open layer is drawn above everything while
     open (G18.6); the live stroke trails the pointer by about two samples and catches up at pen up
-    (G18.5); no smaller copies when zoomed far out; Enter on a selected paint layer still starts
+    (fixed in G18.2); no smaller copies when zoomed far out; Enter on a selected paint layer still starts
     upstream's vector edit.
 - G18.0 (2026-11-26): the spike of the painting mode. ProCraft's brush engine is in, and a real
   brush stroke is painted into a paint layer of the running app, saved, reopened and undone. No
@@ -1330,6 +1395,29 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.2 (2026-11-26), taken without the owner (what a Procreate user would expect; the
+  orchestrator's points of that day are in):
+  - **With smoothing at zero the stroke's tip is under the pointer.** A delay is only the visible
+    effect of stabilisation the user turned on (G18.5).
+  - Paint opens as **Pixel** (brushes) first and remembers Pixel or Vector for the session only.
+    The switch floats over the pill: Paint mode's own, and the app's while the vector pencil or
+    its eraser is in hand; it hides under the Actions palette.
+  - Entering the brushes from the switcher **puts the design tool down** (Move), so a path being
+    drawn ends as Esc ends it. Upstream's test of the switcher expects Move for Paint.
+  - Keys **B E S G I** as in Pixel mode, `[` `]` size, 1 to 9 and 0 opacity, Alt holds the
+    eyedropper. Brush, eraser and smudge **each keep their own brush, size and opacity** (first
+    sizes 12, 24, 24 px).
+  - The fill's tolerance is **10%** first. A fill is done on the open board and stored like a
+    stroke (one undo step); asked for before the renderer is ready it waits its turn with the
+    strokes. `paint.fill` exists as a command for scripts.
+  - The eyedropper takes **what the page shows** (not the layer alone) and stays in hand.
+  - The colour is opaque; opacity belongs to the tool. `paint.brush`'s `eraser` stays as the
+    older spelling of `tool`.
+  - The pill's width follows the tool in hand, **as Pixel mode's does**, so the three modes read
+    as one family.
+  - In the Design panel a paint layer is a **Painting** and has **no Corner radius** (nor the
+    radius handles on the canvas). Fill (the
+    paper under the painting), Stroke, Effects, opacity, size and position stay: they all apply.
 - G18.1 (2026-11-26), taken without the owner (what a Procreate user would expect; the
   orchestrator's three points of that day are in):
   - **Resizing a paint layer grows or crops its canvas** (as the sprite board does) and never
@@ -1700,6 +1788,17 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.2 Paint mode: `crates/ui-egui/src/toolbar.rs` `mode_switcher` (the first mode is
+  `(Icon::PaintBrush, "Paint")` in place of Draw; comments) and `pick_mode` (mode 0 calls
+  `game::paint::enter_from_switcher` and returns); `crates/ui-egui/src/icons.rs` (`PaintBrush`,
+  `Smudge`) and `crates/ui-egui/src/icons/draw.rs` (`draw_painting`, and its arm in `draw`);
+  `crates/ui-egui/src/pen_mode_tests.rs` (the switcher's tests say Paint, and expect the Move
+  tool after it); `crates/ui-egui/src/panels/right.rs` `header`
+  (`game::paint::kind_label`: a paint layer is a Painting) and
+  `crates/ui-egui/src/panels/right/paints.rs` `appearance` (`game::paint::in_selection`: no
+  Corner radius for a painting); `crates/engine/src/canvas/shape_handles.rs` `target` (no
+  radius handles on a paint layer). `tr("Draw")` is still used by `game/docs/sign.rs`, so the key
+  stays alive.
 - G18.1 Paint mode and the paint layer's travels: `crates/ui-egui/Cargo.toml` (`figcraft-paint`);
   `crates/ui-egui/src/lib.rs` `FigApp` (field `paint: game::paint::Editor`);
   `crates/ui-egui/src/app.rs` (`paint: Default::default()` where the app is made; in `ui`,

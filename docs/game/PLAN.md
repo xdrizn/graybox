@@ -268,7 +268,7 @@ in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engi
   paint layer in the app, saved, reopened, undone; the architecture written into the spec.
 - [x] G18.1 Paint layer: created with a size, double-click to paint, Esc to leave, in the file, undo per
   stroke, exported, safe in collaboration, read-only in the browser build.
-- [ ] G18.2 Paint mode: Draw becomes Paint with a Pixel / Vector switch; brush, eraser, smudge, fill,
+- [x] G18.2 Paint mode: Draw becomes Paint with a Pixel / Vector switch; brush, eraser, smudge, fill,
   eyedropper; size and opacity; Graybox's colour picker.
 - [ ] G18.3 Brushes: the library with the stock sets and previews; import of Procreate and Photoshop brushes.
 - [ ] G18.4 Pen: pressure and tilt, a pressure curve, a live readout (the owner's One by Wacom).

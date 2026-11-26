@@ -80,9 +80,10 @@ fn the_mode_switcher_ends_the_pen_path_too() {
         press(&mut esc, Key::Escape, Modifiers::NONE);
         layers(&esc)
     };
-    // Graybox: the switcher has no Prototype or Inspect buttons; Draw is the mode that leaves the pen.
+    // Graybox: the switcher has no Prototype or Inspect buttons; Paint is the mode that leaves the
+    // pen (G18.2: for a painting's brushes, the design tool in hand is put down).
     {
-        let (label, tab, tool) = ("Draw", RightTab::Design, ToolId::Pencil);
+        let (label, tab, tool) = ("Paint", RightTab::Design, ToolId::Move);
         let mut u = drawing();
         let at = mode_button(&mut u, label);
         click(&mut u, at);
@@ -104,7 +105,8 @@ fn the_mode_switcher_ends_the_pen_path_too() {
 #[test]
 fn a_press_on_the_mode_switcher_does_not_reach_the_canvas() {
     // The switcher floats over the canvas: the pen must not place an anchor under it.
-    for label in ["Draw", "Design"] {
+    // Graybox: Draw is Paint (G18.2)
+    for label in ["Paint", "Design"] {
         // Graybox: no Prototype button in the switcher
         let mut u = Ui::new(Session::new());
         u.app.run("tool.set", json!({"tool": "pen"}));
@@ -118,7 +120,7 @@ fn a_press_on_the_mode_switcher_does_not_reach_the_canvas() {
     }
 }
 
-/// Graybox: the toolbar's mode switcher is Draw · Pixel · Design; Prototype and Inspect are the
+/// Graybox: the toolbar's mode switcher is Paint · Pixel · Design; Prototype and Inspect are the
 /// right panel's tabs only.
 #[test]
 fn the_mode_switcher_has_no_prototype_or_inspect_buttons() {
@@ -130,6 +132,6 @@ fn the_mode_switcher_has_no_prototype_or_inspect_buttons() {
     // In the bottom toolbar (Inspect also has a button at the top of the right panel).
     let button =
         |label: &str| nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(label) && n.bounds().is_some_and(|b| b.y0 > 700.0));
-    assert!(button("Draw") && button("Pixel") && button("Design"));
+    assert!(button("Paint") && button("Pixel") && button("Design"));
     assert!(!button("Prototype") && !button("Inspect"));
 }

@@ -20,6 +20,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![cfg(not(target_arch = "wasm32"))]
 
+pub mod fill;
+
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc};
 
 use figcraft_paint::{Patch, Raster, Rasterizer, Rect, Sample, Stroke, Tool};
@@ -216,6 +218,10 @@ impl Rasterizer for Painter {
         Ok(Some(Patch { x: rect.x, y: rect.y, raster }))
     }
 
+    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Patch>, String> {
+        Ok(fill::pour(layer, at, color, tolerance))
+    }
+
     fn brushes(&self) -> Vec<String> {
         brushes().into_iter().map(|b| b.name).collect()
     }
@@ -228,6 +234,9 @@ pub struct Live {
     clock: f64,
     /// Everything the stroke has reached so far.
     reached: Option<IRect>,
+    /// Where its tip was drawn last (the stretch from what is laid for good on to the pointer,
+    /// drawn again each frame): shown again when the tip moves on.
+    tip: Option<IRect>,
 }
 
 /// One paint layer on the GPU.
@@ -302,6 +311,16 @@ impl Surface {
 
     /// Makes the pixels at `at` those of `pixels` (the document changed under the surface: an
     /// undo, a redo, another stroke stored by someone else).
+    /// Pours `color` into the area joined to the pixel at `at` ([`fill::pour`]): the box it
+    /// changed, none when it changed nothing. Not under an open stroke.
+    pub fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Rect>, String> {
+        let layer = self.read(Rect::new(0, 0, self.width, self.height))?;
+        let Some(patch) = fill::pour(&layer, at, color, tolerance) else { return Ok(None) };
+        let rect = Rect::new(patch.x, patch.y, patch.raster.width(), patch.raster.height());
+        self.upload(rect, &patch.raster)?;
+        Ok(Some(rect))
+    }
+
     pub fn upload(&mut self, at: Rect, pixels: &Raster) -> Result<(), String> {
         let at = at.intersect(Rect::new(0, 0, self.width, self.height));
         if at.is_empty() || pixels.width() != at.width || pixels.height() != at.height {
@@ -319,6 +338,7 @@ impl Surface {
         let tool = match stroke.tool {
             Tool::Paint => StrokeTool::Paint,
             Tool::Erase => StrokeTool::Erase,
+            Tool::Smudge => StrokeTool::Smudge,
         };
         let unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
         let mut style = StrokeStyle::for_brush(brush, tool, stroke.color.map(unit), brush.opacity(unit(stroke.opacity)), false);
@@ -327,11 +347,83 @@ impl Surface {
         let pointer = if stroke.pen { Pointer::Stylus } else { Pointer::Mouse };
         // the pen is taken as one that doesn't say how it leans, until a tablet tells us it does
         let input = InputSettings { tilt_known: false, ..InputSettings::default() };
-        let builder = StrokeBuilder::with_seed(brush.clone(), size, pointer, stroke.seed).with_input(input);
+        let mut builder = StrokeBuilder::with_seed(brush.clone(), size, pointer, stroke.seed).with_input(input);
         self.canvas.begin_stroke(self.layer, style);
         self.canvas.brush_across(size);
+        // (as ProCraft's own app starts a stroke: paint laid in place, and a stroke whose start
+        // taper doesn't show in its tip, hold their first stamps until those no longer change, so
+        // the end lays again only what it changes)
+        if style.paints_in_place() && !self.canvas.shows_tip() && !self.canvas.is_pencil() {
+            builder.hold_start();
+        }
+        if self.canvas.shows_tip() && !builder.shows_tip() {
+            builder.hold_start();
+        }
+        self.canvas.may_lay_again(builder.end_may_change_laid());
         self.owed = None;
-        Live { builder, clock: 0.0, reached: None }
+        Live { builder, clock: 0.0, reached: None, tip: None }
+    }
+
+    /// Whether the open stroke is a smudge whose end taper reaches back over what it lays as it
+    /// goes (its last stamps wait until the taper no longer reaches them).
+    fn smudge_holds_end(&self, builder: &StrokeBuilder) -> bool {
+        self.canvas.stroke_tool() == Some(StrokeTool::Smudge) && !self.canvas.is_pencil() && builder.end_reaches_back()
+    }
+
+    /// Lays what `samples` add to the open stroke and draws its tip: the stretch from what is laid
+    /// for good on to the pointer itself, as it would be were the stroke to end here. The brush's
+    /// smoothing settles a stroke some way behind the pen; without the tip that is where the
+    /// stroke would stop on screen. The box these stamps reach, the tip's included.
+    fn lay(&mut self, live: &mut Live, samples: &[procraft_engine::input::Sample]) -> Option<IRect> {
+        let builder = &mut live.builder;
+        let mut fresh: Option<IRect> = None;
+        let mut reached = |stamps: &[Stamp]| {
+            if let Some(r) = reach(stamps) {
+                fresh = Some(fresh.map_or(r, |f: IRect| f.union(r)));
+            }
+        };
+        let tip;
+        if self.smudge_holds_end(builder) {
+            // a smudge moves the paint under it as it goes: it shows no tip
+            let laid = builder.add_short_of_end(samples);
+            reached(&laid);
+            self.canvas.add_stamps(&laid);
+            tip = Vec::new();
+        } else if self.canvas.shows_tip() && builder.shows_tip() {
+            let kept = builder.add_kept(samples);
+            reached(&kept);
+            self.canvas.add_stamps(&kept);
+            tip = builder.tip_now();
+            self.canvas.set_tip(&tip);
+        } else {
+            let added = builder.add(samples);
+            if builder.take_turned() {
+                // its first stamps turned to the way it goes: the few laid so far, laid again
+                let placed = builder.placed_stamps();
+                reached(&placed);
+                self.canvas.replace_stamps(&placed);
+            } else {
+                reached(&added);
+                self.canvas.add_stamps(&added);
+            }
+            let mut ahead = builder.held_back();
+            ahead.extend(builder.preview_to_input(&[]));
+            if self.canvas.shows_tip() {
+                self.canvas.set_tip(&ahead);
+            } else if self.canvas.shows_in_place_tip() {
+                self.canvas.set_in_place_tip(&ahead, &[]);
+            } else {
+                ahead = builder.preview(&[]);
+                self.canvas.set_prediction(&ahead);
+            }
+            tip = ahead;
+        }
+        // the tip is drawn anew each time: where it was is shown again too
+        let was = std::mem::replace(&mut live.tip, reach(&tip));
+        for part in [was, live.tip].into_iter().flatten() {
+            fresh = Some(fresh.map_or(part, |f| f.union(part)));
+        }
+        fresh
     }
 
     /// Paints on along `samples` and draws what there is. The box of the layer to show again
@@ -356,9 +448,7 @@ impl Surface {
         if samples.is_empty() {
             return self.settle();
         }
-        let stamps = live.builder.add(&samples);
-        let fresh = reach(&stamps);
-        self.canvas.add_stamps(&stamps);
+        let fresh = self.lay(live, &samples);
         if let Some(fresh) = fresh {
             live.reached = Some(live.reached.map_or(fresh, |r| r.union(fresh)));
             self.owed = Some(self.owed.map_or(fresh, |o| o.union(fresh)));
@@ -384,17 +474,38 @@ impl Surface {
 
     /// Ends the stroke. The box of pixels it changed, None when it changed none.
     pub fn end(&mut self, mut live: Live) -> Option<Rect> {
-        // the whole stroke as its end leaves it (a taper, a smoothed tail)
-        let all = live.builder.finish();
-        self.canvas.replace_stamps(&all);
+        // (as ProCraft's own app ends a stroke) a smudge has laid its stamps for good as they
+        // came: only the rest is laid, tapered
+        if self.canvas.stroke_tool() == Some(StrokeTool::Smudge) || self.canvas.is_pencil() {
+            let drawn = match live.builder.laid_short_of_end() {
+                Some(laid) => laid,
+                None => {
+                    live.builder.hold_laid();
+                    live.builder.stamp_count()
+                }
+            };
+            self.canvas.add_stamps(&live.builder.finish_from(drawn));
+        } else {
+            // a painted or erased stroke is drawn in its final form (a taper, a smoothed tail):
+            // where nothing laid changes only the rest is laid, else the whole of it again
+            let changed = self.canvas.laid_count().and_then(|n| Some((n, live.builder.finish_changed(n)?)));
+            match changed {
+                Some((n, (from, rest))) if from == n => self.canvas.end_with(&rest),
+                Some((_, (from, rest))) if self.canvas.replace_stamps_after(from, &rest) => {}
+                _ => {
+                    let all = live.builder.finish();
+                    self.canvas.replace_stamps(&all);
+                }
+            }
+        }
         self.canvas.end_stroke();
         self.canvas.render_finished(&self.gpu, &mut self.doc);
         // the document's history is the one that counts: the renderer keeps none of its own
         self.canvas.forget_history();
         self.owed = None;
         let (reached, _) = self.canvas.last_stroke()?;
-        // (the end may have pulled the stroke in from where its live samples reached)
-        let reached = live.reached.map_or(reached, |r| r.union(reached));
+        // (the end may have pulled the stroke in from where its live samples and its tip reached)
+        let reached = [live.reached, live.tip].into_iter().flatten().fold(reached, |all, r| all.union(r));
         self.on_layer(reached)
     }
 
@@ -403,7 +514,8 @@ impl Surface {
         self.canvas.cancel_stroke();
         self.canvas.render_finished(&self.gpu, &mut self.doc);
         self.owed = None;
-        self.on_layer(live.reached?)
+        let reached = [live.reached, live.tip].into_iter().flatten().reduce(|all, r| all.union(r));
+        self.on_layer(reached?)
     }
 
     /// The layer's pixels inside `rect`, as they are now (while a stroke is open: without it).

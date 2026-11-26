@@ -1,7 +1,8 @@
 //! Paint mode driven with raw input like a person would, on a plain stand-in for the brush renderer
 //! (a stroke paints a square of its size at each sample): opening a paint layer, a stroke that
 //! shows while it is drawn and is one undo step, undo sent back to the board, strokes drawn before
-//! the renderer is ready, the keys, a new painting.
+//! the renderer is ready, the keys, a new painting; the five tools (brush, eraser, smudge, fill,
+//! eyedropper), each drawing tool's own size and opacity, the colour, and the Pixel / Vector switch.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,7 +13,7 @@ use figcraft_engine::Session;
 use figcraft_paint::{Raster, Rect, Sample, Stroke};
 use serde_json::json;
 
-use super::{Board, Mode, Progress, Studio};
+use super::{Board, Kind, Mode, Progress, Studio, Tool};
 use crate::layers_drag_tests::Ui;
 
 /// What the stand-in renderer was asked, for the tests to look at and steer.
@@ -24,6 +25,8 @@ pub(crate) struct State {
     /// The sizes of the boards it made, and the boxes uploaded to them.
     pub(crate) opened: Vec<(u32, u32)>,
     pub(crate) uploads: Vec<Rect>,
+    /// The fills asked of its boards: the pixel and the tolerance.
+    pub(crate) fills: Vec<((u32, u32), f32)>,
 }
 
 /// The stand-in renderer.
@@ -80,6 +83,8 @@ impl Board for Plain {
         let side = stroke.size.round().max(1.0) as u32;
         let ink = match stroke.tool {
             figcraft_paint::Tool::Erase => [0; 4],
+            // (told apart from paint by its colour: the stand-in drags nothing)
+            figcraft_paint::Tool::Smudge => [SMUDGED[0], SMUDGED[1], SMUDGED[2], (stroke.opacity * 255.0).round() as u8],
             figcraft_paint::Tool::Paint => {
                 let [r, g, b] = stroke.color.map(|c| (c * 255.0).round() as u8);
                 [r, g, b, (stroke.opacity * 255.0).round() as u8]
@@ -117,6 +122,31 @@ impl Board for Plain {
         self.open.take()?.2
     }
 
+    /// The pixels joined to `at` that are exactly its colour take `color`, opaque.
+    fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Rect>, String> {
+        self.state.borrow_mut().fills.push((at, tolerance));
+        if self.open.is_some() {
+            return Err("a stroke is being drawn".to_string());
+        }
+        let (w, h) = (self.layer.width(), self.layer.height());
+        let [r, g, b] = color.map(|c| (c * 255.0).round() as u8);
+        let (from, to) = (self.layer.pixel(at.0, at.1), Raster::from_rgba(1, 1, vec![r, g, b, 255]).unwrap());
+        if from == [r, g, b, 255] {
+            return Ok(None);
+        }
+        let (mut todo, mut reach) = (vec![at], None);
+        while let Some((x, y)) = todo.pop() {
+            if self.layer.pixel(x, y) != from {
+                continue;
+            }
+            self.layer.put(i64::from(x), i64::from(y), &to);
+            reach = super::union(reach, Rect::new(x, y, 1, 1));
+            let near = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)];
+            todo.extend(near.into_iter().filter(|(nx, ny)| *nx < w && *ny < h));
+        }
+        Ok(reach)
+    }
+
     fn read(&self, rect: Rect) -> Result<Raster, String> {
         self.layer.crop(rect).ok_or_else(|| "off the layer".to_string())
     }
@@ -129,6 +159,9 @@ impl Board for Plain {
 }
 
 const INK: [u8; 4] = [0x1b, 0x1d, 0x29, 255];
+/// What the stand-in's smudge leaves.
+const SMUDGED: [u8; 3] = [9, 9, 9];
+const ALT: Modifiers = Modifiers { alt: true, ..Modifiers::NONE };
 
 /// A `w` × `h` paint layer at the page's origin (a pixel a page unit), selected; the stand-in
 /// renderer the app paints on.
@@ -197,6 +230,33 @@ fn shown(u: &mut Ui, x: u32, y: u32) -> Vec<u8> {
 
 fn undo_steps(u: &Ui) -> usize {
     u.app.session.undo_labels(1000).len()
+}
+
+/// A click (press and release, a frame each) at `p`.
+fn click(u: &mut Ui, p: Pos2) {
+    u.frame(vec![Event::PointerMoved(p)]);
+    press(u, p, true);
+    press(u, p, false);
+    u.frame(vec![]);
+}
+
+/// The middle of the toolbar button called `label`, found as a screen reader finds it.
+fn button(u: &mut Ui, label: &str) -> Pos2 {
+    u.ctx.enable_accesskit();
+    u.frame(vec![]);
+    let out = u.frame_output(vec![]);
+    let nodes = out.platform_output.accesskit_update.expect("an AccessKit update").nodes;
+    let n = nodes.iter().map(|(_, n)| n).find(|n| n.role() == egui::accesskit::Role::Button && n.label() == Some(label)).expect(label);
+    let b = n.bounds().expect("bounds");
+    egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+}
+
+/// A red block from 20, 20 to 39, 39 put in layer `id`.
+fn red_block(u: &mut Ui, id: NodeId) {
+    use base64::Engine;
+    let pixels = base64::engine::general_purpose::STANDARD.encode([200, 30, 30, 255].repeat(400));
+    u.app.run("paint.put", json!({"id": id.0, "x": 20, "y": 20, "width": 20, "height": 20, "pixels": pixels}));
+    frames(u, 2);
 }
 
 #[test]
@@ -276,6 +336,7 @@ fn strokes_drawn_before_the_renderer_is_ready_are_kept_and_painted_in_order() {
     let (a, b) = (at(&u, 10.0, 30.0), at(&u, 50.0, 30.0));
     stroke(&mut u, a, b);
     u.app.paint.color = [200, 40, 40];
+    assert!(matches!(u.app.paint.waiting.first(), Some((layer, super::Job::Stroke(_))) if *layer == id));
     let (c, d) = (at(&u, 30.0, 10.0), at(&u, 30.0, 50.0));
     stroke(&mut u, c, d);
     assert_eq!(u.app.paint.waiting.len(), 2);
@@ -349,14 +410,14 @@ fn keys_pick_brush_and_eraser_and_size_it_and_leave_the_design_tools_alone() {
     open(&mut u, id);
     let tool = u.app.session.tool.tool;
     key(&mut u, Key::E);
-    assert!(u.app.paint.eraser);
+    assert_eq!(u.app.paint.tool, Tool::Eraser);
     key(&mut u, Key::B);
-    assert!(!u.app.paint.eraser);
-    let size = u.app.paint.size;
+    assert_eq!(u.app.paint.tool, Tool::Brush);
+    let size = u.app.paint.tip().unwrap().size;
     key(&mut u, Key::CloseBracket);
-    assert!(u.app.paint.size > size);
+    assert!(u.app.paint.tip().unwrap().size > size);
     key(&mut u, Key::OpenBracket);
-    assert_eq!(u.app.paint.size, size);
+    assert_eq!(u.app.paint.tip().unwrap().size, size);
     // R is the rectangle tool, Delete deletes the layer: not while a painting is open.
     key(&mut u, Key::R);
     key(&mut u, Key::Delete);
@@ -454,14 +515,259 @@ fn the_brush_command_sets_what_the_next_stroke_is_painted_with() {
     let (mut u, _, id) = painting(64, 64);
     open(&mut u, id);
     u.app.run("paint.brush", json!({"size": 4, "color": "#c81e1e", "opacity": 0.5}));
-    assert_eq!((u.app.paint.size, u.app.paint.color, u.app.paint.opacity), (4.0, [200, 30, 30], 0.5));
+    let tip = u.app.paint.tip().unwrap().clone();
+    assert_eq!((tip.size, u.app.paint.color, tip.opacity), (4.0, [200, 30, 30], 0.5));
     let (a, b) = (at(&u, 10.0, 20.0), at(&u, 50.0, 20.0));
     stroke(&mut u, a, b);
     assert_eq!(stored(&u, id, 34, 20), [200, 30, 30, 128]);
     assert_eq!(stored(&u, id, 34, 26), [0; 4], "a 4 pixel brush does not reach that far");
-    u.app.run("paint.brush", json!({"eraser": true}));
-    assert!(u.app.paint.eraser);
-    assert_eq!(u.app.paint.size, 4.0, "what wasn't given stays");
+    // A tool named with a size: the tool is in hand and the size is its own.
+    u.app.run("paint.brush", json!({"eraser": true, "size": 30}));
+    assert_eq!(u.app.paint.tool, Tool::Eraser);
+    assert_eq!(u.app.paint.tip().unwrap().size, 30.0);
+    u.app.run("paint.brush", json!({"tool": "brush"}));
+    assert_eq!(u.app.paint.tip().unwrap().size, 4.0, "the brush kept its own");
+    u.app.run("paint.brush", json!({"tool": "fill", "tolerance": 0.3}));
+    assert_eq!((u.app.paint.tool, u.app.paint.tolerance), (Tool::Fill, 0.3));
+}
+
+#[test]
+fn the_keys_and_the_pill_pick_the_five_tools() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    for (k, tool) in [(Key::E, Tool::Eraser), (Key::S, Tool::Smudge), (Key::G, Tool::Fill), (Key::I, Tool::Eyedropper), (Key::B, Tool::Brush)] {
+        key(&mut u, k);
+        assert_eq!(u.app.paint.tool, tool);
+        assert_eq!(u.app.paint.mode, Mode::Edit(id), "{k:?} is Paint mode's, not a design tool's");
+    }
+    for tool in [Tool::Smudge, Tool::Fill, Tool::Eyedropper, Tool::Eraser, Tool::Brush] {
+        let p = super::panel::tool_button(&u.app, tool);
+        click(&mut u, p);
+        assert_eq!(u.app.paint.tool, tool, "{}", tool.label());
+        // (the pill is as wide as the tool's options: its buttons are found again)
+        assert_eq!(button(&mut u, tool.label()), super::panel::tool_button(&u.app, tool));
+    }
+    assert_eq!(undo_steps(&u), 1, "picking tools paints nothing");
+}
+
+#[test]
+fn the_brush_the_eraser_and_the_smudge_each_keep_their_own_size_and_opacity() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    let tip = |u: &Ui| u.app.paint.tip().map(|t| (t.size, t.opacity));
+    assert_eq!(tip(&u), Some((12.0, 1.0)));
+    key(&mut u, Key::CloseBracket);
+    key(&mut u, Key::Num4);
+    assert_eq!(tip(&u), Some((14.0, 0.4)));
+    key(&mut u, Key::E);
+    assert_eq!(tip(&u), Some((24.0, 1.0)), "the eraser has its own");
+    key(&mut u, Key::OpenBracket);
+    key(&mut u, Key::S);
+    key(&mut u, Key::Num7);
+    assert_eq!(tip(&u), Some((24.0, 0.7)));
+    key(&mut u, Key::E);
+    assert_eq!(tip(&u), Some((22.0, 1.0)));
+    key(&mut u, Key::B);
+    assert_eq!(tip(&u), Some((14.0, 0.4)));
+    key(&mut u, Key::Num0);
+    assert_eq!(tip(&u), Some((14.0, 1.0)), "0 is all of it");
+    // The fill and the eyedropper draw no stroke: the keys leave the others' settings alone.
+    key(&mut u, Key::G);
+    key(&mut u, Key::CloseBracket);
+    key(&mut u, Key::Num2);
+    assert_eq!(tip(&u), None);
+    key(&mut u, Key::B);
+    assert_eq!(tip(&u), Some((14.0, 1.0)));
+}
+
+#[test]
+fn the_smudge_reaches_the_renderer_as_a_smudge_with_its_own_size() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    key(&mut u, Key::S);
+    key(&mut u, Key::Num5);
+    let before = undo_steps(&u);
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 50.0, 30.0));
+    stroke(&mut u, a, b);
+    assert_eq!(stored(&u, id, 30, 30), [SMUDGED[0], SMUDGED[1], SMUDGED[2], 128]);
+    assert_eq!(stored(&u, id, 30, 40), [SMUDGED[0], SMUDGED[1], SMUDGED[2], 128], "24 pixels wide, as the smudge is");
+    assert_eq!(stored(&u, id, 30, 50), [0; 4]);
+    assert_eq!(undo_steps(&u), before + 1);
+}
+
+#[test]
+fn a_fill_pours_the_colour_where_it_is_clicked_and_is_one_undo_step() {
+    let (mut u, fake, id) = painting(64, 64);
+    open(&mut u, id);
+    // A line from side to side: the layer is two areas.
+    u.app.run("paint.brush", json!({"size": 16}));
+    let (a, b) = (at(&u, -4.0, 30.0), at(&u, 70.0, 30.0));
+    stroke(&mut u, a, b);
+    assert_eq!(stored(&u, id, 2, 30), INK);
+    let before = undo_steps(&u);
+    u.app.run("paint.brush", json!({"tool": "fill", "color": "#c81e1e", "tolerance": 0.25}));
+    let p = at(&u, 20.5, 10.5);
+    click(&mut u, p);
+    assert_eq!(fake.0.borrow().fills, vec![((20, 10), 0.25)]);
+    assert_eq!(stored(&u, id, 5, 5), [200, 30, 30, 255]);
+    assert_eq!(stored(&u, id, 60, 20), [200, 30, 30, 255]);
+    assert_eq!(stored(&u, id, 20, 30), INK, "the line stays");
+    assert_eq!(stored(&u, id, 20, 50), [0; 4], "the area past the line stays clear");
+    assert_eq!(undo_steps(&u), before + 1, "one fill, one undo step");
+    assert!(fake.0.borrow().uploads.is_empty(), "the board already had what was stored");
+    // The same colour again changes nothing; a click off the layer asks for no fill.
+    click(&mut u, p);
+    let off = at(&u, 80.0, 10.0);
+    click(&mut u, off);
+    assert_eq!(undo_steps(&u), before + 1);
+    assert_eq!(fake.0.borrow().fills.len(), 2);
+    assert_eq!(u.app.paint.mode, Mode::Edit(id));
+    // Undo takes the fill away, on the board too.
+    u.app.run("edit.undo", json!({}));
+    frames(&mut u, 2);
+    assert_eq!(stored(&u, id, 5, 5), [0; 4]);
+    assert_eq!(shown(&mut u, 5, 5), vec![0; 4]);
+    assert_eq!(shown(&mut u, 20, 30), INK.to_vec());
+}
+
+#[test]
+fn a_fill_asked_for_before_the_renderer_is_ready_waits_its_turn() {
+    let (mut u, fake, id) = painting(64, 64);
+    fake.0.borrow_mut().progress = Some(Progress::Starting);
+    u.app.run("paint.mode", json!({"id": id.0}));
+    frames(&mut u, 3);
+    u.app.run("paint.brush", json!({"size": 16}));
+    let before = undo_steps(&u);
+    // The line that bounds the fill is drawn first, the fill clicked after it.
+    let (a, b) = (at(&u, -4.0, 30.0), at(&u, 70.0, 30.0));
+    stroke(&mut u, a, b);
+    u.app.run("paint.brush", json!({"tool": "fill", "color": "#c81e1e"}));
+    let p = at(&u, 20.5, 10.5);
+    click(&mut u, p);
+    assert_eq!(u.app.paint.waiting.len(), 2);
+    assert_eq!(undo_steps(&u), before);
+    fake.0.borrow_mut().progress = None;
+    frames(&mut u, 2);
+    assert!(u.app.paint.waiting.is_empty());
+    assert_eq!(stored(&u, id, 20, 10), [200, 30, 30, 255]);
+    assert_eq!(stored(&u, id, 20, 30), INK);
+    assert_eq!(stored(&u, id, 20, 50), [0; 4], "the fill came after the line that bounds it");
+    assert_eq!(undo_steps(&u), before + 2);
+}
+
+#[test]
+fn the_eyedropper_takes_the_colour_the_page_shows_and_alt_holds_it_with_any_tool() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    red_block(&mut u, id);
+    let before = undo_steps(&u);
+    let ink = u.app.paint.color;
+    key(&mut u, Key::I);
+    let on_red = at(&u, 30.0, 30.0);
+    click(&mut u, on_red);
+    assert_eq!(u.app.paint.color, [200, 30, 30]);
+    assert_eq!(u.app.paint.tool, Tool::Eyedropper, "it stays in hand");
+    // Alt with the brush: the colour is taken, nothing is painted, and the brush is still in hand.
+    u.app.paint.color = ink;
+    key(&mut u, Key::B);
+    u.frame_with(vec![Event::PointerMoved(on_red)], ALT);
+    assert!(u.app.paint.picking);
+    for pressed in [true, false] {
+        let button = Event::PointerButton { pos: on_red, button: PointerButton::Primary, pressed, modifiers: ALT };
+        u.frame_with(vec![Event::PointerMoved(on_red), button], ALT);
+    }
+    assert_eq!(u.app.paint.color, [200, 30, 30]);
+    assert!(u.app.paint.drawing.is_none());
+    u.frame(vec![Event::PointerMoved(on_red)]);
+    assert!(!u.app.paint.picking);
+    assert_eq!(u.app.paint.tool, Tool::Brush);
+    assert_eq!(undo_steps(&u), before, "taking a colour is no change to the file");
+    // And it paints in the colour taken.
+    let (a, b) = (at(&u, 10.0, 55.0), at(&u, 50.0, 55.0));
+    stroke(&mut u, a, b);
+    assert_eq!(stored(&u, id, 30, 55), [200, 30, 30, 255]);
+}
+
+#[test]
+fn the_colour_is_set_in_graybox_own_picker() {
+    use crate::colorpicker::PickerTarget;
+    use crate::game::pixel::colors::{PAINT, picker_paint, picker_write};
+    let (mut u, _, id) = painting(64, 64);
+    assert!(picker_paint(&u.app, PAINT).is_none(), "no Paint colour to pick outside Paint mode");
+    open(&mut u, id);
+    let p = button(&mut u, "Colour");
+    click(&mut u, p);
+    assert_eq!(u.app.ui.picker, Some(PickerTarget::Pixel { which: PAINT }));
+    let shown = picker_paint(&u.app, PAINT).and_then(|p| p.solid_color()).map(|c| c.to_rgba8());
+    let [r, g, b] = u.app.paint.color;
+    assert_eq!(shown, Some([r, g, b, 255]), "the picker opens on the colour in hand");
+    let red = figcraft_color::Paint::solid(figcraft_color::Color::from_rgba8(200, 30, 30, 255));
+    picker_write(&mut u.app, PAINT, &red, false);
+    assert_eq!(u.app.paint.color, [200, 30, 30]);
+    // Esc closes the picker and leaves the painting open.
+    key(&mut u, Key::Escape);
+    assert_eq!(u.app.ui.picker, None);
+    assert_eq!(u.app.paint.mode, Mode::Edit(id));
+}
+
+#[test]
+fn the_mode_switchers_paint_goes_to_the_brushes_and_its_switch_to_the_vector_pencil_and_back() {
+    use figcraft_engine::ToolId;
+    let mut u = Ui::new(Session::new());
+    let fake = Fake::default();
+    u.app.paint.studio = Box::new(fake.clone());
+    frames(&mut u, 2);
+    let paint = button(&mut u, "Paint");
+    click(&mut u, paint);
+    assert_eq!(u.app.paint.mode, Mode::New, "Paint is brushes on a painting first");
+    // The switch over the pill: Vector is the pencil, in the app's own toolbar.
+    let vector = button(&mut u, super::panel::KIND_VECTOR);
+    assert_eq!(vector, super::panel::kind_button(&u.app, Kind::Vector));
+    click(&mut u, vector);
+    assert_eq!((u.app.paint.mode, u.app.session.tool.tool, u.app.paint.kind), (Mode::Off, ToolId::Pencil, Kind::Vector));
+    // Design and back to Paint: it is the pencil again, as it was last.
+    let design = button(&mut u, "Design");
+    click(&mut u, design);
+    assert_eq!(u.app.session.tool.tool, ToolId::Move);
+    let paint = button(&mut u, "Paint");
+    click(&mut u, paint);
+    assert_eq!((u.app.paint.mode, u.app.session.tool.tool), (Mode::Off, ToolId::Pencil));
+    // The switch is over the app's toolbar while the pencil is in hand: Pixel goes to the brushes.
+    let pixel = button(&mut u, super::panel::KIND_PIXEL);
+    assert_eq!(pixel, super::panel::kind_button(&u.app, Kind::Pixel));
+    let layers = u.app.session.doc().unwrap().nodes().count();
+    click(&mut u, pixel);
+    assert_eq!((u.app.paint.mode, u.app.session.tool.tool, u.app.paint.kind), (Mode::New, ToolId::Move, Kind::Pixel));
+    assert_eq!(u.app.session.doc().unwrap().nodes().count(), layers, "the click on the switch drew nothing under it");
+    // With a painting selected, Paint opens it.
+    key(&mut u, Key::Escape);
+    let id = u.app.run("paint.create", json!({"x": 0, "y": 0, "width": 64, "height": 64})).unwrap()["id"].as_u64().unwrap();
+    frames(&mut u, 2);
+    let paint = button(&mut u, "Paint");
+    click(&mut u, paint);
+    assert_eq!(u.app.paint.mode, Mode::Edit(NodeId(id)));
+}
+
+#[test]
+fn the_switch_shows_only_with_paint_mode_or_the_vector_pencil() {
+    let mut u = Ui::new(Session::new());
+    u.app.paint.studio = Box::new(Fake::default());
+    u.ctx.enable_accesskit();
+    let shown = |u: &mut Ui| {
+        u.frame(vec![]);
+        let out = u.frame_output(vec![]);
+        let nodes = out.platform_output.accesskit_update.expect("an AccessKit update").nodes;
+        nodes.iter().any(|(_, n)| n.label() == Some(super::panel::KIND_VECTOR))
+    };
+    assert!(!shown(&mut u), "not with the Move tool");
+    u.app.run("tool.set", json!({"tool": "pencil"}));
+    assert!(shown(&mut u));
+    u.app.run("tool.set", json!({"tool": "eraser"}));
+    assert!(shown(&mut u));
+    u.app.run("tool.set", json!({"tool": "rectangle"}));
+    assert!(!shown(&mut u));
+    u.app.run("paint.mode", json!({}));
+    assert!(shown(&mut u), "over Paint mode's own pill");
 }
 
 #[test]
@@ -507,4 +813,38 @@ fn where_there_is_no_brush_renderer_a_painting_is_shown_and_left_as_it_is() {
     assert_eq!(stored(&u, id, 0, 0), [200, 30, 30, 255]);
     assert_eq!(stored(&u, id, 30, 20), [0; 4]);
     assert_eq!(undo_steps(&u), before);
+}
+
+/// What the Design panel names: every label a screen reader finds there.
+fn labels(u: &mut Ui) -> Vec<String> {
+    u.ctx.enable_accesskit();
+    u.frame(vec![]);
+    let out = u.frame_output(vec![]);
+    let nodes = out.platform_output.accesskit_update.expect("an AccessKit update").nodes;
+    nodes.iter().filter_map(|(_, n)| n.label().map(str::to_owned)).collect()
+}
+
+#[test]
+fn the_design_panel_calls_a_paint_layer_a_painting_and_offers_no_corner_radius() {
+    let (mut u, _, id) = painting(64, 64);
+    let rect = u.app.run("shape.rectangle", json!({"x": 100, "y": 0, "width": 40, "height": 40})).unwrap()["id"].as_u64().unwrap();
+    let other = u.app.run("paint.create", json!({"x": 200, "y": 0, "width": 32, "height": 32})).unwrap()["id"].as_u64().unwrap();
+    let doc = u.app.session.doc().unwrap();
+    let label = |sel: &[NodeId]| super::kind_label(doc, sel, "Mixed");
+    assert_eq!(label(&[id]).as_deref(), Some("Painting"));
+    assert_eq!(label(&[id, NodeId(other)]).as_deref(), Some("Paintings"));
+    assert_eq!(label(&[NodeId(rect)]), None, "a rectangle is named as the panel names it");
+    assert_eq!(label(&[id, NodeId(rect)]).as_deref(), Some("Mixed"), "not \"Rectangles\"");
+    assert_eq!(label(&[]), None);
+    // The panel: a rectangle has a corner radius to set, a painting has not.
+    let radius = |u: &mut Ui| labels(u).iter().any(|l| l.contains("Corner radius"));
+    u.app.run("select.set", json!({"ids": [rect]}));
+    frames(&mut u, 2);
+    assert!(radius(&mut u), "a rectangle rounds its corners");
+    u.app.run("select.set", json!({"ids": [id.0]}));
+    frames(&mut u, 2);
+    assert!(!radius(&mut u), "a painting does not");
+    u.app.run("select.set", json!({"ids": [id.0, rect]}));
+    frames(&mut u, 2);
+    assert!(!radius(&mut u), "nor a painting among other layers");
 }

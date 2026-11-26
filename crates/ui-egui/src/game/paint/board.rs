@@ -21,6 +21,10 @@ pub(crate) trait Board {
     fn end(&mut self) -> Option<Rect>;
     /// Drops the stroke: the box that shows the layer as it was again.
     fn cancel(&mut self) -> Option<Rect>;
+    /// Pours `color` (RGB, 0 to 1) into the area joined to the pixel at `at` whose colour is
+    /// within `tolerance` (0 to 1) of that pixel's: the box it changed (none: nothing changed).
+    /// Not under an open stroke.
+    fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Rect>, String>;
     /// The layer's pixels in `rect`, without a stroke still open.
     fn read(&self, rect: Rect) -> Result<Raster, String>;
     /// What is to be shown of `rect` (the part on the layer): the layer with the open stroke, as
@@ -176,6 +180,13 @@ mod gpu {
         fn cancel(&mut self) -> Option<Rect> {
             let live = self.live.take()?;
             self.surface.cancel(live)
+        }
+
+        fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Rect>, String> {
+            if self.live.is_some() {
+                return Err("a stroke is being drawn".to_string());
+            }
+            self.surface.fill(at, color, tolerance)
         }
 
         fn read(&self, rect: Rect) -> Result<Raster, String> {

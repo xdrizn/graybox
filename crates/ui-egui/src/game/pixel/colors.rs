@@ -28,6 +28,8 @@ use crate::widgets;
 const MAX_ROWS: usize = 32;
 /// The picker slot of the Selected colors swap (0 and 1 are the tools' colours).
 pub(crate) const SWAP: usize = 2;
+/// The picker slot of Paint mode's colour (G18.2): the same picker, the same styles and variables.
+pub(crate) const PAINT: usize = 3;
 /// The most styles or variables the picker lists.
 const MAX_LISTED: usize = 256;
 
@@ -263,6 +265,10 @@ pub(crate) fn picker_paint(app: &FigApp, which: usize) -> Option<Paint> {
     let c = match which {
         0 | 1 if super::active(app) => *app.pixel.colors.get(which)?,
         SWAP => app.pixel.swap.as_ref()?.to,
+        PAINT if crate::game::paint::active(app) => {
+            let [r, g, b] = app.paint.color;
+            [r, g, b, 255]
+        }
         _ => return None,
     };
     Some(paint_of(c))
@@ -344,6 +350,8 @@ fn heavy(app: &FigApp, layers: &[NodeId]) -> bool {
 /// Pixel colour `which` becomes `c`, from `link` (a colour style or variable) or by hand.
 fn set(app: &mut FigApp, which: usize, c: Rgba, link: Option<String>) {
     match which {
+        // (a brush's colour is opaque: how much of it shows is the brush's opacity)
+        PAINT => app.paint.color = [c[0], c[1], c[2]],
         0 | 1 => {
             if let Some(slot) = app.pixel.colors.get_mut(which) {
                 *slot = c;

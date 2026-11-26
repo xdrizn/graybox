@@ -366,6 +366,27 @@ fn draw_pixel_art(p: &P, icon: Icon) {
     }
 }
 
+/// Graybox: the painting icons (G18), drawn from simple primitives.
+fn draw_painting(p: &P, icon: Icon) {
+    use Icon::*;
+    match icon {
+        // Graybox: a brush held tip down: a slim handle, a band where the hairs are bound, and a
+        // tuft that swells and comes to a point.
+        PaintBrush => {
+            p.path(&capsule((13.3, 2.7), (9.6, 6.4), 1.1), true);
+            p.line(7.6, 6.4, 9.6, 8.4);
+            p.fill(&[(7.3, 6.7), (9.3, 8.7), (8.6, 11.6), (5.6, 13.2), (2.4, 13.6), (2.8, 10.4), (4.4, 7.4)]);
+        }
+        // Graybox: a blot with what was dragged out of it: two trails that thin and fade.
+        Smudge => {
+            p.dot(11.2, 4.8, 2.7);
+            p.shade(&[(9.4, 3.0, 0.9), (12.8, 6.8, 0.9), (2.0, 12.6, 0.0)], &[0, 1, 2]);
+            p.shade(&[(11.6, 7.4, 0.55), (13.4, 8.6, 0.55), (6.2, 14.2, 0.0)], &[0, 1, 2]);
+        }
+        _ => {}
+    }
+}
+
 /// Draw `icon` on the 16-unit grid through `p`, which maps grid units to the target box.
 fn draw(p: &P, icon: Icon) {
     use Icon::*;
@@ -730,6 +751,8 @@ fn draw(p: &P, icon: Icon) {
         PixelArt | PixelPerfect | Tiles | Marquee | MagicWand | Outline | ReplaceColor | Shade | Timeline | Checkerboard | NineSlice => {
             draw_pixel_art(p, icon)
         }
+        // Graybox: the painting icons (G18).
+        PaintBrush | Smudge => draw_painting(p, icon),
         // Graybox: a page with lines of text (the Documents tab).
         Document => {
             p.poly(&[(3.5, 2.5), (9.5, 2.5), (12.5, 5.5), (12.5, 13.5), (3.5, 13.5)], true);

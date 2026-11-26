@@ -1,7 +1,8 @@
-//! Paint mode's pointer and keys: a press on the canvas starts a stroke, every pointer position
-//! the frame brought is a sample of it, and the release ends it. The stroke is painted on the
-//! open layer's board as it grows; with no board yet (the renderer still starting) it is kept and
-//! painted later.
+//! Paint mode's pointer and keys. With the brush, the eraser or the smudge a press on the canvas
+//! starts a stroke, every pointer position the frame brought is a sample of it, and the release
+//! ends it. The stroke is painted on the open layer's board as it grows; with no board yet (the
+//! renderer still starting) it is kept and painted later. The fill pours the colour where it is
+//! clicked; the eyedropper (or Alt held with any tool) takes the colour the page shows there.
 
 use egui::{Event, Key, PointerButton, Pos2};
 use figcraft_doc::NodeId;
@@ -9,7 +10,7 @@ use figcraft_paint::Sample;
 use serde_json::json;
 use web_time::Instant;
 
-use super::{Drawing, MAX_BRUSH, Mode, commit, enter, is_paint_layer, layer_of, leave, settle, to_page, union, zoom_of};
+use super::{Drawing, Job, MAX_BRUSH, Mode, Tool, commit, enter, is_paint_layer, layer_of, leave, settle, to_page, union, zoom_of};
 use crate::FigApp;
 
 /// A brush circle smaller than this on screen (points across) is shown as a crosshair.
@@ -35,10 +36,29 @@ pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos:
         }
         Mode::New => new_painting(app, ui, resp, pos),
         Mode::Edit(id) => {
-            stroke(app, ui, resp.hovered(), id);
+            // Alt holds the eyedropper with any tool (not under a stroke being drawn).
+            app.paint.picking = ui.input(|i| i.modifiers.alt) && app.paint.drawing.is_none() && app.paint.tool != Tool::Eyedropper;
+            let tool = app.paint.tool_now();
+            // (a stroke begun with a tool goes on to its end whatever tool is picked meanwhile)
+            if tool.strokes() || app.paint.drawing.is_some() {
+                stroke(app, ui, resp.hovered() && tool.strokes(), id);
+            }
+            let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+            match tool {
+                Tool::Fill if pressed && resp.hovered() => {
+                    if let Some(at) = pixel_under(app, id, pos) {
+                        super::pour(app, id, at);
+                    }
+                }
+                // (pressed and dragged, it follows the pointer)
+                Tool::Eyedropper if down && resp.hovered() && app.paint.drawing.is_none() => super::pick(app, pos),
+                _ => {}
+            }
             if resp.hovered() {
-                let across = layer_of(app, id).and_then(|l| to_page(app, id, &l)).map_or(0.0, |xf| zoom_of(app, xf) * app.paint.size);
-                let icon = if across >= CURSOR_FROM { egui::CursorIcon::None } else { egui::CursorIcon::Crosshair };
+                let size = app.paint.tip().map_or(0.0, |t| t.size);
+                let across = layer_of(app, id).and_then(|l| to_page(app, id, &l)).map_or(0.0, |xf| zoom_of(app, xf) * size);
+                let circle = tool.strokes() && across >= CURSOR_FROM;
+                let icon = if circle { egui::CursorIcon::None } else { egui::CursorIcon::Crosshair };
                 app.paint.cursor = Some(icon);
                 ui.ctx().set_cursor_icon(icon);
             }
@@ -54,6 +74,14 @@ pub(crate) fn off_canvas(app: &mut FigApp, ui: &egui::Ui) {
     if let (Mode::Edit(id), true) = (app.paint.mode, app.paint.drawing.is_some()) {
         stroke(app, ui, false, id);
     }
+}
+
+/// The pixel of layer `id` under screen point `pos` (none: off the layer).
+fn pixel_under(app: &FigApp, id: NodeId, pos: Pos2) -> Option<(u32, u32)> {
+    let layer = layer_of(app, id)?;
+    let p = to_page(app, id, &layer)?.inverse() * app.to_page(pos);
+    let on = p.x.is_finite() && p.y.is_finite() && p.x >= 0.0 && p.y >= 0.0 && p.x < f64::from(layer.width) && p.y < f64::from(layer.height);
+    on.then_some((p.x as u32, p.y as u32))
 }
 
 /// Whether screen point `pos` is over layer `id`'s box.
@@ -127,8 +155,10 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
         let time_ms = before + (now_ms - before).max(0.0) * (i + 1) as f64 / count;
         match event {
             Event::PointerButton { pos, pressed: true, .. } => {
-                if hovered && app.paint.drawing.is_none() {
-                    let stroke = app.paint.new_stroke();
+                if hovered
+                    && app.paint.drawing.is_none()
+                    && let Some(stroke) = app.paint.new_stroke()
+                {
                     app.paint.drawing = Some(Drawing { id, stroke, fed: 0, clock_ms: time_ms });
                     app.paint.stats = super::Stats::default();
                     sample(app, inverse, *pos, time_ms);
@@ -198,7 +228,7 @@ pub(crate) fn finish(app: &mut FigApp) {
         return;
     }
     let Some(mut open) = app.paint.open.take_if(|o| o.id == d.id && !o.board.lost()) else {
-        app.paint.waiting.push((d.id, d.stroke));
+        app.paint.waiting.push((d.id, Job::Stroke(d.stroke)));
         return;
     };
     let started = Instant::now();
@@ -295,6 +325,9 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
         return false;
     }
     let sizes = matches!(key, Key::OpenBracket | Key::CloseBracket);
+    // 1 to 9 and 0: the opacity of the tool in hand, in tenths (0: all of it).
+    let tenths = [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+    let opacity = tenths.iter().position(|k| k == key).map(|n| if n == 0 { 1.0 } else { n as f32 / 10.0 });
     // The keys of the design tools (letters, digits, Delete) do nothing while a painting is open.
     let design = editing && (key.name().chars().count() == 1 || matches!(key, Key::Delete | Key::Backspace));
     if *repeat && !sizes {
@@ -303,10 +336,21 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     match key {
         Key::Escape if app.paint.drawing.is_some() => cancel(app),
         Key::Escape | Key::Enter => leave(app),
-        Key::B if editing => app.paint.eraser = false,
-        Key::E if editing => app.paint.eraser = true,
-        Key::OpenBracket => app.paint.size = step_size(app.paint.size, false),
-        Key::CloseBracket => app.paint.size = step_size(app.paint.size, true),
+        Key::B if editing => app.paint.tool = Tool::Brush,
+        Key::E if editing => app.paint.tool = Tool::Eraser,
+        Key::S if editing => app.paint.tool = Tool::Smudge,
+        Key::G if editing => app.paint.tool = Tool::Fill,
+        Key::I if editing => app.paint.tool = Tool::Eyedropper,
+        Key::OpenBracket | Key::CloseBracket => {
+            if let Some(tip) = app.paint.tip_mut() {
+                tip.size = step_size(tip.size, *key == Key::CloseBracket);
+            }
+        }
+        _ if editing && opacity.is_some() => {
+            if let (Some(tip), Some(opacity)) = (app.paint.tip_mut(), opacity) {
+                tip.opacity = opacity;
+            }
+        }
         _ => return design,
     }
     true

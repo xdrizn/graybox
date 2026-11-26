@@ -431,6 +431,8 @@ fn header(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) {
         Some(l) => tr(&format!("{l}s")).to_string(),
         None => tr("Mixed").into(),
     };
+    // Graybox: a paint layer is called a painting, not a rectangle (G18.2).
+    let label = crate::game::paint::kind_label(doc, sel, tr("Mixed")).unwrap_or(label);
     let is_frame = sel.len() == 1 && sel.first().and_then(|i| doc.node(*i)).is_some_and(|n| matches!(n.kind, NodeKind::Frame));
     // Frames and groups convert into each other from the type menu.
     let is_group = !sel.is_empty() && crate::selection_cache::every(doc, sel, |n| matches!(n.kind, NodeKind::Group));

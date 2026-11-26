@@ -167,8 +167,8 @@ fn a_stroke_shows_while_it_is_painted_and_is_on_the_layer_only_once_it_ends() {
     while surface.unsettled() {
         seen = surface.settle().unwrap_or(seen);
     }
-    // the box to show is round the part painted so far (the brush trails the pointer a little), not the whole layer
-    assert!(seen.x <= 40 && seen.right() >= 90 && seen.right() < 200 && seen.y >= 30 && seen.bottom() <= 100, "{seen:?}");
+    // the box to show is round the part painted so far, not the whole layer
+    assert!(seen.x <= 40 && seen.right() >= 116 && seen.right() < 140 && seen.y >= 30 && seen.bottom() <= 100, "{seen:?}");
     let (at, shown) = surface.shown(seen).unwrap();
     assert_eq!((at, shown.len()), (seen, seen.width as usize * seen.height as usize * 4));
     let px = |x: u32, y: u32| {
@@ -178,6 +178,11 @@ fn a_stroke_shows_while_it_is_painted_and_is_on_the_layer_only_once_it_ends() {
     let mid = px(80, 64);
     assert!(mid[3] > 240 && mid[0] > 200 && mid[1] < 60, "the stroke is in what is shown: {mid:?}");
     assert_eq!(px(80, at.y + 1), [0; 4]);
+    // and it reaches the pointer (the 20th sample is at x = 116) without running past it (the box
+    // above ends near it): the brush smooths its path some way behind the pen, the tip drawn on
+    // from there is what keeps the stroke under it
+    let tip = px(114, 64);
+    assert!(tip[3] > 200 && tip[0] > 150, "the stroke comes up to the pointer: {tip:?}");
     // the layer itself doesn't have it yet
     assert!(surface.read(seen).unwrap().is_clear());
     surface.add(&mut live, rest);
@@ -310,4 +315,64 @@ fn live_route_timings_on_a_2048_layer() {
             );
         }
     }
+}
+
+#[test]
+fn a_smudge_drags_the_paint_that_is_there_and_lays_none_of_its_own() {
+    let Some(mut painter) = painter() else { return };
+    // a blue block on the left half, nothing on the right
+    let mut layer = Raster::new(200, 80).unwrap();
+    layer.put(20, 10, &Raster::from_rgba(80, 60, [20, 40, 230, 255].repeat(80 * 60)).unwrap());
+    let mut s = stroke(Tool::Smudge, line((60.0, 40.0), (160.0, 40.0), 1.0));
+    s.size = 24.0;
+    let patch = painter.stroke(&layer, &s).unwrap().expect("it moved paint");
+    let mut after = layer.clone();
+    after.put(i64::from(patch.x), i64::from(patch.y), &patch.raster);
+    // past the block's edge (x = 100) there is paint now, and it is the block's blue, not the stroke's red
+    let pulled = after.pixel(112, 40);
+    assert!(pulled[3] > 40, "paint was dragged out of the block: {pulled:?}");
+    assert!(pulled[2] > pulled[0], "it is the paint that was there: {pulled:?}");
+    // far from the stroke nothing changed
+    assert_eq!(after.pixel(190, 5), [0; 4]);
+    assert_eq!(after.pixel(30, 15), [20, 40, 230, 255]);
+    // on a clear layer a smudge has nothing to drag
+    let nothing = painter.stroke(&Raster::new(200, 80).unwrap(), &s).unwrap();
+    assert!(nothing.is_none_or(|p| p.raster.is_clear()), "nothing comes from nothing");
+}
+
+#[test]
+fn a_fill_pours_inside_a_painted_ring_and_shows_at_once() {
+    let Some(mut painter) = painter() else { return };
+    let brush = painter.brush("").unwrap();
+    let mut surface = painter.open(&Raster::new(160, 160).unwrap()).unwrap();
+    // a closed square drawn with the brush, red
+    let corners = [(40.0, 40.0), (120.0, 40.0), (120.0, 120.0), (40.0, 120.0), (40.0, 40.0)];
+    for side in corners.windows(2) {
+        let s = stroke(Tool::Paint, line(side[0], side[1], 1.0));
+        let mut live = surface.begin(&brush, &s);
+        surface.add(&mut live, &s.samples);
+        surface.end(live).expect("it painted");
+    }
+    let all = Rect::new(0, 0, 160, 160);
+    let before = surface.read(all).unwrap();
+    assert!(before.pixel(80, 80)[3] == 0 && before.pixel(80, 40)[3] > 240);
+    let rect = surface.fill((80, 80), [0.0, 0.0, 1.0], 0.1).unwrap().expect("it filled");
+    // inside the square's box, and not the whole layer
+    assert!(rect.x >= 20 && rect.y >= 20 && rect.right() <= 140 && rect.bottom() <= 140, "{rect:?}");
+    let after = surface.read(all).unwrap();
+    assert_eq!(after.pixel(80, 80), [0, 0, 255, 255]);
+    assert_eq!(after.pixel(60, 100), [0, 0, 255, 255]);
+    assert_eq!(after.pixel(10, 10), [0; 4], "nothing outside the square");
+    assert_eq!(after.pixel(150, 80), [0; 4]);
+    assert_eq!(after.pixel(80, 40), before.pixel(80, 40), "the line's middle is as it was");
+    // no pale rim: where the line's soft inner edge was see-through, the blue is behind it
+    for y in 41..80 {
+        assert_eq!(after.pixel(80, y)[3], 255, "row {y} is opaque from the line to the fill");
+    }
+    // what is shown is what was read
+    let (at, shown) = surface.shown(rect).unwrap();
+    assert_eq!(shown, after.crop(at).unwrap().premultiplied());
+    // the same fill again changes nothing; a point off the layer is no fill
+    assert_eq!(surface.fill((80, 80), [0.0, 0.0, 1.0], 0.1).unwrap(), None);
+    assert_eq!(surface.fill((500, 80), [0.0, 0.0, 1.0], 0.1).unwrap(), None);
 }

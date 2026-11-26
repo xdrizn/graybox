@@ -141,6 +141,10 @@ icons! {
     Checkerboard,
     /// Graybox: 9-slice (a square cut by two lines each way, the middle filled).
     NineSlice,
+    /// Graybox: Paint mode and its brush (a brush with a pointed tuft).
+    PaintBrush,
+    /// Graybox: the smudge tool (a blot dragged out into a fading trail).
+    Smudge,
     Home,
     Bell,
     Panels,
