@@ -261,6 +261,25 @@ panels (a health bar with its left side nearer), still editable.
 - [x] G17.2 A canvas handle to drag the tilt; the flat selection box hidden behind the tilted outline;
   SVG/PDF export of a tilted frame (rasterised).
 
+### G18 — Painting (owner's request, 2026-11-26)
+Spec: [`specs/2026-11-26-paint-mode-design.md`](specs/2026-11-26-paint-mode-design.md). Digital painting
+in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engine (MIT OR Apache-2.0).
+- [ ] G18.0 Spike and architecture: the ProCraft engine brought in, one real brush stroke painted into a
+  paint layer in the app, saved, reopened, undone; the architecture written into the spec.
+- [ ] G18.1 Paint layer: created with a size, double-click to paint, Esc to leave, in the file, undo per
+  stroke, exported, safe in collaboration, read-only in the browser build.
+- [ ] G18.2 Paint mode: Draw becomes Paint with a Pixel / Vector switch; brush, eraser, smudge, fill,
+  eyedropper; size and opacity; Graybox's colour picker.
+- [ ] G18.3 Brushes: the library with the stock sets and previews; import of Procreate and Photoshop brushes.
+- [ ] G18.4 Pen: pressure and tilt, a pressure curve, a live readout (the owner's One by Wacom).
+- [ ] G18.5 Stabilisation: smoothing, and the pulled-string mode, for pixel and vector strokes.
+- [ ] G18.6 Layers: blend mode, opacity, alpha lock, clipping by the parent (painting inside a selected
+  shape), groups that do not mask.
+- [ ] G18.7 Selection: rectangle, ellipse, freehand, automatic; add, subtract, invert, feather; move, scale,
+  rotate; cut, copy, paste; painting only inside it.
+- [ ] G18.8 Vector brush: the vector pencil made good (from the owner's answer on what is bad).
+- [ ] G18.9 Guide (`painting.md`) and wrap-up.
+
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
 export package for engines (assets + spec sheet, 9-slice), Godot scene export, Unity plugin,

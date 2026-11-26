@@ -1220,6 +1220,16 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18 painting, decided with the owner on 2026-11-26 (full table in
+  `specs/2026-11-26-paint-mode-design.md`): a paint layer is a layer on the canvas with a size in pixels,
+  opened like the sprite (not a separate document); the pencil's mode becomes Paint with a Pixel / Vector
+  switch, the vector pencil stays but must get much better, and strokes get stabilisation including the
+  pulled-string kind; selecting a shape and entering Paint paints inside it, clipped, and resizing the
+  shape never stretches the painting; the first version has brush, eraser, smudge, fill, eyedropper, the
+  brush library with Procreate and Photoshop import, layer blend/opacity/alpha lock/clipping/groups, pen
+  pressure, and complete selection; his tablet is a One by Wacom; the first version paints only in the
+  desktop app (the browser shows paintings read-only). The engine is ProCraft's (sibling app, MIT OR
+  Apache-2.0), reused rather than rewritten. Still open: what exactly is bad about the vector pencil.
 - G16 pixel art, details the spec left open (chosen as a pixel artist would expect):
   - New sprites are 32×32 at scale 4 (one art pixel = 4 page units); default colours a near-black
     `#1b1d29` and an off-white `#f3f1ea` (G16.3; original, no third-party palette). Pixel perfect is on.
