@@ -8,7 +8,8 @@
 //! pen (touches that carry pressure, as a tablet's pen arrives): its pressure in the stroke, the
 //! pressure curve, and the readout that says whether pressure is arriving; strokes steadied
 //! (smoothed, or pulled on a string), painted ones and the vector pencil's, and the chip that
-//! sets how.
+//! sets how; a layer's alpha lock and its clipping mask, and Paint mode entered with a shape or a
+//! frame selected, which paints inside it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,7 +23,7 @@ use serde_json::json;
 use super::board::{Imported, Preview, ShelfSet};
 use super::pen::{self, Heard};
 use super::steady::{self, Way};
-use super::{Board, Kind, Mode, Progress, Studio, Tool, brushes, panel};
+use super::{Board, Kind, Mode, Progress, Studio, Tool, brushes, layers, panel};
 use crate::layers_drag_tests::Ui;
 
 /// What the stand-in renderer was asked, for the tests to look at and steer.
@@ -36,6 +37,8 @@ pub(crate) struct State {
     pub(crate) uploads: Vec<Rect>,
     /// The fills asked of its boards: the pixel and the tolerance.
     pub(crate) fills: Vec<((u32, u32), f32)>,
+    /// Whether each stroke begun and each fill asked for came with the layer's alpha lock.
+    pub(crate) locks: Vec<bool>,
     /// The brush of each stroke its boards began.
     pub(crate) begun: Vec<String>,
     /// Each stroke its boards began: whether it was a pen's, and its samples' pressures.
@@ -168,6 +171,7 @@ impl Board for Plain {
             return false;
         }
         self.state.borrow_mut().begun.push(stroke.brush.clone());
+        self.state.borrow_mut().locks.push(stroke.lock);
         self.state.borrow_mut().strokes.push((stroke.pen, Vec::new()));
         self.state.borrow_mut().paths.push(Vec::new());
         self.open = Some((stroke.clone(), self.layer.clone(), None));
@@ -196,7 +200,18 @@ impl Board for Plain {
         let mut fresh = None;
         for s in samples {
             let (x, y) = ((s.x - stroke.size / 2.0).floor() as i64, (s.y - stroke.size / 2.0).floor() as i64);
-            picture.put(x, y, &dab);
+            if stroke.lock {
+                // a locked layer: only what is painted takes the ink, and keeps its coverage
+                for (dx, dy) in (0..side).flat_map(|dx| (0..side).map(move |dy| (dx, dy))) {
+                    let (Ok(px), Ok(py)) = (u32::try_from(x + i64::from(dx)), u32::try_from(y + i64::from(dy))) else { continue };
+                    let was = picture.pixel(px, py);
+                    if px < picture.width() && py < picture.height() && was[3] > 0 {
+                        picture.put(i64::from(px), i64::from(py), &Raster::from_rgba(1, 1, vec![ink[0], ink[1], ink[2], was[3]]).unwrap());
+                    }
+                }
+            } else {
+                picture.put(x, y, &dab);
+            }
             let (x0, y0) = (x.clamp(0, i64::from(picture.width())) as u32, y.clamp(0, i64::from(picture.height())) as u32);
             let (x1, y1) = (
                 (x + i64::from(side)).clamp(0, i64::from(picture.width())) as u32,
@@ -225,15 +240,19 @@ impl Board for Plain {
     }
 
     /// The pixels joined to `at` that are exactly its colour take `color`, opaque.
-    fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Rect>, String> {
+    fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32, lock: bool) -> Result<Option<Rect>, String> {
         self.state.borrow_mut().fills.push((at, tolerance));
+        self.state.borrow_mut().locks.push(lock);
         if self.open.is_some() {
             return Err("a stroke is being drawn".to_string());
         }
         let (w, h) = (self.layer.width(), self.layer.height());
         let [r, g, b] = color.map(|c| (c * 255.0).round() as u8);
-        let (from, to) = (self.layer.pixel(at.0, at.1), Raster::from_rgba(1, 1, vec![r, g, b, 255]).unwrap());
-        if from == [r, g, b, 255] {
+        let from = self.layer.pixel(at.0, at.1);
+        // (a locked layer keeps its coverage: a clear area stays clear)
+        let alpha = if lock { from[3] } else { 255 };
+        let to = Raster::from_rgba(1, 1, vec![r, g, b, alpha]).unwrap();
+        if from == [r, g, b, alpha] || alpha == 0 {
             return Ok(None);
         }
         let (mut todo, mut reach) = (vec![at], None);
@@ -1683,4 +1702,279 @@ fn the_vector_pencil_is_steadied_as_a_painted_stroke_is() {
     assert!(u.app.paint.steady.pencil.is_none());
     press(&mut u, a, false);
     u.frame(vec![]);
+}
+
+/// An app with the stand-in renderer on the file `s` holds.
+fn app_on(s: Session) -> (Ui, Fake) {
+    let mut u = Ui::new(s);
+    let fake = Fake::default();
+    u.app.paint.studio = Box::new(fake.clone());
+    u.app.paint.picker = brushes::Picker::default();
+    frames(&mut u, 2);
+    (u, fake)
+}
+
+#[test]
+fn alpha_lock_is_a_button_of_the_pill_and_strokes_and_fills_keep_what_is_clear() {
+    let (mut u, fake, id) = painting(64, 64);
+    red_block(&mut u, id);
+    open(&mut u, id);
+    u.app.run("paint.brush", json!({"color": "#1b1d29"}));
+    let before = undo_steps(&u);
+    let lock = button(&mut u, layers::LOCK);
+    click(&mut u, lock);
+    assert!(super::locked(&u.app, id));
+    assert_eq!(undo_steps(&u), before + 1, "locking is one undo step");
+    // A stroke across the block and the clear layer on both sides of it.
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 50.0, 30.0));
+    stroke(&mut u, a, b);
+    assert_eq!(fake.0.borrow().locks.last(), Some(&true), "the stroke was told of the lock");
+    assert_eq!(stored(&u, id, 30, 30), INK, "what was painted takes the ink");
+    assert_eq!((stored(&u, id, 10, 30), stored(&u, id, 50, 30)), ([0; 4], [0; 4]), "what was clear stays clear");
+    assert_eq!(stored(&u, id, 30, 21), [200, 30, 30, 255]);
+    // A fill: a clear area stays clear, a painted one takes the colour.
+    let steps = undo_steps(&u);
+    u.app.run("paint.brush", json!({"tool": "fill", "color": "#0000ff", "tolerance": 0.0}));
+    let clear = at(&u, 5.5, 5.5);
+    click(&mut u, clear);
+    assert_eq!((stored(&u, id, 5, 5), undo_steps(&u)), ([0; 4], steps));
+    let red = at(&u, 30.5, 21.5);
+    click(&mut u, red);
+    assert_eq!(stored(&u, id, 30, 21), [0, 0, 255, 255]);
+    assert_eq!(fake.0.borrow().locks.iter().rev().take(2).collect::<Vec<_>>(), vec![&true, &true]);
+    // Off again: the brush paints where it goes.
+    let lock = button(&mut u, layers::LOCK);
+    click(&mut u, lock);
+    assert!(!super::locked(&u.app, id));
+    u.app.run("paint.brush", json!({"tool": "brush"}));
+    let (a, b) = (at(&u, 5.0, 55.0), at(&u, 20.0, 55.0));
+    stroke(&mut u, a, b);
+    assert_eq!(fake.0.borrow().locks.last(), Some(&false));
+    assert_ne!(stored(&u, id, 10, 55), [0; 4]);
+}
+
+#[test]
+fn the_pill_clips_the_open_painting_to_the_layer_below_it() {
+    let mut s = Session::new();
+    let below = s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 30, "height": 30})).unwrap()["id"].as_u64().unwrap();
+    let id = NodeId(s.execute("paint.create", &json!({"x": 0, "y": 0, "width": 64, "height": 64})).unwrap()["id"].as_u64().unwrap());
+    let (mut u, _fake) = app_on(s);
+    open(&mut u, id);
+    let before = undo_steps(&u);
+    let clip = button(&mut u, layers::CLIP);
+    assert_eq!(layers::clipped_to(u.app.session.doc().unwrap(), id), None);
+    click(&mut u, clip);
+    assert_eq!(layers::clipped_to(u.app.session.doc().unwrap(), id), Some(NodeId(below)));
+    assert_eq!(undo_steps(&u), before + 1, "clipping is one undo step");
+    assert_eq!(u.app.paint.mode, Mode::Edit(id), "the painting stays open");
+    click(&mut u, clip);
+    assert_eq!(layers::clipped_to(u.app.session.doc().unwrap(), id), None);
+    // The Layers panel shows a painting with the brush.
+    assert_eq!(crate::layers::node_icon(u.app.session.doc().unwrap(), id), crate::icons::Icon::PaintBrush);
+    assert_eq!(crate::layers::node_icon(u.app.session.doc().unwrap(), NodeId(below)), crate::icons::Icon::Rectangle);
+}
+
+#[test]
+fn paint_mode_entered_with_a_shape_selected_paints_inside_it() {
+    let mut s = Session::new();
+    let disc = NodeId(s.execute("shape.ellipse", &json!({"x": 0, "y": 0, "width": 80, "height": 60})).unwrap()["id"].as_u64().unwrap());
+    let (mut u, fake) = app_on(s);
+    assert_eq!(u.app.session.selection(), vec![disc]);
+    let layers_before = u.app.session.doc().unwrap().nodes().count();
+    let before = undo_steps(&u);
+    let paint = button(&mut u, "Paint");
+    click(&mut u, paint);
+    frames(&mut u, 2);
+    let Mode::Edit(id) = u.app.paint.mode else { panic!("a painting is open: {:?}", u.app.paint.mode) };
+    {
+        let doc = u.app.session.doc().unwrap();
+        assert_eq!(layers::clipped_to(doc, id), Some(disc), "it is clipped to the disc");
+        assert_eq!(doc.world_bounds(id).unwrap(), doc.world_bounds(disc).unwrap(), "as large as the disc's box");
+    }
+    assert_eq!(fake.0.borrow().opened, vec![(80, 60)]);
+    assert_eq!(undo_steps(&u), before + 1);
+    // Left as it was made, it is taken away again.
+    key(&mut u, Key::Escape);
+    assert_eq!(u.app.paint.mode, Mode::Off);
+    assert_eq!(u.app.session.doc().unwrap().nodes().count(), layers_before);
+    assert_eq!(undo_steps(&u), before);
+    assert_eq!(u.app.session.selection(), vec![disc]);
+    // Entered again and painted on, it stays.
+    let paint = button(&mut u, "Paint");
+    click(&mut u, paint);
+    frames(&mut u, 2);
+    let Mode::Edit(id) = u.app.paint.mode else { panic!("a painting is open: {:?}", u.app.paint.mode) };
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 70.0, 30.0));
+    stroke(&mut u, a, b);
+    key(&mut u, Key::Escape);
+    assert!(super::is_paint_layer(&u.app, id));
+    assert_ne!(stored(&u, id, 40, 30), [0; 4]);
+    // The disc selected again: its painting opens, no other is made.
+    u.app.run("select.set", json!({"ids": [disc.0]}));
+    frames(&mut u, 2);
+    let steps = undo_steps(&u);
+    let paint = button(&mut u, "Paint");
+    click(&mut u, paint);
+    frames(&mut u, 2);
+    assert_eq!((u.app.paint.mode, undo_steps(&u)), (Mode::Edit(id), steps));
+    key(&mut u, Key::Escape);
+    assert!(super::is_paint_layer(&u.app, id), "a painting that was there is never taken away");
+}
+
+#[test]
+fn a_frame_gets_its_painting_inside_and_the_pencils_switch_paints_inside_nothing() {
+    let mut s = Session::new();
+    let frame =
+        NodeId(s.execute("node.create", &json!({"type": "frame", "x": 0, "y": 0, "width": 120, "height": 90})).unwrap()["id"].as_u64().unwrap());
+    let (mut u, _fake) = app_on(s);
+    let paint = button(&mut u, "Paint");
+    click(&mut u, paint);
+    frames(&mut u, 2);
+    let Mode::Edit(id) = u.app.paint.mode else { panic!("a painting is open: {:?}", u.app.paint.mode) };
+    {
+        let doc = u.app.session.doc().unwrap();
+        assert_eq!(doc.node(id).unwrap().parent, Some(frame));
+        assert_eq!(layers::clipped_to(doc, id), None, "the frame clips it, as it clips anything");
+    }
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 70.0, 30.0));
+    stroke(&mut u, a, b);
+    // The Vector side and back with the switch: what the pencil drew is selected, and is not
+    // painted inside.
+    let vector = button(&mut u, panel::KIND_VECTOR);
+    click(&mut u, vector);
+    let (a, b) = (at(&u, 200.0, 200.0), at(&u, 260.0, 230.0));
+    stroke(&mut u, a, b);
+    let layers_before = u.app.session.doc().unwrap().nodes().count();
+    let pixel = button(&mut u, panel::KIND_PIXEL);
+    click(&mut u, pixel);
+    frames(&mut u, 2);
+    assert_eq!(u.app.session.doc().unwrap().nodes().count(), layers_before, "no painting was made");
+    assert!(matches!(u.app.paint.mode, Mode::New | Mode::Edit(_)));
+}
+
+/// A disc, a painting inside it (clipped to it) and a half clear square in front of both; the
+/// painting open.
+fn painting_in_a_disc() -> (Ui, Fake, NodeId, NodeId) {
+    let mut s = Session::new();
+    s.execute("page.setBackground", &json!({"color": "#f5f5f5"})).unwrap();
+    let disc = s.execute("shape.ellipse", &json!({"x": 0, "y": 0, "width": 80, "height": 60})).unwrap()["id"].as_u64().unwrap();
+    s.execute("node.set", &json!({"id": disc, "props": {"fill": "#30a060"}})).unwrap();
+    let id = NodeId(s.execute("paint.inside", &json!({"id": disc})).unwrap()["id"].as_u64().unwrap());
+    let front = s.execute("shape.rectangle", &json!({"x": 30, "y": 0, "width": 20, "height": 20})).unwrap()["id"].as_u64().unwrap();
+    s.execute("node.set", &json!({"id": front, "props": {"fill": "#2040c0", "opacity": 0.5}})).unwrap();
+    s.execute("view.zoom100", &json!({})).unwrap();
+    let (mut u, fake) = app_on(s);
+    open(&mut u, id);
+    u.app.run("paint.brush", json!({"color": "#1b1d29"}));
+    frames(&mut u, 3);
+    (u, fake, id, NodeId(disc))
+}
+
+/// What the screen shows at the open layer's pixel (`x`, `y`) of a layer at the page's corner and
+/// at 100%: the picture over the layer's own, the layer's own, the picture under it.
+fn placed(u: &mut Ui, id: NodeId, x: u32, y: u32) -> ([u8; 3], figcraft_render::View) {
+    let (zoom, layer) = (u.app.session.ds().unwrap().view.zoom, super::layer_of(&u.app, id).unwrap());
+    assert_eq!(zoom, 1.0);
+    let want = egui::Rect::from_min_max(at(u, 0.0, 0.0), at(u, f64::from(layer.width), f64::from(layer.height)));
+    let scale = zoom * f64::from(u.ctx.pixels_per_point());
+    let (view, under, over) = super::inplace::pictures(&u.app, &u.ctx, id, scale, None, want).unwrap();
+    let own = shown(u, x, y);
+    let i =
+        (((f64::from(y) + 0.5 - view.origin.1) * scale) as usize * view.width as usize + ((f64::from(x) + 0.5 - view.origin.0) * scale) as usize) * 4;
+    let (cover, own_cover) = (u32::from(over[i + 3]), u32::from(own[3]));
+    let seen = [0, 1, 2].map(|c| {
+        let below = u32::from(own[c]) + (255 - own_cover) * u32::from(under[i + c]) / 255;
+        (u32::from(over[i + c]) + (255 - cover) * below / 255) as u8
+    });
+    (seen, view)
+}
+
+/// The page's pixel at the layer's (`x`, `y`) as the document draws it.
+fn drawn(u: &Ui, view: &figcraft_render::View, x: u32, y: u32) -> [u8; 3] {
+    let ds = u.app.session.ds().unwrap();
+    let opts = figcraft_render::Options { lod: true, magnified_image_pixels: true, ..Default::default() };
+    let pix = figcraft_render::render_view(&ds.doc, ds.page, view, &opts).unwrap();
+    let i = (((f64::from(y) + 0.5 - view.origin.1) * view.scale) as usize * view.width as usize
+        + ((f64::from(x) + 0.5 - view.origin.0) * view.scale) as usize)
+        * 4;
+    [pix.data()[i], pix.data()[i + 1], pix.data()[i + 2]]
+}
+
+#[test]
+fn the_open_painting_shows_clipped_and_behind_what_is_in_front_as_the_page_will_show_it() {
+    let (mut u, _fake, id, _disc) = painting_in_a_disc();
+    // A line across the box: over its corners (outside the disc), the disc, and under the square.
+    let (a, b) = (at(&u, 3.0, 10.0), at(&u, 77.0, 10.0));
+    stroke(&mut u, a, b);
+    assert_eq!((stored(&u, id, 4, 10), stored(&u, id, 47, 10)), (INK, INK), "the line is on the layer, corner to corner");
+    let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
+    // (in the corner; on the disc; under the square; the bare disc; the square on the disc; the page)
+    for (x, y) in [(4, 10), (18, 10), (47, 10), (40, 40), (40, 15), (2, 2)] {
+        let (seen, view) = placed(&mut u, id, x, y);
+        let page = drawn(&u, &view, x, y);
+        assert!(near(seen, page), "at ({x}, {y}) the screen shows {seen:?} and the page {page:?}");
+    }
+    // What was painted outside the disc does not show; on it, it does.
+    let (corner, view) = placed(&mut u, id, 4, 10);
+    assert!(near(corner, [0xf5, 0xf5, 0xf5]), "{corner:?}");
+    assert!(near(placed(&mut u, id, 18, 10).0, [0x1b, 0x1d, 0x29]));
+    assert!(!near(drawn(&u, &view, 47, 10), [0x1b, 0x1d, 0x29]), "the square is in front of the line");
+}
+
+#[test]
+fn the_pictures_around_the_open_painting_are_not_made_again_for_its_own_strokes() {
+    let (mut u, _fake, id, disc) = painting_in_a_disc();
+    // (the pictures come once the canvas has let the layer go, which takes it a moment)
+    for _ in 0..400 {
+        if u.app.paint.place.made > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frames(&mut u, 1);
+    }
+    let made = u.app.paint.place.made;
+    assert!(made >= 1, "made as the layer was opened");
+    let (a, b) = (at(&u, 3.0, 10.0), at(&u, 77.0, 10.0));
+    stroke(&mut u, a, b);
+    let (a, b) = (at(&u, 3.0, 30.0), at(&u, 77.0, 30.0));
+    stroke(&mut u, a, b);
+    frames(&mut u, 3);
+    assert_eq!(u.app.paint.place.made, made, "a stroke changes nothing around the layer");
+    // The page changing around it does: the disc's colour, the layer's clip.
+    u.app.session.execute("node.set", &json!({"id": disc.0, "props": {"fill": "#a03030"}})).unwrap();
+    frames(&mut u, 2);
+    assert_eq!((u.app.paint.place.made, u.app.paint.mode), (made + 1, Mode::Edit(id)));
+    let clip = button(&mut u, layers::CLIP);
+    click(&mut u, clip);
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.place.made, made + 2);
+    assert_ne!(placed(&mut u, id, 4, 10).0, [0xf5, 0xf5, 0xf5], "unclipped, the line shows in the corner");
+    // Left, the pictures are let go.
+    key(&mut u, Key::Escape);
+    frames(&mut u, 40);
+    assert!(!u.app.paint.place.holds());
+}
+
+#[test]
+fn the_pictures_under_and_over_a_layer_put_it_where_the_page_has_it() {
+    // (the page with the layer empty, black, white: one pixel each)
+    let seen = |empty: [u8; 3], black: [u8; 3], white: [u8; 3], own: [u8; 4]| {
+        let px = |c: [u8; 3]| [c[0], c[1], c[2], 255];
+        let (under, over) = super::inplace::compose(&px(empty), &px(black), &px(white)).unwrap();
+        [0, 1, 2].map(|c| {
+            let below = u32::from(own[c]) + (255 - u32::from(own[3])) * u32::from(under[c]) / 255;
+            (u32::from(over[c]) + (255 - u32::from(over[3])) * below / 255) as u8
+        })
+    };
+    let red = [200, 0, 0, 255];
+    // Nothing in the way: the layer's colour; nothing painted: what is behind.
+    assert_eq!(seen([90, 90, 90], [0, 0, 0], [255, 255, 255], red), [200, 0, 0]);
+    assert_eq!(seen([90, 90, 90], [0, 0, 0], [255, 255, 255], [0; 4]), [90, 90, 90]);
+    // Clipped away, or behind something solid: the page as it is without it.
+    assert_eq!(seen([90, 90, 90], [90, 90, 90], [90, 90, 90], red), [90, 90, 90]);
+    // At half opacity over grey 100: half of each.
+    let half = seen([100, 100, 100], [50, 50, 50], [178, 178, 178], red);
+    assert!(half[0].abs_diff(150) <= 2 && half[1].abs_diff(50) <= 2, "{half:?}");
+    // Pictures of different sizes are no pictures.
+    assert!(super::inplace::compose(&[0; 8], &[0; 4], &[0; 8]).is_none());
 }

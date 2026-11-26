@@ -695,6 +695,10 @@ pub(crate) fn draw_layer(ctx: &Ctx, pix: &mut Pixmap, n: &Node, parent_xf: Affin
         }
         return;
     }
+    // Graybox: a layer clipped to the one below it draws through that layer's alpha (G18.6).
+    if crate::paint_layer::clipped(ctx, pix, n, parent_xf, depth) {
+        return;
+    }
     let xf = parent_xf * n.transform;
     let (pw, ph) = (pix.width(), pix.height());
     let local = bounds_within(ctx.doc, n, to_page(ctx, xf), 0, ctx.lod.then_some(ctx.scale), Some(ctx.bounds)).0;
@@ -1102,7 +1106,8 @@ fn masked_area(ctx: &Ctx, pix: &Pixmap, mask_id: NodeId, content: &[NodeId], xf:
 
 /// Mask `m` drawn as if it weren't a mask into a `w` × `h` pixmap at `xf` (a vector mask: its
 /// outline, fully opaque).
-fn mask_pixels(ctx: &Ctx, m: &Node, (w, h): (u32, u32), xf: Affine, depth: usize) -> Option<Pixmap> {
+// Graybox: `paint_layer` reads the layer a clipped painting shows through with this (G18.6).
+pub(crate) fn mask_pixels(ctx: &Ctx, m: &Node, (w, h): (u32, u32), xf: Affine, depth: usize) -> Option<Pixmap> {
     // A mask's content is drawn here, not through `draw_layer`, so a chain of masks inside
     // masks needs the nesting limit checked here too, or it runs down the stack.
     if depth > crate::MAX_EXPORT_DEPTH {
@@ -1133,7 +1138,8 @@ fn mask_pixels(ctx: &Ctx, m: &Node, (w, h): (u32, u32), xf: Affine, depth: usize
     Some(mask_px)
 }
 
-fn draw_masked(ctx: &Ctx, pix: &mut Pixmap, mask_id: NodeId, content: &[NodeId], xf: Affine, depth: usize) {
+// Graybox: `paint_layer::clipped` draws a clipped painting through the layer below with this (G18.6).
+pub(crate) fn draw_masked(ctx: &Ctx, pix: &mut Pixmap, mask_id: NodeId, content: &[NodeId], xf: Affine, depth: usize) {
     // Only over the pixels the group can paint, not the whole pixmap.
     let Some(area) = masked_area(ctx, pix, mask_id, content, xf) else { return };
     let (ax, ay, w, h) = (area.x(), area.y(), area.width(), area.height());

@@ -80,8 +80,8 @@ fn edit_width(label: bool) -> f32 {
         + GAP
         + OPTIONS_W
         + GAP
-        + TOOL_CELL
-        + GAP
+        // (the pen, the alpha lock, the clipping mask)
+        + 3.0 * (TOOL_CELL + GAP)
         + label_w
         + DIVIDER
         + GAP
@@ -404,7 +404,8 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
     }
     let pen = pen_cell(rect);
     super::pen::button(app, ui, pen, &t);
-    let mut x = after + TOOL_CELL + GAP;
+    super::layers::buttons(app, ui, pen, id, &t);
+    let mut x = after + 3.0 * (TOOL_CELL + GAP);
     divider(ui, &t, x, cy);
     x += DIVIDER + GAP;
     if label {

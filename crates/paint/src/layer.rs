@@ -18,6 +18,12 @@ use crate::raster::{MAX_SIDE, Raster, Rect};
 
 /// The plugin data key of a paint layer's description; a layer with it is a paint layer.
 pub const KEY: &str = "graybox.paint";
+/// The plugin data key of a paint layer's alpha lock: a layer with it keeps its transparency, so
+/// strokes and fills change the colour of what is painted and leave what is clear clear.
+pub const LOCK_KEY: &str = "graybox.paint.lock";
+/// The plugin data key of a clipping mask: a layer with it shows only where the layer below it
+/// does (that layer is drawn as usual).
+pub const CLIP_KEY: &str = "graybox.paint.clip";
 /// The side of a tile, in pixels.
 pub const TILE: u32 = 256;
 /// The version this code writes.
@@ -97,6 +103,25 @@ fn valid_key(key: &str) -> bool {
 /// Whether `data` holds a paint layer.
 pub fn is_paint(data: &Data) -> bool {
     data.contains_key(KEY)
+}
+
+/// Whether the layer `data` is of keeps its transparency ([`LOCK_KEY`]).
+pub fn is_locked(data: &Data) -> bool {
+    data.contains_key(LOCK_KEY)
+}
+
+/// Whether the layer `data` is of is clipped to the layer below it ([`CLIP_KEY`]).
+pub fn is_clipped(data: &Data) -> bool {
+    data.contains_key(CLIP_KEY)
+}
+
+/// Sets or takes away one of a layer's flags ([`LOCK_KEY`], [`CLIP_KEY`]).
+pub fn set_flag(data: &mut Data, key: &str, on: bool) {
+    if on {
+        data.insert(key.to_string(), "1".to_string());
+    } else {
+        data.remove(key);
+    }
 }
 
 /// The tiles' pictures as PNGs, in order (None: one that couldn't be made). Many are made side by

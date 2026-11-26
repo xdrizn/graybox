@@ -127,6 +127,21 @@ impl Raster {
     }
 
     /// Whether nothing is drawn on it.
+    /// The picture with each pixel's alpha taken down to `cover`'s share of it (one byte a pixel,
+    /// rows top to bottom; 255 leaves the pixel as it is). None when `cover` is of another size.
+    pub fn covered(&self, cover: &[u8]) -> Option<Raster> {
+        if cover.len() != self.width as usize * self.height as usize {
+            return None;
+        }
+        let mut rgba = self.rgba().to_vec();
+        for (px, c) in rgba.chunks_exact_mut(4).zip(cover) {
+            if let Some(a) = px.get_mut(3) {
+                *a = ((u32::from(*a) * u32::from(*c) + 127) / 255) as u8;
+            }
+        }
+        Raster::from_rgba(self.width, self.height, rgba)
+    }
+
     pub fn is_clear(&self) -> bool {
         self.rgba.chunks_exact(4).all(|px| px.get(3) == Some(&0))
     }

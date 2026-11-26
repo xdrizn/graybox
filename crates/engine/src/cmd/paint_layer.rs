@@ -64,9 +64,16 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "paint.create",
             "New paint layer",
-            "{x?, y?, width? (pixels, 1–4096, default 1024), height? (default 1024), scale? (page units a pixel takes, default 1: as large on the page as it has pixels), parent?, name?, select? (default true)}  a paint layer: pixels to paint with brushes → {id}",
+            "{x?, y?, width? (pixels, 1–4096, default 1024), height? (default 1024), scale? (page units a pixel takes, default 1: as large on the page as it has pixels), parent?, index? (where among the parent's layers, default on top), name?, select? (default true)}  a paint layer: pixels to paint with brushes → {id}",
             true,
             create
+        ),
+        spec!(
+            "paint.inside",
+            "Paint inside the layer",
+            "{id? (default the one selected layer), select? (default true)}  a painting to paint inside that layer. In a frame, a group or a section: a new painting on top of what it holds, as large as it (a frame clips it as it clips anything else; a group doesn't). For any other layer (a shape, text, a picture, another painting): a new painting right above it, as large as its box and clipped to it (paint.clip), so the layer keeps its look and the paint shows only on it. A painting that is there already is given instead of a new one → {id, made (false: it was there)}",
+            true,
+            inside
         ),
         spec!(
             "paint.stroke",
@@ -81,6 +88,20 @@ pub fn specs() -> Vec<CommandSpec> {
             "{id, x, y (a pixel of the layer), color? (default black), tolerance? (0–1, default 0.1: how unlike the pixel's colour the filled area may be)}  pours the colour into the area joined to that pixel, soft edges kept soft; one undo step → {changed, x, y, width, height (the box it changed)}",
             true,
             fill
+        ),
+        spec!(
+            "paint.lock",
+            "Alpha lock",
+            "{id? (a paint layer; default the selected one), on? (default: the other way round)}  locks the layer's transparency: strokes and fills then change the colour of what is painted and leave what is clear clear → {id, on}",
+            true,
+            lock
+        ),
+        spec!(
+            "paint.clip",
+            "Clip to the layer below",
+            "{id? (a paint layer; default the selected one), on? (default: the other way round)}  a clipping mask: the painting shows only where the layer below it does, as much as that layer does; that layer is drawn as usual, and several clipped paintings stack on it → {id, on}",
+            true,
+            clip
         ),
         spec!(
             "paint.put",
@@ -155,7 +176,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "paint.get",
             "Read a paint layer",
-            "{id, x?, y?, width?, height? (a box to read; default none), png? (true: the box, or the whole layer, as a base64 PNG)}  → {width, height, scale, tiles (how many hold paint), used? [x, y, width, height] (the box round what is painted, with png), png?}",
+            "{id, x?, y?, width?, height? (a box to read; default none), png? (true: the box, or the whole layer, as a base64 PNG)}  → {width, height, scale, tiles (how many hold paint), lock? (true: its transparency is locked), clip? (true: it is clipped to the layer below), used? [x, y, width, height] (the box round what is painted, with png), png?}",
             false,
             get_layer
         ),
@@ -215,12 +236,20 @@ pub fn flattened(doc: &Document) -> Option<Document> {
     }
     let mut flat = doc.clone();
     for (id, paint) in painted {
-        let Some(png) = paint.pixels(image(doc)).and_then(|p| p.to_png()) else { continue };
+        let Some(mut pixels) = paint.pixels(image(doc)) else { continue };
+        // a painting clipped to the layer below goes out as what shows of it
+        if let Some(cover) = figcraft_render::paint_layer::clip_coverage(doc, id) {
+            let Some(shown) = pixels.covered(&cover) else { continue };
+            pixels = shown;
+        }
+        let Some(png) = pixels.to_png() else { continue };
         let Ok((hash, _, _)) = figcraft_format::add_image(&mut flat, png) else { continue };
         let Some(n) = flat.node_mut(id) else { continue };
         n.fills.push(figcraft_color::Paint::image(hash, figcraft_color::ImageScaleMode::Fill));
         // (it is a plain layer with a picture now: flattening it again adds nothing)
         n.plugin_data.remove(layer::KEY);
+        n.plugin_data.remove(layer::CLIP_KEY);
+        n.plugin_data.remove(layer::LOCK_KEY);
     }
     Some(flat)
 }
@@ -347,6 +376,9 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     if let (Some(parent), Some(o)) = (parent, params.as_object_mut()) {
         o.insert("parent".into(), json!(parent.0));
     }
+    if let (Some(index), Some(o)) = (get(p, "index").filter(|v| !v.is_null()), params.as_object_mut()) {
+        o.insert("index".into(), index.clone());
+    }
     let made = super::find_command("node.create").ok_or_else(|| bad(cmd, "can't make layers"))?;
     let r = (made.run)(s, &params)?;
     let id = crate::automation::params::id(&r, "id").ok_or_else(|| bad(cmd, "the layer wasn't made"))?;
@@ -355,6 +387,72 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     n.strokes.clear();
     paint.save(&mut n.plugin_data);
     Ok(json!({"id": id.0}))
+}
+
+fn inside(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "paint.inside";
+    let target = match opt_id(cmd, p, "id")? {
+        Some(id) => id,
+        None => match s.selection().as_slice() {
+            [one] => *one,
+            _ => return Err(bad(cmd, "select one layer to paint inside, or give its `id`")),
+        },
+    };
+    let select = boolean(p, "select").unwrap_or(true);
+    let doc = s.doc()?;
+    let n = doc.get(target)?;
+    let parent = n.parent.filter(|_| !n.is_page()).ok_or_else(|| bad(cmd, "a page isn't painted inside: paint.create makes a painting on it"))?;
+    if in_instance(doc, parent) {
+        return Err(bad(cmd, "this layer belongs to a component: paint inside its main component"));
+    }
+    // A frame, a group or a section holds the painting; any other layer has it right above,
+    // clipped to it.
+    let holds = n.kind.is_container() && !matches!(n.kind, NodeKind::BooleanOp { .. } | NodeKind::Instance { .. } | NodeKind::ComponentSet { .. });
+    let painting = |id: &NodeId| doc.node(*id).is_some_and(|k| layer::is_paint(&k.plugin_data) && !matches!(k.kind, NodeKind::Instance { .. }));
+    let there = if holds {
+        n.paint_order().next_back().filter(painting)
+    } else {
+        let above = doc.get(parent)?.paint_order().rev().take_while(|id| *id != target);
+        let clipped_to_it =
+            |id: &NodeId| doc.node(*id).is_some_and(|k| figcraft_doc::paint_tiles::clip(doc, k) == figcraft_doc::paint_tiles::Clip::By(target));
+        above.filter(painting).find(clipped_to_it)
+    };
+    if let Some(id) = there {
+        if select {
+            s.set_selection(vec![id]);
+        }
+        return Ok(json!({"id": id.0, "made": false}));
+    }
+    // The box it covers, in the space of the layer that will hold it.
+    let (holder, area, index) = if holds {
+        (target, figcraft_geom::Rect::new(0.0, 0.0, n.width, n.height), None)
+    } else {
+        (parent, figcraft_geom::transform_rect_bbox(n.transform, n.local_rect()), doc.index_in_parent(target).map(|i| i + 1))
+    };
+    if !(area.x0.is_finite() && area.y0.is_finite() && area.width().is_finite() && area.height().is_finite()) {
+        return Err(bad(cmd, "this layer has no box to paint in"));
+    }
+    // As many pixels as page units, or fewer for a layer larger than a painting can be.
+    let most = f64::from(raster::MAX_SIDE);
+    let across = area.width().max(area.height()).max(1.0);
+    let scale = if across > most { (across / most).min(layer::MAX_SCALE) } else { 1.0 };
+    let pixels = |units: f64| ((units / scale) - 1e-6).ceil().clamp(1.0, most);
+    let mut params = json!({"width": pixels(area.width()), "height": pixels(area.height()), "scale": scale, "parent": holder.0, "select": select});
+    if let (Some(index), Some(o)) = (index, params.as_object_mut()) {
+        o.insert("index".into(), json!(index));
+    }
+    let made = create(s, &params)?;
+    let id = crate::automation::params::id(&made, "id").ok_or_else(|| bad(cmd, "the painting wasn't made"))?;
+    let doc = s.doc_mut()?;
+    // (an auto layout doesn't flow it: it stays over what it paints)
+    let flows = doc.node(holder).is_some_and(|h| h.layout.is_some());
+    let made = doc.get_mut(id)?;
+    made.transform = figcraft_geom::Affine::translate((area.x0, area.y0));
+    made.child_layout.absolute = flows;
+    if !holds {
+        layer::set_flag(&mut made.plugin_data, layer::CLIP_KEY, true);
+    }
+    Ok(json!({"id": id.0, "made": true}))
 }
 
 /// `key` as page units a pixel takes.
@@ -714,6 +812,7 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
         size: unit("size", 12.0, 0.5, MAX_SIZE)?,
         opacity: unit("opacity", 1.0, 0.0, 1.0)?,
         pen: boolean(p, "pen").unwrap_or_else(|| points.iter().any(|(_, pressed, _)| *pressed)),
+        lock: locked(s.doc()?, id),
         seed,
         samples: clocked(points),
     };
@@ -724,6 +823,42 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(patch) = painted else { return Ok(json!({"changed": false})) };
     let changed = write(s, id, i64::from(patch.x), i64::from(patch.y), &patch.raster)?;
     Ok(json!({"changed": changed, "x": patch.x, "y": patch.y, "width": patch.raster.width(), "height": patch.raster.height()}))
+}
+
+/// Whether paint layer `id` keeps its transparency (its alpha lock is on).
+pub fn locked(doc: &Document, id: NodeId) -> bool {
+    doc.node(id).is_some_and(|n| layer::is_locked(&n.plugin_data))
+}
+
+/// Sets, or turns the other way round, the flag of a paint layer kept under `key`.
+fn flag(s: &mut Session, p: &Value, cmd: &str, key: &str) -> Result<Value> {
+    let id = match opt_id(cmd, p, "id")? {
+        Some(id) => id,
+        None => {
+            let doc = s.doc()?;
+            let chosen = s.selection().into_iter().find(|id| is_paint(doc, *id));
+            chosen.ok_or_else(|| bad(cmd, "select a paint layer, or give its `id`"))?
+        }
+    };
+    layer_of(cmd, s.doc()?, id)?;
+    let was = s.doc()?.node(id).is_some_and(|n| n.plugin_data.contains_key(key));
+    let on = match get(p, "on") {
+        None | Some(Value::Null) => !was,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err(bad(cmd, "`on` must be true or false")),
+    };
+    if on != was {
+        layer::set_flag(&mut s.doc_mut()?.get_mut(id)?.plugin_data, key, on);
+    }
+    Ok(json!({"id": id.0, "on": on}))
+}
+
+fn lock(s: &mut Session, p: &Value) -> Result<Value> {
+    flag(s, p, "paint.lock", layer::LOCK_KEY)
+}
+
+fn clip(s: &mut Session, p: &Value) -> Result<Value> {
+    flag(s, p, "paint.clip", layer::CLIP_KEY)
 }
 
 const NO_RENDERER: &str = "it is painted by the desktop app's brush renderer: there is none here (paint.put stores pixels painted elsewhere)";
@@ -754,7 +889,9 @@ fn fill(s: &mut Session, p: &Value) -> Result<Value> {
             .ok_or_else(|| bad(cmd, "`tolerance` must be a number from 0 to 1"))?,
     };
     let pixels = paint.pixels(image(s.doc()?)).ok_or_else(|| bad(cmd, "the layer's pixels couldn't be read"))?;
-    let filled = with_rasterizer(|r| r.fill(&pixels, (x, y), color, tolerance)).ok_or_else(|| bad(cmd, NO_RENDERER))?.map_err(|why| bad(cmd, why))?;
+    let lock = locked(s.doc()?, id);
+    let filled =
+        with_rasterizer(|r| r.fill(&pixels, (x, y), color, tolerance, lock)).ok_or_else(|| bad(cmd, NO_RENDERER))?.map_err(|why| bad(cmd, why))?;
     let Some(patch) = filled else { return Ok(json!({"changed": false})) };
     let changed = write(s, id, i64::from(patch.x), i64::from(patch.y), &patch.raster)?;
     Ok(json!({"changed": changed, "x": patch.x, "y": patch.y, "width": patch.raster.width(), "height": patch.raster.height()}))
@@ -799,6 +936,16 @@ fn get_layer(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.doc()?;
     let paint = layer_of(cmd, doc, id)?;
     let mut out = json!({"width": paint.width, "height": paint.height, "scale": paint.scale(), "tiles": paint.keys().count()});
+    // (said only when on)
+    let flags = doc.node(id).map(|n| (layer::is_locked(&n.plugin_data), layer::is_clipped(&n.plugin_data)));
+    if let (Some((lock, clip)), Some(o)) = (flags, out.as_object_mut()) {
+        if lock {
+            o.insert("lock".into(), json!(true));
+        }
+        if clip {
+            o.insert("clip".into(), json!(true));
+        }
+    }
     if boolean(p, "png").unwrap_or(false) {
         let most = f64::from(raster::MAX_SIDE);
         let at = |key: &str, default: u32| -> Result<u32> { Ok(whole(cmd, p, key, 0.0, most)?.map_or(default, |v| v as u32)) };

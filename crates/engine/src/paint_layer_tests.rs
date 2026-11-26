@@ -69,14 +69,29 @@ impl Rasterizer for Squares {
         let dab = Raster::from_rgba(side, side, px.repeat((side * side) as usize)).ok_or("too wide")?;
         let mut changed = false;
         for s in &stroke.samples {
-            changed |= out.put(s.x as i64 - i64::from(side / 2), s.y as i64 - i64::from(side / 2), &dab);
+            let (x, y) = (s.x as i64 - i64::from(side / 2), s.y as i64 - i64::from(side / 2));
+            if !stroke.lock {
+                changed |= out.put(x, y, &dab);
+                continue;
+            }
+            // a locked layer: only what is painted takes the colour, and keeps its coverage
+            for (dx, dy) in (0..side).flat_map(|dx| (0..side).map(move |dy| (dx, dy))) {
+                let (Ok(px_x), Ok(px_y)) = (u32::try_from(x + i64::from(dx)), u32::try_from(y + i64::from(dy))) else { continue };
+                let was = layer.pixel(px_x, px_y);
+                if px_x < layer.width() && px_y < layer.height() && was[3] > 0 {
+                    let one = Raster::from_rgba(1, 1, vec![px[0], px[1], px[2], was[3]]).ok_or("a pixel")?;
+                    changed |= out.put(i64::from(px_x), i64::from(px_y), &one);
+                }
+            }
         }
         Ok(changed.then_some(Patch { x: 0, y: 0, raster: out }))
     }
 
     /// Fills the whole row of the point: enough to follow a fill through the engine.
-    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Patch>, String> {
-        let px = [(color[0] * 255.0) as u8, (color[1] * 255.0) as u8, (color[2] * 255.0) as u8, (tolerance * 255.0).round() as u8];
+    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32, lock: bool) -> Result<Option<Patch>, String> {
+        // (a locked layer is told apart by the green it gets)
+        let green = if lock { 77 } else { (color[1] * 255.0) as u8 };
+        let px = [(color[0] * 255.0) as u8, green, (color[2] * 255.0) as u8, (tolerance * 255.0).round() as u8];
         let raster = Raster::from_rgba(layer.width(), 1, px.repeat(layer.width() as usize)).ok_or("too wide")?;
         Ok((layer.crop(Rect::new(0, at.1, layer.width(), 1)).as_ref() != Some(&raster)).then_some(Patch { x: 0, y: at.1, raster }))
     }
@@ -693,4 +708,205 @@ fn importing_and_removing_brushes_is_asked_of_the_app() {
     for junk in [json!({}), json!({"file": 3}), json!({"file": ""}), json!({"file": "../Inks.brushset"}), json!({"file": r"a\b.abr"})] {
         assert!(!refused(&mut s, "paint.brush.remove", junk.clone()).is_empty(), "{junk}");
     }
+}
+
+#[test]
+fn alpha_lock_is_the_layers_own_and_strokes_and_fills_follow_it() {
+    let (mut s, id) = painting();
+    set_test_rasterizer(Some(Box::new(Squares)));
+    put(&mut s, id, (10, 10), (20, 20), [0, 200, 0, 255]);
+    assert_eq!(ex(&mut s, "paint.get", json!({"id": id})).get("lock"), None, "off until it is asked for");
+    // with no `on` it goes the other way round; the selected paint layer when no id is given
+    assert_eq!(ex(&mut s, "paint.lock", json!({})), json!({"id": id, "on": true}));
+    assert_eq!(ex(&mut s, "paint.get", json!({"id": id}))["lock"], json!(true));
+    assert_eq!(ex(&mut s, "paint.lock", json!({"id": id, "on": true})), json!({"id": id, "on": true}));
+    // a stroke across the painted square and the clear layer beside it
+    ex(&mut s, "paint.stroke", json!({"id": id, "points": [[5, 20], [25, 20], [45, 20]], "color": "#ff0000", "size": 4}));
+    let now = pixels(&mut s, id);
+    assert_eq!(now.pixel(25, 20), [255, 0, 0, 255], "what was painted takes the colour");
+    assert_eq!(now.pixel(5, 20), [0; 4], "what was clear stays clear");
+    assert_eq!(now.pixel(45, 20), [0; 4]);
+    assert_eq!(now.pixel(25, 12), [0, 200, 0, 255]);
+    // a fill is told of it too
+    ex(&mut s, "paint.fill", json!({"id": id, "x": 3, "y": 100, "color": "#0000ff", "tolerance": 1}));
+    assert_eq!(pixels(&mut s, id).pixel(3, 100), [0, 77, 255, 255]);
+    // it is saved with the file, copied with the layer, and one undo step
+    let bytes = file_bytes(s.ds().unwrap()).unwrap();
+    let (loaded, _) = load_bytes(&bytes, "x.figcraft").unwrap();
+    assert!(crate::cmd::paint_layer::locked(&loaded, NodeId(id)));
+    assert_eq!(ex(&mut s, "paint.lock", json!({"id": id})), json!({"id": id, "on": false}));
+    assert!(!crate::cmd::paint_layer::locked(s.doc().unwrap(), NodeId(id)));
+    assert!(s.undo().unwrap());
+    assert!(crate::cmd::paint_layer::locked(s.doc().unwrap(), NodeId(id)));
+    // off again: the stroke paints where it goes
+    ex(&mut s, "paint.lock", json!({"id": id, "on": false}));
+    ex(&mut s, "paint.stroke", json!({"id": id, "points": [[45, 20]], "color": "#ff0000", "size": 4}));
+    assert_eq!(pixels(&mut s, id).pixel(45, 20), [255, 0, 0, 255]);
+    // junk, and layers that are not paintings
+    assert!(refused(&mut s, "paint.lock", json!({"id": id, "on": "yes"})).contains("true or false"));
+    let rect = ex(&mut s, "shape.rectangle", json!({"x": 0, "y": 0, "width": 10, "height": 10}))["id"].as_u64().unwrap();
+    assert!(refused(&mut s, "paint.lock", json!({"id": rect})).contains("isn't a paint layer"));
+    assert!(refused(&mut s, "paint.lock", json!({})).contains("select a paint layer"));
+    set_test_rasterizer(None);
+}
+
+/// The page as the renderer draws it, from 0, 0, a pixel a unit; a pixel of it.
+fn page_shot(s: &Session, w: u32, h: u32) -> impl Fn(u32, u32) -> [u8; 4] + use<> {
+    let doc = s.doc().unwrap();
+    let view = figcraft_render::View { origin: (0.0, 0.0), scale: 1.0, width: w, height: h };
+    let shot = figcraft_render::render_view(doc, s.page().unwrap(), &view, &figcraft_render::Options::default()).unwrap();
+    move |x, y| shot.pixel(x, y).map(|p| [p.red(), p.green(), p.blue(), p.alpha()]).unwrap()
+}
+
+#[test]
+fn a_painting_clipped_to_the_layer_below_shows_only_where_that_layer_does() {
+    let mut s = Session::new();
+    let disc =
+        ex(&mut s, "shape.ellipse", json!({"x": 100, "y": 100, "width": 100, "height": 100, "props": {"fill": "#0000ff"}}))["id"].as_u64().unwrap();
+    let id = ex(&mut s, "paint.create", json!({"x": 50, "y": 50, "width": 200, "height": 200}))["id"].as_u64().unwrap();
+    put(&mut s, id, (0, 0), (200, 100), [255, 0, 0, 255]);
+    // unclipped: its painted upper half covers the disc's and the page beside it
+    let at = page_shot(&s, 300, 300);
+    assert_eq!((at(60, 60), at(150, 120), at(150, 180)), ([255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255]));
+    assert_eq!(ex(&mut s, "paint.clip", json!({"id": id})), json!({"id": id, "on": true}));
+    assert_eq!(ex(&mut s, "paint.get", json!({"id": id}))["clip"], json!(true));
+    let at = page_shot(&s, 300, 300);
+    // (the page's own colour, where nothing is drawn)
+    let page = at(295, 295);
+    assert_ne!(page, [255, 0, 0, 255]);
+    assert_eq!(at(60, 60), page, "nothing of it outside the disc");
+    assert_eq!(at(150, 120), [255, 0, 0, 255], "on the disc it shows");
+    assert_eq!(at(150, 180), [0, 0, 255, 255], "the disc itself is drawn as usual");
+    assert_eq!(at(102, 102), page, "the disc's box is not its outline");
+    // a second clipped painting stacks on the same disc
+    let top = ex(&mut s, "paint.create", json!({"x": 50, "y": 50, "width": 200, "height": 200}))["id"].as_u64().unwrap();
+    put(&mut s, top, (0, 110), (200, 90), [0, 255, 0, 255]);
+    ex(&mut s, "paint.clip", json!({"id": top, "on": true}));
+    let at = page_shot(&s, 300, 300);
+    assert_eq!((at(150, 120), at(150, 180), at(60, 180)), ([255, 0, 0, 255], [0, 255, 0, 255], page));
+    // the disc moved: more of one side shows, less of the other
+    ex(&mut s, "node.set", json!({"id": disc, "props": {"x": 60.0}}));
+    let at = page_shot(&s, 300, 300);
+    assert_eq!((at(70, 120), at(190, 120)), ([255, 0, 0, 255], page));
+    // the vector exports carry what shows of it
+    let flat = crate::cmd::paint_layer::flattened(s.doc().unwrap()).unwrap();
+    let n = flat.node(NodeId(id)).unwrap();
+    let key = n.fills.iter().find_map(|f| match &f.kind {
+        figcraft_color::PaintKind::Image(i) => Some(i.image.clone()),
+        _ => None,
+    });
+    let picture = Raster::from_png(&flat.images.get(&key.unwrap()).unwrap().bytes).unwrap();
+    assert_eq!((picture.pixel(20, 70), picture.pixel(140, 70)[3]), ([255, 0, 0, 255], 0));
+    assert!(!figcraft_paint::layer::is_clipped(&n.plugin_data) && !figcraft_paint::layer::is_paint(&n.plugin_data));
+    // the disc hidden: so are the paintings clipped to it
+    ex(&mut s, "node.set", json!({"id": disc, "props": {"visible": false}}));
+    let at = page_shot(&s, 300, 300);
+    assert_eq!((at(70, 120), at(100, 180)), (page, page));
+    ex(&mut s, "node.set", json!({"id": disc, "props": {"visible": true}}));
+    // off again, in one undo step each way
+    assert_eq!(ex(&mut s, "paint.clip", json!({"id": id})), json!({"id": id, "on": false}));
+    assert_eq!(page_shot(&s, 300, 300)(240, 60), [255, 0, 0, 255]);
+    assert!(s.undo().unwrap());
+    assert_eq!(page_shot(&s, 300, 300)(240, 60), page);
+    // a clipped painting with nothing below it shows whole
+    let mut alone = Session::new();
+    let only = ex(&mut alone, "paint.create", json!({"x": 0, "y": 0, "width": 50, "height": 50}))["id"].as_u64().unwrap();
+    put(&mut alone, only, (0, 0), (50, 50), [9, 9, 9, 255]);
+    ex(&mut alone, "paint.clip", json!({"id": only, "on": true}));
+    assert_eq!(page_shot(&alone, 60, 60)(25, 25), [9, 9, 9, 255]);
+    assert!(figcraft_render::paint_layer::clip_coverage(alone.doc().unwrap(), NodeId(only)).is_none());
+}
+
+#[test]
+fn a_painting_is_made_inside_the_layer_asked_for() {
+    use figcraft_doc::paint_tiles::{Clip, clip};
+    let rect = |x0: f64, y0: f64, x1: f64, y1: f64| figcraft_geom::Rect::new(x0, y0, x1, y1);
+    let mut s = Session::new();
+    // a frame: on top of what it holds, as large as the frame, clipped by the frame as anything is
+    let frame = ex(&mut s, "node.create", json!({"type": "frame", "x": 100, "y": 50, "width": 300, "height": 200}))["id"].as_u64().unwrap();
+    let held = ex(&mut s, "shape.rectangle", json!({"parent": frame, "x": 10, "y": 10, "width": 20, "height": 20}))["id"].as_u64().unwrap();
+    ex(&mut s, "select.set", json!({"ids": [frame]}));
+    let made = ex(&mut s, "paint.inside", json!({}));
+    assert_eq!(made["made"], json!(true));
+    let p = made["id"].as_u64().unwrap();
+    {
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.node(NodeId(frame)).unwrap().children, vec![NodeId(held), NodeId(p)]);
+        assert_eq!(doc.world_bounds(NodeId(p)).unwrap(), rect(100.0, 50.0, 400.0, 250.0));
+        assert_eq!((layer(&s, p).width, layer(&s, p).height), (300, 200));
+        assert!(!figcraft_paint::layer::is_clipped(&doc.node(NodeId(p)).unwrap().plugin_data), "the frame clips it");
+        assert_eq!(s.selection(), vec![NodeId(p)]);
+    }
+    // asked again, the painting that is there is given
+    assert_eq!(ex(&mut s, "paint.inside", json!({"id": frame})), json!({"id": p, "made": false}));
+    // one undo step
+    assert!(s.undo().unwrap());
+    assert_eq!(s.doc().unwrap().node(NodeId(frame)).unwrap().children, vec![NodeId(held)]);
+    // a shape: right above it, as large as its box, clipped to it; the shape is as it was
+    let disc =
+        ex(&mut s, "shape.ellipse", json!({"x": 500, "y": 60, "width": 120, "height": 80, "props": {"fill": "#0000ff"}}))["id"].as_u64().unwrap();
+    let over = ex(&mut s, "shape.rectangle", json!({"x": 0, "y": 400, "width": 10, "height": 10}))["id"].as_u64().unwrap();
+    let before = s.doc().unwrap().node(NodeId(disc)).unwrap().clone();
+    let made = ex(&mut s, "paint.inside", json!({"id": disc}));
+    let q = made["id"].as_u64().unwrap();
+    {
+        let doc = s.doc().unwrap();
+        let page = doc.node(s.page().unwrap()).unwrap();
+        let at = |id: u64| page.children.iter().position(|c| *c == NodeId(id)).unwrap();
+        assert_eq!((at(q), at(over)), (at(disc) + 1, at(disc) + 2), "right above the disc, under what was above it");
+        assert_eq!(doc.world_bounds(NodeId(q)).unwrap(), rect(500.0, 60.0, 620.0, 140.0));
+        assert_eq!(clip(doc, doc.node(NodeId(q)).unwrap()), Clip::By(NodeId(disc)));
+        assert_eq!(doc.node(NodeId(disc)).unwrap(), &before, "the shape keeps its look");
+    }
+    assert_eq!(ex(&mut s, "paint.inside", json!({"id": disc})), json!({"id": q, "made": false}));
+    // painted all over, it shows on the disc only
+    put(&mut s, q, (0, 0), (120, 80), [255, 0, 0, 255]);
+    let at = page_shot(&s, 700, 200);
+    assert_eq!(at(560, 100), [255, 0, 0, 255]);
+    assert_eq!(at(502, 62), at(690, 190), "the page shows in the box's corner");
+    // a painting: another one above it, clipped to what is painted
+    let made = ex(&mut s, "paint.inside", json!({"id": q}));
+    let r = made["id"].as_u64().unwrap();
+    assert_ne!(r, q);
+    assert_eq!(clip(s.doc().unwrap(), s.doc().unwrap().node(NodeId(r)).unwrap()), Clip::By(NodeId(disc)), "it stacks on the same disc");
+}
+
+#[test]
+fn a_group_a_large_layer_and_an_auto_layout_take_a_painting_inside_too() {
+    use figcraft_doc::paint_tiles::{Clip, clip};
+    let rect = |x0: f64, y0: f64, x1: f64, y1: f64| figcraft_geom::Rect::new(x0, y0, x1, y1);
+    let mut s = Session::new();
+    // a group: on top of what it holds, not clipped (a group never masks)
+    let a = ex(&mut s, "shape.rectangle", json!({"x": 800, "y": 300, "width": 40, "height": 40}))["id"].as_u64().unwrap();
+    let b = ex(&mut s, "shape.rectangle", json!({"x": 900, "y": 360, "width": 40, "height": 40}))["id"].as_u64().unwrap();
+    let group = ex(&mut s, "object.group", json!({"ids": [a, b]}))["id"].as_u64().unwrap();
+    let g = ex(&mut s, "paint.inside", json!({"id": group}))["id"].as_u64().unwrap();
+    {
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.node(NodeId(group)).unwrap().children.last(), Some(&NodeId(g)));
+        assert_eq!(doc.world_bounds(NodeId(g)).unwrap(), rect(800.0, 300.0, 940.0, 400.0));
+        assert_eq!(clip(doc, doc.node(NodeId(g)).unwrap()), Clip::Whole);
+    }
+    // a layer larger than a painting can be: fewer pixels, each taking more of the page
+    let wide = ex(&mut s, "shape.rectangle", json!({"x": 0, "y": 1000, "width": 8192, "height": 2048}))["id"].as_u64().unwrap();
+    let w = ex(&mut s, "paint.inside", json!({"id": wide}))["id"].as_u64().unwrap();
+    assert_eq!((layer(&s, w).width, layer(&s, w).height, layer(&s, w).scale()), (4096, 1024, 2.0));
+    assert_eq!(s.doc().unwrap().world_bounds(NodeId(w)).unwrap(), rect(0.0, 1000.0, 8192.0, 3048.0));
+    // an auto layout doesn't flow it
+    let stack = ex(&mut s, "node.create", json!({"type": "frame", "x": 0, "y": 4000, "width": 200, "height": 100}))["id"].as_u64().unwrap();
+    ex(&mut s, "shape.rectangle", json!({"parent": stack, "x": 0, "y": 0, "width": 50, "height": 50}));
+    ex(&mut s, "node.set", json!({"id": stack, "props": {"layoutMode": "horizontal"}}));
+    let flowed = ex(&mut s, "paint.inside", json!({"id": stack}))["id"].as_u64().unwrap();
+    {
+        let doc = s.doc().unwrap();
+        let (holder, made) = (doc.node(NodeId(stack)).unwrap(), doc.node(NodeId(flowed)).unwrap());
+        assert!(holder.layout.is_some() && made.child_layout.absolute);
+        assert_eq!(doc.world_bounds(NodeId(flowed)).unwrap().origin(), doc.world_bounds(NodeId(stack)).unwrap().origin());
+    }
+    // refused: a page, nothing or several selected, junk
+    let page = s.page().unwrap().0;
+    assert!(refused(&mut s, "paint.inside", json!({"id": page})).contains("a page isn't painted inside"));
+    ex(&mut s, "select.set", json!({"ids": [a, b]}));
+    assert!(refused(&mut s, "paint.inside", json!({})).contains("select one layer"));
+    assert!(s.execute("paint.inside", &json!({"id": 999_999})).is_err());
 }

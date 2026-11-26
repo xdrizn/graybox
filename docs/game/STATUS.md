@@ -3,6 +3,47 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.6 (2026-11-26): Layers. A painting is now a layer among the others:
+  - **Alpha lock**: a button in Paint mode's pill (after the pen's), lit while on. The brush, the
+    smudge and the fill then colour only what is painted on the layer; what is clear stays
+    clear. The eraser still erases. It is the layer's own and is kept in the file.
+  - **Clipping mask**, "Clip to the layer below": the button beside it. The painting shows only
+    where the layer under it shows; that layer keeps its look; several clipped paintings stack
+    on the same layer. The Layers panel marks a clipped layer with a small arrow.
+  - **Painting inside a layer (P3)**: select a shape, a text, a frame, a group and choose
+    Paint. A painting is made inside it at once, as large as its box: on top inside a frame or a
+    group (a frame clips it by its Clip content, corners and all; a group never masks), right
+    above a shape and clipped to it. Selecting the same layer again opens the same painting. A
+    painting made this way and left without a stroke is taken away again.
+  - **In its place while it is painted**: the open painting no longer lies over everything. It
+    shows clipped by its shape or frame, behind the layers in front of it (a half clear layer
+    tints the paint as it will), under its frame's border, through its parents' opacity. What
+    the screen shows while painting is what the page shows after.
+  - **Layers panel**: a painting has the brush for its icon (it had the rectangle's).
+  - **Blend mode and opacity** were the layer's own already (Design panel).
+  - **Commands**: `paint.lock {id?, on?}`, `paint.clip {id?, on?}`, `paint.inside {id?}`; all
+    three are in the Actions palette ("Alpha lock", "Clip to the layer below", "Paint inside
+    the layer") and work on the selected layer.
+  - **Measured** (release build, this machine, Direct3D 12): the pictures of the page around the
+    open painting took 1.7 to 4.4 ms for a 360×260 box at 100% and 16.7 ms at 250% (900×650
+    device pixels). They are made when the painting opens, when something around it changes and
+    when the view comes to rest, never for a stroke. Strokes on a clipped painting: a frame
+    every 5.0 to 5.2 ms (95%: 5.4 to 9.7), painting 0.5 to 2.2 ms a frame, stored in 1.5 to
+    1.8 ms: as before.
+  - **Checked in the app** (new file, scratch `APPDATA`): Paint with a disc selected (the
+    painting appears above it in the Layers panel with the brush and the arrow, the clip button
+    lit); two wide lines drawn from outside the disc's box corner to corner show only on the
+    disc and under a half clear square in front, the same before and after leaving; a frame
+    with round corners and a thick border (the paint stays inside the corners, under the
+    border, the same open and left); alpha lock (a yellow line across the red ones coloured only
+    them); the clip switched off and on while open; 250% (the disc's edge stays sharp over the
+    paint); undo.
+  - **Tests**: engine 4 new (lock, clip through the renderer and the vector exports, `paint.inside`); UI 7 new
+    (the pill's buttons, Paint with a shape and with a frame selected, the open painting against
+    the renderer's own picture of the stored page, the pictures not made again for strokes, the
+    arithmetic); the brush engine 2 new (a locked stroke on the GPU, a locked fill).
+  - **Only the owner can check**: alpha lock and a clipped painting with his pen (pressure goes
+    the same way as before; nothing in this milestone touches the pen's input).
 - G18.5 (2026-11-26): Stabilisation. A stroke can now be **steadied**, a painted one and the
   vector pencil's alike, in two ways:
   - **Smooth**: the brush runs after the pointer, so a shaky hand draws a calm line; the more
@@ -1504,6 +1545,37 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.6 (2026-11-26), taken without the owner:
+  - **Alpha lock and the clipping mask are the layer's own** (a flag each, kept in the file),
+    not a setting of the brush: the layer stays locked or clipped until it is switched off,
+    whatever paints on it (the brush, a fill, a script).
+  - **Alpha lock, as Procreate has it**: the brush, the smudge and the fill colour only what is
+    painted; a fill clicked on a clear spot does nothing; **the eraser still erases** (ProCraft's
+    does, and a locked layer that can't be corrected is a trap).
+  - **A clipping mask is "clip to the layer below"**, Procreate's and Photoshop's: the painting
+    shows only where the layer under it does, that layer keeps its own look, and several clipped
+    paintings stack on the one layer under them all. Hiding that layer hides them; with nothing
+    under it a clipped painting shows whole. It is not upstream's mask (which hides the masking
+    shape and masks everything above it up to the next mask), and no shape is turned into a
+    frame: the Layers panel shows the shape and, above it, the painting with a small arrow.
+  - **Painting inside a layer (P3)**: with one layer selected that is not a painting, Paint mode
+    opens a painting inside it, made at that moment. A frame, group, section or component gets it
+    as its top child (a frame clips it as it clips anything, by its Clip content; **a group never
+    masks**); a shape, a text or an instance gets it right above, clipped to it. It is as large
+    as the layer's box, one pixel a page unit (fewer, larger pixels past 4096 a side). The same
+    layer selected again opens the same painting.
+  - **A painting made by entering and left without a stroke is taken away again** (the step is
+    undone): looking into Paint mode leaves no empty layers behind.
+  - **Coming from the vector pencil, the Pixel side paints inside nothing**: what is selected
+    then is the line just drawn, not a layer chosen to paint in.
+  - **While a painting is open it shows in its place**: clipped, behind what is in front of it,
+    through its parents' opacity. What waits until it is left: its own blend mode (it shows as
+    Normal), its own effects, and the layers clipped to it (hidden meanwhile). With the canvas in
+    outlines or pixel preview, or the layer hidden, it is drawn over everything as before, so it
+    can always be painted on.
+  - The two controls are **in the pill, after the pen's button**, lit while on, so the state of
+    the open layer is in sight while painting; the Layers panel marks a clipped layer with an
+    arrow and shows every painting with the brush.
 - G18.5 (2026-11-26), taken without the owner:
   - **One setting for the app**, for every brush and for the vector pencil, like the pressure
     curve; not a setting of each brush. It works on the pointer before the brush engine sees it,
@@ -1978,6 +2050,10 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.6 Layers: `crates/render/src/draw.rs` `draw_layer` (a layer clipped to the one below it is
+  drawn by `paint_layer::clipped`), and `mask_pixels` and `draw_masked` made `pub(crate)` for
+  it; `crates/ui-egui/src/panels/layers.rs` `node_icon` (a paint layer shows the brush) and the
+  row's icon (`game::paint::row_mark` draws the clipped layer's arrow before it).
 - G18.5 Stabilisation: `crates/ui-egui/src/app/commands.rs` UI request (`"paint.steady"` →
   `game::paint::steady_request`); `crates/ui-egui/src/canvas/input.rs` `send` (every pointer
   event to the tools goes through `game::paint::steady_pencil`, which gives the pencil's stroke

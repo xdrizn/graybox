@@ -163,6 +163,7 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
                 {
                     // A press that brings pressure is a pen's: the brush answers to it.
                     stroke.pen = matches!(from, From::Touch(Some(_)));
+                    stroke.lock = super::locked(app, id);
                     let touch = matches!(from, From::Touch(_));
                     // The brush starts on the pointer and follows it steadied from there.
                     let steady = Steadier::start(app.paint.steady.set.how(), [pos.x, pos.y], time_ms);

@@ -33,7 +33,7 @@ fn line(from: (f32, f32), to: (f32, f32), pressure: f32) -> Vec<Sample> {
 }
 
 fn stroke(tool: Tool, samples: Vec<Sample>) -> Stroke {
-    Stroke { brush: "Round Pen".into(), tool, color: [0.9, 0.1, 0.1], size: 14.0, opacity: 1.0, pen: false, seed: 7, samples }
+    Stroke { brush: "Round Pen".into(), tool, color: [0.9, 0.1, 0.1], size: 14.0, opacity: 1.0, pen: false, lock: false, seed: 7, samples }
 }
 
 #[test]
@@ -91,6 +91,28 @@ fn what_was_on_the_layer_stays_under_a_new_stroke() {
     layer.put(i64::from(patch.x), i64::from(patch.y), &patch.raster);
     assert_eq!(layer.pixel(2, 2), [0, 0, 255, 255]);
     assert!(layer.pixel(40, 30)[3] > 240);
+}
+
+/// Alpha lock (G18.6): a stroke on a locked layer colours what is painted and leaves the rest clear.
+#[test]
+fn a_locked_layers_stroke_paints_only_what_is_painted_already() {
+    let Some(mut painter) = painter() else { return };
+    let mut layer = Raster::new(160, 96).unwrap();
+    layer.put(60, 28, &Raster::from_rgba(40, 40, [0, 0, 255, 255].repeat(1600)).unwrap());
+    let across = line((20.0, 48.0), (140.0, 48.0), 1.0);
+    let locked = painter.stroke(&layer, &Stroke { lock: true, ..stroke(Tool::Paint, across.clone()) }).unwrap().expect("paint");
+    let mut after = layer.clone();
+    after.put(i64::from(locked.x), i64::from(locked.y), &locked.raster);
+    // on the block: the stroke's colour, as opaque as the block was
+    let on = after.pixel(80, 48);
+    assert!(on[3] > 250 && on[0] > 200 && on[2] < 60, "{on:?}");
+    // beside it: as clear as before, and the block's edge where it was
+    assert_eq!((after.pixel(40, 48), after.pixel(120, 48)), ([0; 4], [0; 4]));
+    assert_eq!(after.pixel(80, 30), [0, 0, 255, 255]);
+    // unlocked, the same stroke paints the clear layer too
+    let free = painter.stroke(&layer, &stroke(Tool::Paint, across)).unwrap().expect("paint");
+    layer.put(i64::from(free.x), i64::from(free.y), &free.raster);
+    assert!(layer.pixel(40, 48)[3] > 240, "{:?}", layer.pixel(40, 48));
 }
 
 #[test]
@@ -356,7 +378,7 @@ fn a_fill_pours_inside_a_painted_ring_and_shows_at_once() {
     let all = Rect::new(0, 0, 160, 160);
     let before = surface.read(all).unwrap();
     assert!(before.pixel(80, 80)[3] == 0 && before.pixel(80, 40)[3] > 240);
-    let rect = surface.fill((80, 80), [0.0, 0.0, 1.0], 0.1).unwrap().expect("it filled");
+    let rect = surface.fill((80, 80), [0.0, 0.0, 1.0], 0.1, false).unwrap().expect("it filled");
     // inside the square's box, and not the whole layer
     assert!(rect.x >= 20 && rect.y >= 20 && rect.right() <= 140 && rect.bottom() <= 140, "{rect:?}");
     let after = surface.read(all).unwrap();
@@ -373,6 +395,6 @@ fn a_fill_pours_inside_a_painted_ring_and_shows_at_once() {
     let (at, shown) = surface.shown(rect).unwrap();
     assert_eq!(shown, after.crop(at).unwrap().premultiplied());
     // the same fill again changes nothing; a point off the layer is no fill
-    assert_eq!(surface.fill((80, 80), [0.0, 0.0, 1.0], 0.1).unwrap(), None);
-    assert_eq!(surface.fill((500, 80), [0.0, 0.0, 1.0], 0.1).unwrap(), None);
+    assert_eq!(surface.fill((80, 80), [0.0, 0.0, 1.0], 0.1, false).unwrap(), None);
+    assert_eq!(surface.fill((500, 80), [0.0, 0.0, 1.0], 0.1, false).unwrap(), None);
 }

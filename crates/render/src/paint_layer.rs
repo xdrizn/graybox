@@ -1,4 +1,5 @@
-//! Graybox painting (G18): a paint layer draws its pixels over its box, after its fills.
+//! Graybox painting (G18): a paint layer draws its pixels over its box, after its fills. A layer
+//! clipped to the one below it (a clipping mask, G18.6) draws through that layer's alpha.
 //!
 //! The pixels are kept in tiles among the document's images ([`figcraft_paint::PaintLayer`]). A
 //! tile is decoded once and kept; the whole layer's picture is put together again only when its
@@ -7,7 +8,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use figcraft_doc::{Document, Node, NodeKind};
+use figcraft_doc::paint_tiles::Clip;
+use figcraft_doc::{Document, Node, NodeId, NodeKind};
 use figcraft_geom::Affine;
 use figcraft_paint::{PaintLayer, Raster, layer};
 use tiny_skia::{FillRule, FilterQuality, IntSize, Pattern, Pixmap, SpreadMode, Transform};
@@ -94,6 +96,89 @@ pub fn picture(doc: &Document, src: &Node) -> Option<(PaintLayer, Arc<Pixmap>)> 
         c.pictures.insert(key, pm.clone());
     }
     Some((paint, pm))
+}
+
+thread_local! {
+    /// The clipped layers being drawn through the layer below them now, on this thread.
+    static CLIPPING: std::cell::RefCell<Vec<NodeId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A clipped layer on [`CLIPPING`] for as long as this lives.
+struct Clipping(NodeId);
+
+impl Clipping {
+    fn enter(id: NodeId) -> Clipping {
+        CLIPPING.with(|c| c.borrow_mut().push(id));
+        Clipping(id)
+    }
+}
+
+impl Drop for Clipping {
+    fn drop(&mut self) {
+        CLIPPING.with(|c| {
+            let mut c = c.borrow_mut();
+            if let Some(at) = c.iter().rposition(|id| *id == self.0) {
+                c.remove(at);
+            }
+        });
+    }
+}
+
+/// Draws layer `n` through the layer below it when it is clipped to it ([`figcraft_doc::paint_tiles::clip`]):
+/// it shows only where that layer does, as much as that layer does. True when that was done (or
+/// the layer below is hidden, and so is `n`); false for any other layer, drawn as usual.
+pub(crate) fn clipped(ctx: &Ctx, pix: &mut Pixmap, n: &Node, parent_xf: Affine, depth: usize) -> bool {
+    if n.plugin_data.is_empty() || ctx.outline_mode || ctx.outlined.contains(&n.id) {
+        return false;
+    }
+    let by = match figcraft_doc::paint_tiles::clip(ctx.doc, n) {
+        Clip::Whole => return false,
+        Clip::Hidden => return true,
+        Clip::By(id) => id,
+    };
+    // (the layer itself, drawn as the masked content)
+    if CLIPPING.with(|c| c.borrow().contains(&n.id)) {
+        return false;
+    }
+    let _held = Clipping::enter(n.id);
+    crate::draw::draw_masked(ctx, pix, by, &[n.id], parent_xf, depth);
+    true
+}
+
+/// How much of each pixel of paint layer `id` the layer below lets show, when it is clipped to
+/// it: that layer's alpha in the painting's own pixels, rows top to bottom. None for a layer that
+/// isn't clipped to anything.
+pub fn clip_coverage(doc: &Document, id: NodeId) -> Option<Vec<u8>> {
+    let n = doc.node(id)?;
+    let paint = PaintLayer::load(&n.plugin_data)?;
+    let by = match figcraft_doc::paint_tiles::clip(doc, n) {
+        Clip::Whole => return None,
+        Clip::Hidden => return Some(vec![0; paint.width as usize * paint.height as usize]),
+        Clip::By(by) => doc.node(by)?,
+    };
+    // the parent's space to the painting's pixels
+    let to_pixels = n.transform * Affine::scale(paint.scale());
+    if to_pixels.determinant().abs() <= 1e-12 {
+        return None;
+    }
+    let xf = to_pixels.inverse();
+    let bounds = crate::draw::Bounds::default();
+    let ctx = Ctx {
+        doc,
+        scale: xf.determinant().abs().sqrt(),
+        outline_mode: false,
+        outline: crate::Outline::default(),
+        outlined: &[],
+        skip: &[],
+        lod: false,
+        preview: false,
+        magnified_image_pixels: false,
+        under: None,
+        time: 0.0,
+        bounds: &bounds,
+    };
+    let mask = crate::draw::mask_pixels(&ctx, by, (paint.width, paint.height), xf, crate::draw::layer_depth())?;
+    Some(mask.pixels().iter().map(|p| p.alpha()).collect())
 }
 
 /// Draws paint layer `n` inside `path`: its fills as usual, then its painting from its top left at

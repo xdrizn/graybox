@@ -83,8 +83,17 @@ fn make() -> Result<Gpu, String> {
         gpu.prepare_canvases();
         let brush = brushes().into_iter().find(|b| b.name == DEFAULT_BRUSH)?;
         let mut surface = Surface::new(&gpu, &Raster::new(64, 64)?).ok()?;
-        let stroke =
-            Stroke { brush: String::new(), tool: Tool::Paint, color: [0.0; 3], size: 8.0, opacity: 1.0, pen: false, seed: 1, samples: Vec::new() };
+        let stroke = Stroke {
+            brush: String::new(),
+            tool: Tool::Paint,
+            color: [0.0; 3],
+            size: 8.0,
+            opacity: 1.0,
+            pen: false,
+            lock: false,
+            seed: 1,
+            samples: Vec::new(),
+        };
         let mut live = surface.begin(&brush, &stroke);
         let at = |x: f32, time_ms: f64| Sample { x, y: 32.0, pressure: 1.0, tilt: 0.0, azimuth: 0.0, time_ms };
         surface.add(&mut live, &[at(16.0, 0.0), at(48.0, 40.0)]);
@@ -219,8 +228,8 @@ impl Rasterizer for Painter {
         Ok(Some(Patch { x: rect.x, y: rect.y, raster }))
     }
 
-    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Patch>, String> {
-        Ok(fill::pour(layer, at, color, tolerance))
+    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32, lock: bool) -> Result<Option<Patch>, String> {
+        Ok(fill::pour(layer, at, color, tolerance, lock))
     }
 
     fn brushes(&self) -> Vec<String> {
@@ -317,10 +326,11 @@ impl Surface {
     /// Makes the pixels at `at` those of `pixels` (the document changed under the surface: an
     /// undo, a redo, another stroke stored by someone else).
     /// Pours `color` into the area joined to the pixel at `at` ([`fill::pour`]): the box it
-    /// changed, none when it changed nothing. Not under an open stroke.
-    pub fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Rect>, String> {
+    /// changed, none when it changed nothing. With `lock` the layer's transparency stays as it is.
+    /// Not under an open stroke.
+    pub fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32, lock: bool) -> Result<Option<Rect>, String> {
         let layer = self.read(Rect::new(0, 0, self.width, self.height))?;
-        let Some(patch) = fill::pour(&layer, at, color, tolerance) else { return Ok(None) };
+        let Some(patch) = fill::pour(&layer, at, color, tolerance, lock) else { return Ok(None) };
         let rect = Rect::new(patch.x, patch.y, patch.raster.width(), patch.raster.height());
         self.upload(rect, &patch.raster)?;
         Ok(Some(rect))
@@ -346,7 +356,7 @@ impl Surface {
             Tool::Smudge => StrokeTool::Smudge,
         };
         let unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
-        let mut style = StrokeStyle::for_brush(brush, tool, stroke.color.map(unit), brush.opacity(unit(stroke.opacity)), false);
+        let mut style = StrokeStyle::for_brush(brush, tool, stroke.color.map(unit), brush.opacity(unit(stroke.opacity)), stroke.lock);
         self.canvas.use_sources(&self.gpu, &mut style, brush);
         let size = if stroke.size.is_finite() { stroke.size.clamp(0.5, figcraft_paint::stroke::MAX_SIZE) } else { 1.0 };
         let pointer = if stroke.pen { Pointer::Stylus } else { Pointer::Mouse };

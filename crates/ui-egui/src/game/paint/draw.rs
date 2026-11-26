@@ -1,5 +1,5 @@
 //! Paint mode on the canvas: the open layer's picture, live (only the part a frame changed is read
-//! back and uploaded); its edge; the brush under the pointer; strokes still waiting for the
+//! back and uploaded) and in its place among the other layers ([`super::inplace`]); its edge; the brush under the pointer; strokes still waiting for the
 //! renderer, as plain lines with a notice; the box of a painting being dragged out.
 
 use egui::epaint::{Mesh, Vertex};
@@ -29,7 +29,7 @@ pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
     if waits {
         painter.ctx().request_repaint_after(std::time::Duration::from_millis(50));
     }
-    match app.paint.mode {
+    let on = match app.paint.mode {
         Mode::Off => {
             super::steady::draw_pencil(app, painter);
             false
@@ -42,7 +42,14 @@ pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
             draw_edit(app, painter, id);
             true
         }
-    }
+    };
+    let open = match app.paint.mode {
+        Mode::Edit(id) => Some(id),
+        _ => None,
+    };
+    let left = app.paint.linger.as_ref().map(|(open, _)| open.id);
+    super::inplace::keep_only(app, [open, left]);
+    on
 }
 
 /// A textured quad: `q` (top left, top right, bottom right, bottom left) showing the whole texture.
@@ -80,7 +87,9 @@ fn lingering(app: &mut FigApp, painter: &egui::Painter) {
     }
     let Some(xf) = to_page(app, open.id, &open.synced) else { return };
     if let Some(tex) = &open.texture {
-        painter.add(quad(tex.id(), corners(app, xf, &open.synced), tint(app, open.id)));
+        let placed = super::inplace::under_kept(app, painter, open.id);
+        painter.add(quad(tex.id(), corners(app, xf, &open.synced), if placed { Color32::WHITE } else { tint(app, open.id) }));
+        super::inplace::over(app, painter, open.id);
     }
     app.paint.linger = Some((open, since));
     painter.ctx().request_repaint();
@@ -189,11 +198,15 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
         }
     }
     let q = corners(app, xf, &layer);
-    if let Some(tex) = app.paint.open.as_ref().and_then(|o| o.texture.as_ref()) {
-        // Drawn once the canvas's own picture has let the layer go (it would show twice).
+    if let Some(tex) = app.paint.open.as_ref().and_then(|o| o.texture.as_ref()).map(egui::TextureHandle::id) {
+        // Drawn once the canvas's own picture has let the layer go (it would show twice): what is
+        // behind it in its box, its own picture, then what hides it and what is in front. Where
+        // that can't be drawn, its picture is over everything, with the layer's opacity.
         let hidden = app.paint.hidden.id == Some(id) && app.paint.hidden.since.is_some_and(|since| app.paint.caught_up(since));
         if hidden {
-            painter.add(quad(tex.id(), q, tint(app, id)));
+            let placed = super::inplace::under(app, painter, id, &q);
+            painter.add(quad(tex, q, if placed { Color32::WHITE } else { tint(app, id) }));
+            super::inplace::over(app, painter, id);
         } else {
             ctx.request_repaint();
         }

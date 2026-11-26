@@ -24,7 +24,9 @@ use crate::FigApp;
 mod board;
 mod brushes;
 mod draw;
+mod inplace;
 mod input;
+mod layers;
 mod panel;
 mod pen;
 mod steady;
@@ -34,6 +36,7 @@ mod tests;
 pub(crate) use board::{Board, Progress, Studio};
 pub(crate) use draw::draw;
 pub(crate) use input::{input, key, off_canvas};
+pub(crate) use layers::{is_painting, row_mark};
 pub(crate) use panel::{section, toolbar};
 
 /// The inks a brush starts with, before a colour is chosen.
@@ -163,12 +166,14 @@ impl Tip {
     }
 }
 
-/// A fill asked for: the layer's pixel, the colour and how unlike that pixel the area may be.
+/// A fill asked for: the layer's pixel, the colour, how unlike that pixel the area may be, and
+/// whether the layer keeps its transparency (its alpha lock).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pour {
     pub(crate) at: (u32, u32),
     pub(crate) color: [f32; 3],
     pub(crate) tolerance: f32,
+    pub(crate) lock: bool,
 }
 
 /// What waits for the renderer: drawn or asked for before it was ready.
@@ -280,6 +285,11 @@ pub struct Editor {
     pub(crate) pen: pen::Pen,
     /// How strokes are steadied (smoothing, the pulled string).
     pub(crate) steady: steady::Steadying,
+    /// The painting made as Paint mode was entered with another layer selected, and the document
+    /// it was made in: left as it was made, it is taken away again.
+    pub(crate) born: Option<(NodeId, usize)>,
+    /// The open layer's place on the page: what is drawn under and over its live picture.
+    pub(crate) place: inplace::Place,
 }
 
 impl Default for Editor {
@@ -313,6 +323,8 @@ impl Default for Editor {
             picker: brushes::Picker::default(),
             pen: pen::Pen::default(),
             steady: steady::Steadying::default(),
+            born: None,
+            place: inplace::Place::default(),
         }
     }
 }
@@ -348,6 +360,7 @@ impl Editor {
             size: tip.size.clamp(1.0, MAX_BRUSH),
             opacity: tip.opacity.clamp(0.0, 1.0),
             pen: false,
+            lock: false,
             seed: self.seed,
             samples: Vec::new(),
         })
@@ -355,7 +368,7 @@ impl Editor {
 
     /// The fill a click at the layer's pixel `at` asks for now.
     pub(crate) fn new_pour(&self, at: (u32, u32)) -> Pour {
-        Pour { at, color: self.color.map(|c| f32::from(c) / 255.0), tolerance: self.tolerance.clamp(0.0, 1.0) }
+        Pour { at, color: self.color.map(|c| f32::from(c) / 255.0), tolerance: self.tolerance.clamp(0.0, 1.0), lock: false }
     }
 
     /// The layer the canvas's own picture leaves out now: the one open, once its picture can be
@@ -458,6 +471,11 @@ pub(crate) fn kind_label(doc: &Document, sel: &[NodeId], mixed: &str) -> Option<
     })
 }
 
+/// Whether paint layer `id` keeps its transparency (its alpha lock is on).
+pub(crate) fn locked(app: &FigApp, id: NodeId) -> bool {
+    app.session.doc().is_ok_and(|d| figcraft_engine::cmd::paint_layer::locked(d, id))
+}
+
 /// The description of paint layer `id` as the document has it.
 pub(crate) fn layer_of(app: &FigApp, id: NodeId) -> Option<PaintLayer> {
     app.session.doc().ok().and_then(|d| d.node(id)).and_then(|n| PaintLayer::load(&n.plugin_data))
@@ -537,14 +555,32 @@ pub(crate) fn enter(app: &mut FigApp, id: NodeId) {
     }
 }
 
-/// Paint mode on with nothing to paint yet (the selected paint layer, when there is one).
+/// Paint mode on with nothing to paint yet: the selected paint layer when there is one; a
+/// painting inside the selected layer when it is of another kind (P3); else a painting to make.
 pub(crate) fn enter_new(app: &mut FigApp) {
+    enter_with(app, true);
+}
+
+/// [`enter_new`]; with `inside` off a selected layer that is not a painting is left alone.
+fn enter_with(app: &mut FigApp, inside: bool) {
     if let [id] = app.session.selection().as_slice()
         && is_paint_layer(app, *id)
     {
         let id = *id;
         enter(app, id);
         if app.paint.mode == Mode::Edit(id) {
+            return;
+        }
+    }
+    if inside
+        && !crate::game::pixel::active(app)
+        && let Some((id, made)) = layers::inside_selected(app)
+    {
+        enter(app, id);
+        if app.paint.mode == Mode::Edit(id) {
+            if made {
+                layers::born(app, id);
+            }
             return;
         }
     }
@@ -576,11 +612,13 @@ pub(crate) fn enter_from_switcher(app: &mut FigApp) {
 pub(crate) fn pixel(app: &mut FigApp) {
     app.paint.kind = Kind::Pixel;
     app.ui.right_tab = crate::RightTab::Design;
-    // A path or a line being drawn with a design tool ends as Esc ends it.
-    if app.session.tool.tool != figcraft_engine::ToolId::Move {
+    // A path or a line being drawn with a design tool ends as Esc ends it. Coming from the
+    // pencil, what is selected is what it just drew: that is not painted inside.
+    let drew = app.session.tool.tool != figcraft_engine::ToolId::Move;
+    if drew {
         app.run("tool.set", serde_json::json!({"tool": "move"}));
     }
-    enter_new(app);
+    enter_with(app, !drew);
 }
 
 /// Draw vector strokes with the pencil.
@@ -611,6 +649,7 @@ fn close(app: &mut FigApp) {
     if let Some(open) = app.paint.open.take() {
         app.paint.linger = open.texture.is_some().then(|| (open, Instant::now()));
     }
+    layers::drop_untouched(app);
 }
 
 /// Paint mode off (back to Design). A stroke being drawn ends as it is; strokes still waiting for
@@ -711,7 +750,7 @@ pub(crate) fn pick(app: &mut FigApp, pos: Pos2) {
 /// Pours the colour into layer `id` from its pixel `at`: one undo step. Before the renderer is
 /// ready it is kept, and done in its turn once it is.
 pub(crate) fn pour(app: &mut FigApp, id: NodeId, at: (u32, u32)) {
-    let job = app.paint.new_pour(at);
+    let job = Pour { lock: locked(app, id), ..app.paint.new_pour(at) };
     if !app.paint.waiting.is_empty() {
         app.paint.waiting.push((id, Job::Fill(job)));
         return;
@@ -726,7 +765,7 @@ pub(crate) fn pour(app: &mut FigApp, id: NodeId, at: (u32, u32)) {
 
 fn run_pour(app: &mut FigApp, open: &mut Open, job: Pour) {
     let started = Instant::now();
-    match open.board.fill(job.at, job.color, job.tolerance) {
+    match open.board.fill(job.at, job.color, job.tolerance, job.lock) {
         Ok(Some(rect)) => {
             let filled = started.elapsed().as_secs_f32() * 1000.0;
             commit(app, open, rect);
@@ -923,7 +962,9 @@ pub(crate) fn commit(app: &mut FigApp, open: &mut Open, rect: Rect) -> bool {
             let text = base64::engine::general_purpose::STANDARD.encode(pixels.rgba());
             let params = serde_json::json!({"id": id.0, "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height, "pixels": text});
             let written = ms(started);
+            let before = inplace::doc_of(app);
             let done = app.run("paint.put", params).is_some();
+            inplace::kept(app, id, before);
             app.paint.stats.stored = [read, written - read, ms(started) - written];
             done
         }

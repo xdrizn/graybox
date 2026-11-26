@@ -167,6 +167,14 @@ undoable) and `paint.brush {brush, size, opacity, color, eraser}` (what the next
 mode are painted with; not undoable; it is how a script or the control channel sets the brush
 until G18.2 gives it a UI).
 
+Added in G18.6: `paint.lock {id?, on?}` (the layer's alpha lock) and `paint.clip {id?, on?}` (its
+clipping mask: it shows only where the layer below it does); both take the selected paint layer
+when no `id` is given, toggle when no `on` is given, answer `{id, on}` and are one undo step.
+`paint.inside {id?}` gives the painting inside a layer (the selected one when no `id` is given),
+making it when there is none yet: `{id, made}`. `paint.create` takes `index` (its place among its
+parent's layers); `paint.get` says `lock: true` and `clip: true` when they are on. All are in the
+junk-parameter sweep.
+
 Added in G18.5: `paint.steady {mode?, amount?, length?}` (how strokes are steadied: `off`,
 `smooth` with an amount of 0.01 to 1, or `string` with a length of 2 to 200 screen points; asks
 the app, not undoable).
@@ -246,6 +254,56 @@ and sets brush, size and opacity on the tool in hand.
 - **The pill** (`panel.rs`): tools, colour, the options' room (`OPTIONS_W`: brush button, size,
   opacity; the fill's tolerance; the eyedropper's hint), the layer's size, Done. Its width is
   the same for every tool.
+
+### Layers (as built in G18.6)
+
+- **Blend mode and opacity** are the node's own, set in the Design panel as for any layer.
+- **Alpha lock** is a flag in the layer's plugin data (`graybox.paint.lock`), set with
+  `paint.lock`. Every way of painting reads it from the layer: `paint.stroke` and the editor's
+  strokes carry it as `Stroke.lock` (ProCraft's `preserve_alpha`), `paint.fill` gives it to the
+  fill (the alpha stays; a click on a clear pixel changes nothing). The eraser erases all the
+  same, as ProCraft's does.
+- **Clipping mask** is a flag too (`graybox.paint.clip`, set with `paint.clip`): the layer shows
+  only where the layer below it in its parent does. "Below" is the nearest sibling under it that
+  is not itself clipped, so clipped layers stack on one base; with nothing below, or a mask
+  below (a mask already clips what follows it), it shows whole; with its base hidden it is
+  hidden. `figcraft_doc::paint_tiles::clip` answers that for everyone. The renderer's
+  `draw_layer` asks `paint_layer::clipped`, which draws the layer through upstream's
+  `draw_masked` with the base as an alpha mask; the base is drawn as usual, in its own turn.
+  What flattens a painting (SVG, PDF) multiplies the base's alpha in (`clip_coverage`).
+- **Painting inside a layer (P3)** is `paint.inside`: a frame, group, section or component holds
+  the painting as its top child, as large as itself (a frame clips it by its own Clip content, a
+  group never does); any other layer (a shape, a text, an instance, another painting) gets a
+  painting right above it, as large as its box, with the clip flag on. Nothing is converted and
+  no mask group is made: the Layers panel shows the shape and, above it, the painting with a
+  small arrow. A layer larger than 4096 gets a painting with fewer, larger pixels. Asked again,
+  the command gives the painting that is there.
+- **In the app** (`game/paint/layers.rs`): the pill has two buttons after the pen's, "Alpha
+  lock" and "Clip to the layer below", with their state; the Layers panel shows a painting with
+  the brush and marks a clipped layer with an arrow. Entering Paint mode with one layer selected
+  that is not a painting paints inside it (`paint.inside`); a painting made that way and left
+  without a stroke is taken away again (the step is undone). The Pixel side of the switch
+  reached from the vector pencil paints inside nothing (what is selected is what was drawn).
+- **The open layer in its place** (`game/paint/inplace.rs`). The live picture is still a quad
+  drawn over the canvas, but two pictures of the page around it are drawn with it, one under and
+  one over, so it shows clipped, behind what is in front and through its parents' opacity, as the
+  page will show it once the stroke is stored. They come from the document's own renderer: the
+  layer's box on screen is drawn three times, with the layer empty (N), all black (B) and all
+  white (W). With ordinary blending the screen is linear in the layer's colour: W − B is how much
+  of the layer reaches the screen (T), B is what is in front of it or shows instead of it, and
+  N − B what shows through it. The picture over is B with the alpha 1 − T; the picture under is
+  (N − B) / T, opaque. Under, live, over, three plain quads, give N where nothing is painted and
+  the stored page where something is (a test compares the two through the renderer).
+  - Made when the layer opens, when the document changes around the layer (never for a stroke
+    stored on the layer itself: `inplace::kept`), and 120 ms after the view stops moving; not
+    under a stroke. Meanwhile the ones there are drawn where they belong on the page, stretched.
+    They cover the layer's box on screen and 160 points beyond the canvas's edge.
+  - Not made, and the layer drawn over everything as before, when the canvas shows outlines,
+    whole pixels (pixel preview) or a soft proof, or when the layer or a layer it is in is hidden
+    (it can still be painted on).
+  - Limits: while open, the layer blends as Normal and shows without its own effects; layers
+    clipped to it are hidden until it is left (their mask is its live picture); a blend mode on a
+    layer in front of it is approximated where it overlaps the paint.
 
 ### Stabilisation (as built in G18.5)
 
@@ -338,9 +396,8 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   clipboard between files, library publishing and the unused-image sweep count the tiles
   (`figcraft_doc::node_images`); resizing grows or crops, scaling is its own action.
 - Left by G18.1:
-  - **The open layer is drawn above everything** while it is open, and ignores blend, clipping and
-    what is in front of it; leaving Paint mode shows it in its place again. G18.6 (layers) draws
-    it in place.
+  - (Done in G18.6: the open layer is drawn in its place, clipped and behind what is in front of
+    it; see "Layers". Its own blend mode and effects still wait until it is left.)
   - (Done in G18.2: the live stroke no longer trails the pointer; see "Paint mode's tools".)
   - A mouse stroke's start changes from a round end to a taper at pen up (ProCraft lays the whole
     stroke again at its end, `replace_stamps`).
@@ -348,6 +405,12 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   - Enter on a selected paint layer outside Paint mode still starts upstream's vector edit (the
     double-click and the Paint button are the ways in). A layer with no fill can't be clicked on
     its clear parts from Design. The layer's name keeps the size it was made with.
+- Left by G18.6: while a layer is open it blends as Normal, shows without its own effects, and
+  the layers clipped to it are hidden (all three come back as it is left); a click in Design on a
+  clipped layer's hidden part still selects it; the Design panel has no alpha lock or clip
+  control (the pill has them while painting, the Actions palette any time); entering Paint mode
+  inside a layer says nothing about it (the Layers panel shows the new painting and its arrow);
+  the Unity export of a clipped painting is not checked.
 - Left by G18.5: the pressure is not smoothed; a smoothed stroke's last step to the pointer is
   straight; no key; the vector pencil's own fitting is G18.8's.
 - Left by G18.4: no tilt and no WinTab (see "The pen"); the pressure curve has one handle; the
@@ -360,8 +423,8 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   its width and the colour its place for every tool.)
 - (Done in G18.2: the end of a stroke lays only what it changes, `finish_changed` / `end_with`.)
 - Left by G18.2: a corner radius given to a paint layer by command still clips
-  it though neither the Design panel nor the canvas offers one; the Layers panel shows a paint layer with the
-  rectangle's icon.
+  it though neither the Design panel nor the canvas offers one. (Done in G18.6: the Layers panel
+  shows a painting with the brush.)
 
 ### Direction (as written before the spike; still holds)
 

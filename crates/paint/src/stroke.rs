@@ -55,6 +55,9 @@ pub struct Stroke {
     /// Whether the samples carry real pen pressure (a mouse's don't: the brush then draws at full
     /// pressure).
     pub pen: bool,
+    /// The layer's transparency is locked: the stroke changes the colour of what is painted and
+    /// leaves what is clear clear.
+    pub lock: bool,
     /// What the brush's random parts (jitter, scatter) start from: the same seed paints the same
     /// stroke.
     pub seed: u32,
@@ -76,10 +79,10 @@ pub trait Rasterizer: Send {
     fn stroke(&mut self, layer: &Raster, stroke: &Stroke) -> Result<Option<Patch>, String>;
 
     /// Pours `color` (RGB, 0 to 1) into the part of `layer` joined to the pixel at `at` whose
-    /// colour is within `tolerance` (0 to 1) of that pixel's, soft edges kept soft. The pixels it
-    /// changed (None when it changed none).
-    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32) -> Result<Option<Patch>, String> {
-        let _ = (layer, at, color, tolerance);
+    /// colour is within `tolerance` (0 to 1) of that pixel's, soft edges kept soft. With `lock`
+    /// the layer's transparency stays as it is. The pixels it changed (None when it changed none).
+    fn fill(&mut self, layer: &Raster, at: (u32, u32), color: [f32; 3], tolerance: f32, lock: bool) -> Result<Option<Patch>, String> {
+        let _ = (layer, at, color, tolerance, lock);
         Err("this brush renderer doesn't fill".to_string())
     }
 

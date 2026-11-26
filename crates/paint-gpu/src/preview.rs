@@ -48,6 +48,7 @@ impl Previewer {
             size: procraft_engine::preview::diameter(brush),
             opacity: 1.0,
             pen: true,
+            lock: false,
             seed: 1,
             samples: Vec::new(),
         };

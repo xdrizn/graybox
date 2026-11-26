@@ -32,6 +32,10 @@ pub fn op_icon(op: figcraft_doc::BoolOp) -> Icon {
 
 pub fn node_icon(doc: &Document, id: NodeId) -> Icon {
     let Some(n) = doc.node(id) else { return Icon::Rectangle };
+    // Graybox: a paint layer shows the brush (G18.6).
+    if crate::game::paint::is_painting(n) {
+        return Icon::PaintBrush;
+    }
     // An operand combining by an operation other than its group's shows that operation.
     if let Some(op) = figcraft_engine::booleans::distinct_op(doc, id) {
         return op_icon(op);
@@ -1101,6 +1105,8 @@ fn layers(app: &mut FigApp, ui: &mut Ui) {
             let shown = n.visible && !row.dimmed;
             let icon_col = row_color(&t, is_comp || icon == Icon::Slot, shown, t.icon, t.text_tertiary);
             icons::paint(ui.painter(), Rect::from_center_size(pos2(x0 + 22.0, r.center().y), vec2(14.0, 14.0)), icon, icon_col);
+            // Graybox: a layer clipped to the one below it is marked with a small arrow (G18.6).
+            crate::game::paint::row_mark(ui.painter(), &doc, n, Rect::from_center_size(pos2(x0 + 22.0, r.center().y), vec2(14.0, 14.0)), icon_col);
             let name_x = x0 + 36.0;
             if app.ui.rename.is_some_and(|rn| rn.id == row.id) {
                 if let Some(new) = rename_field(app, ui, row.id, row.depth, &n.name, r) {

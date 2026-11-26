@@ -7,10 +7,49 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::Node;
+use crate::{Document, Node, NodeId};
 
 /// The plugin data key of a paint layer's description (as `figcraft_paint::layer::KEY`).
 pub const KEY: &str = "graybox.paint";
+/// The plugin data key of a clipping mask (as `figcraft_paint::layer::CLIP_KEY`): a layer with it
+/// shows only where the layer below it does.
+pub const CLIP_KEY: &str = "graybox.paint.clip";
+
+/// What a layer clipped to the one below it (G18.6) shows through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clip {
+    /// It isn't clipped, or nothing is below it: it shows whole.
+    Whole,
+    /// The layer below it is hidden: so is it.
+    Hidden,
+    /// It shows where this layer does. That layer is drawn as usual.
+    By(NodeId),
+}
+
+/// What layer `n` shows through: the nearest layer below it in its parent that is not itself a
+/// clipped one (clipped layers stack on the one layer below them all).
+pub fn clip(doc: &Document, n: &Node) -> Clip {
+    if !n.plugin_data.contains_key(CLIP_KEY) {
+        return Clip::Whole;
+    }
+    let Some(parent) = n.parent.and_then(|p| doc.node(p)) else { return Clip::Whole };
+    let mut below = None;
+    for id in parent.paint_order() {
+        if id == n.id {
+            break;
+        }
+        if let Some(k) = doc.node(id).filter(|k| !k.plugin_data.contains_key(CLIP_KEY)) {
+            below = Some(k);
+        }
+    }
+    match below {
+        // (a mask already clips what follows it)
+        None => Clip::Whole,
+        Some(b) if b.is_mask => Clip::Whole,
+        Some(b) if !b.visible => Clip::Hidden,
+        Some(b) => Clip::By(b.id),
+    }
+}
 
 #[derive(serde::Deserialize)]
 struct Tiles {
