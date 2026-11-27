@@ -27,6 +27,9 @@ pub use select::{selection, selection_key};
 // (G18.8: the vector pencil)
 #[path = "paint_pencil.rs"]
 pub mod pencil;
+// (G18.10: the pencil drawing inside a layer)
+#[path = "paint_inside.rs"]
+pub mod inside;
 
 /// The size a paint layer is made with when none is given.
 const DEFAULT_SIDE: u32 = 1024;
@@ -114,7 +117,7 @@ fn own_specs() -> Vec<CommandSpec> {
         spec!(
             "paint.clip",
             "Clip to the layer below",
-            "{id? (a paint layer; default the selected one), on? (default: the other way round)}  a clipping mask: the painting shows only where the layer below it does, as much as that layer does; that layer is drawn as usual, and several clipped paintings stack on it → {id, on}",
+            "{id? (a layer; default the selected painting, or the one layer selected), on? (default: the other way round)}  a clipping mask: the layer (a painting, a line the pencil drew inside a shape, or any other) shows only where the layer below it does, as much as that layer does; that layer is drawn as usual, and several clipped layers stack on it → {id, on}",
             true,
             clip
         ),
@@ -241,12 +244,20 @@ fn let_go(doc: &mut Document, were: BTreeSet<String>) {
 }
 
 /// `doc` with every painting as one picture filling its layer, for what draws layers without the
-/// renderer (SVG, PDF and the other vector exports know image fills, not paint tiles). None when
-/// the document has nothing painted.
+/// renderer (SVG, PDF and the other vector exports know image fills, not paint tiles), and every
+/// other layer clipped to the one below it (a line drawn inside a shape, G18.10) in a group with
+/// that layer as its mask. None when the document has nothing painted and nothing clipped.
 pub fn flattened(doc: &Document) -> Option<Document> {
+    flattened_for(doc, &[]).map(|(flat, _)| flat)
+}
+
+/// [`flattened`] for an export of the layers `ids`, and those layers in it: a clipped layer among
+/// them is exported as its group (with its mask).
+pub fn flattened_for(doc: &Document, ids: &[NodeId]) -> Option<(Document, Vec<NodeId>)> {
     let painted: Vec<(NodeId, PaintLayer)> =
         doc.nodes().filter_map(|n| PaintLayer::load(&n.plugin_data).filter(|l| !l.is_clear()).map(|l| (n.id, l))).collect();
-    if painted.is_empty() {
+    let clipped = inside::any(doc);
+    if painted.is_empty() && !clipped {
         return None;
     }
     let mut flat = doc.clone();
@@ -267,7 +278,8 @@ pub fn flattened(doc: &Document) -> Option<Document> {
         n.plugin_data.remove(layer::LOCK_KEY);
         n.plugin_data.remove(figcraft_paint::select::KEY);
     }
-    Some(flat)
+    let ids = if clipped { inside::grouped(doc, &mut flat, ids) } else { ids.to_vec() };
+    Some((flat, ids))
 }
 
 /// Adds the pictures layer `n`'s painting is kept in to `images` (what a copy takes to another file).
@@ -950,15 +962,27 @@ pub fn locked(doc: &Document, id: NodeId) -> bool {
 
 /// Sets, or turns the other way round, the flag of a paint layer kept under `key`.
 fn flag(s: &mut Session, p: &Value, cmd: &str, key: &str) -> Result<Value> {
+    // (any layer can be clipped to the one below it; only a painting has transparency to lock)
+    let any = key == layer::CLIP_KEY;
     let id = match opt_id(cmd, p, "id")? {
         Some(id) => id,
         None => {
             let doc = s.doc()?;
-            let chosen = s.selection().into_iter().find(|id| is_paint(doc, *id));
-            chosen.ok_or_else(|| bad(cmd, "select a paint layer, or give its `id`"))?
+            let selected = s.selection();
+            let chosen = selected.iter().copied().find(|id| is_paint(doc, *id)).or(match selected.as_slice() {
+                [one] if any => Some(*one),
+                _ => None,
+            });
+            chosen.ok_or_else(|| bad(cmd, if any { "select a layer, or give its `id`" } else { "select a paint layer, or give its `id`" }))?
         }
     };
-    layer_of(cmd, s.doc()?, id)?;
+    if any {
+        if s.doc()?.get(id)?.is_page() {
+            return Err(bad(cmd, "a page has no layer below it"));
+        }
+    } else {
+        layer_of(cmd, s.doc()?, id)?;
+    }
     let was = s.doc()?.node(id).is_some_and(|n| n.plugin_data.contains_key(key));
     let on = match get(p, "on") {
         None | Some(Value::Null) => !was,

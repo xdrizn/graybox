@@ -136,10 +136,13 @@ fn the_line_follows_the_hand_as_closely_on_screen_at_every_zoom() {
 #[test]
 fn the_pencil_takes_its_size_colour_and_opacity_from_paint_pencil() {
     let mut s = Session::new();
-    assert_eq!(ex(&mut s, "paint.pencil", json!({})), json!({"size": 2.0, "color": null, "opacity": 1.0, "close": true, "taper": false}));
+    assert_eq!(
+        ex(&mut s, "paint.pencil", json!({})),
+        json!({"size": 2.0, "color": null, "opacity": 1.0, "close": true, "taper": false, "inside": null})
+    );
     assert!(crate::cmd::paint_layer::pencil::settings(&s).is_none(), "asking sets nothing");
     let said = ex(&mut s, "paint.pencil", json!({"size": 12, "color": "#3366CC", "opacity": 0.5}));
-    assert_eq!(said, json!({"size": 12.0, "color": "#3366CC", "opacity": 0.5, "close": true, "taper": false}));
+    assert_eq!(said, json!({"size": 12.0, "color": "#3366CC", "opacity": 0.5, "close": true, "taper": false, "inside": null}));
     let id = draw(&mut s, 1.0, &along(wave, 3.0, 0.0)).unwrap();
     let n = node(&s, id);
     assert_eq!(n.stroke.weight, 12.0);

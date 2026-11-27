@@ -1976,7 +1976,7 @@ fn paint_mode_entered_with_a_shape_selected_paints_inside_it() {
 }
 
 #[test]
-fn a_frame_gets_its_painting_inside_and_the_pencils_switch_paints_inside_nothing() {
+fn a_frame_gets_its_painting_inside_and_the_pencil_draws_inside_it_too() {
     let mut s = Session::new();
     let frame =
         NodeId(s.execute("node.create", &json!({"type": "frame", "x": 0, "y": 0, "width": 120, "height": 90})).unwrap()["id"].as_u64().unwrap());
@@ -1992,12 +1992,32 @@ fn a_frame_gets_its_painting_inside_and_the_pencils_switch_paints_inside_nothing
     }
     let (a, b) = (at(&u, 10.0, 30.0), at(&u, 70.0, 30.0));
     stroke(&mut u, a, b);
-    // The Vector side and back with the switch: what the pencil drew is selected, and is not
-    // painted inside.
+    // The Vector side with the switch: the frame is selected again, and the pencil draws inside
+    // it too (G18.10).
+    use figcraft_engine::cmd::paint_layer::inside;
     let vector = button(&mut u, panel::KIND_VECTOR);
     click(&mut u, vector);
+    frames(&mut u, 2);
+    assert_eq!((u.app.session.selection(), inside::target(&u.app.session)), (vec![frame], Some(frame)));
+    let (a, b) = (at(&u, 20.0, 60.0), at(&u, 80.0, 70.0));
+    stroke(&mut u, a, b);
+    let line = u.app.session.doc().unwrap().node(frame).unwrap().children.last().copied().unwrap();
+    assert_ne!(line, id, "the line is on top of what the frame holds");
+    // And back: the brushes paint inside the frame again, over the line.
+    let pixel = button(&mut u, panel::KIND_PIXEL);
+    click(&mut u, pixel);
+    frames(&mut u, 2);
+    let Mode::Edit(over) = u.app.paint.mode else { panic!("a painting is open: {:?}", u.app.paint.mode) };
+    assert_eq!(u.app.session.doc().unwrap().node(over).unwrap().parent, Some(frame));
+    // With nothing to draw inside, what the pencil drew is selected, and is not painted inside.
+    let vector = button(&mut u, panel::KIND_VECTOR);
+    click(&mut u, vector);
+    u.app.run("select.set", json!({"ids": []}));
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), None);
     let (a, b) = (at(&u, 200.0, 200.0), at(&u, 260.0, 230.0));
     stroke(&mut u, a, b);
+    assert_eq!(u.app.session.selection().len(), 1, "the line it drew");
     let layers_before = u.app.session.doc().unwrap().nodes().count();
     let pixel = button(&mut u, panel::KIND_PIXEL);
     click(&mut u, pixel);

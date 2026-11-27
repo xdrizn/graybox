@@ -363,8 +363,9 @@ pub fn export_file(doc: &Document, ids: &[NodeId], setting: &ExportSetting, scal
         return Err(nothing());
     }
     // Graybox: a painting goes into SVG, PDF and the other vector formats as a picture (G18).
-    let flat = if setting.format.is_vector() { crate::cmd::paint_layer::flattened(doc) } else { None };
-    let doc = flat.as_ref().unwrap_or(doc);
+    // A layer clipped to the one below it (a line drawn inside a shape) goes in a group, masked (G18.10).
+    let flat = if setting.format.is_vector() { crate::cmd::paint_layer::flattened_for(doc, ids) } else { None };
+    let (doc, ids) = flat.as_ref().map_or((doc, ids), |(flat, ids)| (flat, ids.as_slice()));
     let drawn = drawn_layers(doc, ids, setting);
     if setting.format.is_vector() {
         figcraft_render::check_export_depth(doc, &drawn).map_err(|e| EngineError::Other(e.to_string()))?;

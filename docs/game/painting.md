@@ -28,6 +28,9 @@ Graybox pinta com pincéis direto no canvas, ao lado dos frames e da UI de jogo.
 - **Lápis vetorial**: no lado **Vector** do seletor Pixel / Vector. Poucas curvas limpas, cantos
   mantidos, largura pela pressão da caneta, com tamanho, cor e opacidade próprios. Para continuar
   uma linha já feita, use a ferramenta Pen.
+- **Desenhar em vetor dentro de uma forma**: selecione a forma (retângulo, elipse, texto, imagem,
+  frame ou grupo) e escolha **Vector**. A barra mostra "Inside (nome)" e cada linha nasce dentro
+  dela, aparecendo só onde a forma aparece. O **✕** da etiqueta (ou selecionar outra coisa) para.
 - **Navegador**: a versão web abre o arquivo e mostra as pinturas, mas não pinta (só no app de
   desktop).
 - **Janela estreita**: quando a barra não cabe numa linha, ela vira duas (opções em cima,
@@ -207,6 +210,35 @@ that the Design panel edits, points included.
 The pencil always starts a new line. **To continue a line that is already there, use the Pen
 tool**: it adds to a path's open end.
 
+### Drawing inside a shape
+
+Select a rectangle, an ellipse, a text, a picture, a frame or a group, then choose **Vector** (or
+take the Pencil up). A tag over the Pixel / Vector switch says **Inside (the layer's name)**, and
+every line drawn from then on is born inside that layer:
+
+- **On a shape, a text or a picture**: the line is a layer right above it, **clipped to it**: it
+  shows only where the shape shows, while it is drawn and after. The Layers panel marks it with
+  the same small arrow as a clipped painting.
+- **In a frame or a group**: the line is the top layer among what it holds. A frame clips it; a
+  group does not.
+
+The shape stays selected, so the next line goes inside it too. It stops when you click the tag's
+**✕**, select something else (another layer starts drawing inside *that* one; nothing selected
+draws on the page again) or put the pencil down. A line the pencil has just drawn is not taken for
+a shape to draw in; to draw inside a closed shape made with the pencil, select it again.
+
+The lines stay ordinary vector layers: stroke, colour, points and width are edited as always. They
+go with the shape when it is moved, turned, put in a frame or grouped, and they are kept in the
+file and in PNG, SVG and PDF exports. **Clip to the layer below** (Painting's button, and the
+command `paint.clip`) releases a line so it shows whole, or clips it again.
+
+Pixel and Vector share the layer: with a shape selected, the Pixel side paints inside it and the
+Vector side draws inside it, and switching between the two keeps the shape.
+
+What to know: a shape with no fill shows the lines only on its outline (the shape's own paint is
+what lets them show, as for a clipped painting); duplicating, deleting or reordering the shape does
+not take its lines along (select both, or group them).
+
 ## What is remembered
 
 Between runs of the app: each tool's brush, size and opacity, the recent brushes, the pressure
@@ -226,8 +258,11 @@ Not remembered: the colour, the tolerances, the feather radius and the tool in h
 - A translucent pencil line looks darker where it crosses itself *while it is drawn*; once the pen
   is lifted it is even.
 - The vector pencil turns a hairpin tighter than about 3 pixels into a corner.
-- A moved shape takes its clipped painting along; a duplicated, deleted or reordered one does not
-  (see "Moving a painted shape").
+- A moved shape takes its clipped painting and the lines drawn inside it along; a duplicated,
+  deleted or reordered one does not (see "Moving a painted shape").
+- In an SVG or a PDF, the lines drawn inside a shape are put in a group with a copy of the shape as
+  their mask (that is how those formats say "show only here"). A `.fig` export keeps the lines but
+  not their clipping.
 - The Unity export crops a stroked line to its layer's box, so a wide line loses half its width at
   the box's edges (true of any stroked line, the Pen's too).
 - The colour picker opens beside the Design panel, as everywhere in Graybox, and covers the right

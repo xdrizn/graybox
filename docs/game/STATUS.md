@@ -3,6 +3,33 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.10 (2026-11-27): drawing in vector inside a shape. The owner found it after installing
+  G18.9: "nao funciona desenhar em vetor dentro de uma forma?". His P3 asked for drawing inside
+  shapes with the mask applied "in vector or pixel", and G18.6 built the Pixel half only (the
+  pencil's line went into the frame under its first point, or the page, whatever was selected).
+  A gap in the delivery, closed here.
+  - **What he does**: selects a rectangle, an ellipse, a text, a picture, a frame or a group and
+    chooses Vector. A tag over the Pixel / Vector switch says "Inside (name)"; every line is born
+    inside that layer and shows only where it does, while it is drawn and after. The layer
+    stays selected, so the next lines go inside it too, until he selects something else (which
+    becomes the layer drawn in), clicks the tag's ✕, or puts the pencil down.
+  - **The lines are ordinary vector layers** (stroke, points, width profile), right above the
+    shape, marked in the Layers panel with the arrow a clipped painting has. They go with the
+    shape when it moves (G18.9's rule), are kept in the file, and show clipped in PNG, SVG,
+    PDF, Prototype, Play and Unity's sprites. An exported picture of the shape with its lines
+    is as large as the shape (the hidden ends of the lines take no room). In a frame or a group the line is its top layer
+    (a frame clips, a group does not), as `paint.inside` does for a painting.
+  - **Pixel and Vector share the layer.** Found while checking: going from Vector to Pixel with
+    a shape selected did *not* paint inside it (Pixel started a new painting on the page).
+    Both ways keep the shape now.
+  - **Checked**: engine tests (`paint_layer_tests::inside`, 12), app tests (`game::paint`,
+    the tag, the clipped stroke in hand, the selection rules, Pixel ↔ Vector), the release app
+    on a scratch document (a rectangle and an ellipse drawn in, the stroke in hand, moving the
+    shape, save and reopen, PNG / SVG / PDF, a Unity screen, Pixel ↔ Vector by the switch), and
+    the browser build opened in a browser pane (lines drawn inside both shapes, no console
+    error). The room an export takes was changed after the release-app pass and is covered by
+    its engine test only. See "Decisions" for the mechanism and why,
+    and the spec ("Drawing in vector inside a shape") for the limits.
 - G18.9 (2026-11-27): the full pass of Paint, its fixes, and the guide
   [`painting.md`](painting.md) (pt-BR summary first). **G18 is complete.**
   - **The pass**: every Paint tool, chip, panel, shortcut and command run in the release app on
@@ -1772,6 +1799,27 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.10 (2026-11-27), taken without the owner (Affinity Designer's draw-inside was his reference):
+  - **A line drawn inside a shape carries the same mark as a clipped painting**
+    (`graybox.paint.clip`), on an ordinary vector layer right above the shape; not a Figma-style
+    mask (`is_mask`). Why: the clip rule in the document model, the renderer, hit testing, moving
+    with the shape and the Layers panel's arrow were all written for any layer with that mark, so
+    Pixel and Vector are one feature that looks and behaves the same; and the shape stays the
+    layer the owner made (a mask in the Figma sense hides the mask layer, so the shape would
+    have to be duplicated and wrapped in a group, which also changes what Unity is given).
+  - **SVG and PDF get a real mask**: only in the exported copy, each run of lines goes in a group
+    with a copy of its shape as the mask, since those two are drawn without our renderer.
+  - **The selection is the target, and stays.** The line just drawn is not selected when it is
+    drawn inside something (so the shape stays in hand); drawn on the page it is selected as
+    before, and is not itself taken for a shape to draw in. Selecting a line already inside a
+    shape means that shape.
+  - **A lone line or a painting is not a shape to draw in** (an open path with no fill, a box
+    thinner than 2): drawing next to a selected line must not vanish into it.
+  - **The stroke in hand is clipped by a picture of the shape** (rendered once per view), not by
+    its box or outline: text, pictures with clear parts and rounded frames all clip as they
+    will after the pen is lifted.
+  - **`paint.clip` takes any layer**, so a line can be released or clipped again with the button
+    and command the paintings already have; no second command.
 - G18.9 (2026-11-27), taken without the owner (what a Procreate or Photoshop user expects):
   - **A painted shape and its painting move as one, and are still two layers.** The painting
     follows a change of the shape's place, angle or parent; it does **not** follow a change of
@@ -2443,6 +2491,17 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.10 Vector lines inside a shape: `crates/engine/src/canvas/tools.rs` `ToolState` (one field,
+  `graybox_inside`: the layer `paint.pencil {inside}` named); `crates/engine/src/cmd/file.rs`
+  `export_file` (the G18.1 hook now calls `paint_layer::flattened_for(doc, ids)` and exports the
+  ids it gives back, so lines clipped to a shape go out masked in SVG and PDF);
+  `crates/engine/src/cmd/file/export.rs` `export_area` (a layer's room is first asked of
+  `paint_layer::inside::shown_bounds`: a clipped layer takes the room of what shows of it);
+  `crates/engine/src/tests.rs` `every_command_survives_junk_params` (`inside` added to the two
+  junk rows of `paint.pencil`, and one row more). Not upstream: the target and where a line lands
+  are in our `cmd/paint_inside.rs` (a `#[path]` module of `cmd/paint_layer.rs`), the coverage
+  picture in our `crates/render/src/paint_layer.rs`, the tag and the clipped preview in
+  `game/paint/vector.rs`.
 - G18.9 A painted shape moves with its painting: `crates/engine/src/derived.rs` `normalize`
   (right after its early return: `cmd::paint_layer::follow(doc, before, &mut touched)`);
   `crates/engine/src/canvas/tools/drag.rs` `move_down` (after `target` is found:

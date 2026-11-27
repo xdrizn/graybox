@@ -597,6 +597,8 @@ pub struct ToolState {
     pub pencil_brush: Option<figcraft_doc::Brush>,
     // Graybox: the Paint panel's size, colour and opacity for the Pencil (`paint.pencil`, G18.8).
     pub graybox_pencil: Option<crate::cmd::paint_layer::pencil::Pencil>,
+    // Graybox: the layer the Pencil draws inside (`paint.pencil {inside}`, G18.10).
+    pub graybox_inside: crate::cmd::paint_layer::inside::Inside,
     /// The board tools' colours and choices.
     pub board: crate::board::BoardTool,
     /// The eyedropper samples for a colour picker (`edit.pickColor` with `apply: false`): the

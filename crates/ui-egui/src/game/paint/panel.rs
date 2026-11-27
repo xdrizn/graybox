@@ -394,6 +394,8 @@ pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
                 // (the switch may have been clicked: only while the pencil is still in hand)
                 if super::vector_active(app) {
                     super::vector::chip(app, ui, switch_cells(app, bar).0);
+                    // (and the layer the lines are drawn inside, over the switch)
+                    super::vector::tag(app, ui, switch_cells(app, bar).0);
                 }
             }
             return false;

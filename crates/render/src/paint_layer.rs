@@ -161,7 +161,31 @@ pub fn clip_coverage(doc: &Document, id: NodeId) -> Option<Vec<u8>> {
     if to_pixels.determinant().abs() <= 1e-12 {
         return None;
     }
-    let xf = to_pixels.inverse();
+    alpha_of(doc, by, (paint.width, paint.height), to_pixels.inverse())
+}
+
+/// How much of each pixel of a `size` picture layer `by` lets a layer clipped to it show: its
+/// alpha there, rows top to bottom. `xf` takes the space of `by`'s parent to the picture's pixels.
+/// With `shape`, what a frame that clips what it holds lets show instead: its own outline, filled
+/// whole. For a line drawn inside a layer, shown as it will be while it is still being drawn
+/// (G18.10).
+pub fn coverage(doc: &Document, by: NodeId, size: (u32, u32), xf: Affine, shape: bool) -> Option<Vec<u8>> {
+    let by = doc.node(by)?;
+    if !shape {
+        return alpha_of(doc, by, size, xf);
+    }
+    let mut outline = by.clone();
+    outline.children.clear();
+    outline.mask_type = figcraft_doc::MaskType::Vector;
+    alpha_of(doc, &outline, size, xf)
+}
+
+/// The alpha of layer `by` drawn alone into a `size` picture, `xf` taking its parent's space to
+/// the picture's pixels.
+fn alpha_of(doc: &Document, by: &Node, size: (u32, u32), xf: Affine) -> Option<Vec<u8>> {
+    if !xf.as_coeffs().iter().all(|c| c.is_finite()) {
+        return None;
+    }
     let bounds = crate::draw::Bounds::default();
     let ctx = Ctx {
         doc,
@@ -177,7 +201,7 @@ pub fn clip_coverage(doc: &Document, id: NodeId) -> Option<Vec<u8>> {
         time: 0.0,
         bounds: &bounds,
     };
-    let mask = crate::draw::mask_pixels(&ctx, by, (paint.width, paint.height), xf, crate::draw::layer_depth())?;
+    let mask = crate::draw::mask_pixels(&ctx, by, size, xf, crate::draw::layer_depth())?;
     Some(mask.pixels().iter().map(|p| p.alpha()).collect())
 }
 

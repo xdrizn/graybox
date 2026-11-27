@@ -183,6 +183,11 @@ that ends where it began closes; whether a line drawn without pressure thins out
 ends). Not undoable; with nothing given it says what is set; the chip beside the switch follows
 it. In the junk-parameter sweep.
 
+Added in G18.10: `paint.pencil {inside?}` (the layer the Pencil's lines are born inside: an id, or
+`null` for none; the answer always carries `inside`, `null` when there is none or the layer is
+gone). Naming only the layer leaves the pencil's line as it was. `paint.clip` takes any layer now,
+not only a painting (the selected painting, else the one layer selected, when no `id` is given).
+
 Added in G18.7: `paint.select {id, kind, op?, from?, to?, points?, x?, y?, tolerance?, radius?}`
 (`kind`: `rect`, `ellipse`, `lasso`, `color`, `all`, `none`, `invert`, `feather`; `op`: `replace`,
 `add`, `subtract`, `intersect`), `paint.clear {id}` (clears what is selected, the whole painting
@@ -448,6 +453,67 @@ was lifted; a shape drawn back to its start stayed open.
   stroke selected, press on its end point). A stroke seen through (opacity under 100%) shows
   darker in hand where it crosses itself; lifted, it is even.
 
+### Drawing in vector inside a shape (G18.10)
+
+The owner's P3 was "draw inside shapes with the mask applied", for drawing "in vector or pixel".
+G18.6 built the Pixel half only: the pencil's line went into the frame under its first point, or
+the page, whatever was selected. This is the Vector half.
+
+- **What he does.** A shape, a text, a picture, a frame or a group selected, and the Vector side
+  chosen: every line is born inside that layer and shows only where it does, the stroke in hand
+  included. The layer stays selected and stays the target for the next strokes, until he selects
+  something else (which becomes the target, when it can be one), clicks the ✕ of the tag, or
+  puts the pencil down. A tag over the Pixel / Vector switch says "Inside (name)".
+- **The mechanism: the same mark as a clipped painting** (`graybox.paint.clip` in the layer's
+  plugin data, `figcraft_doc::paint_tiles::CLIP_KEY`), on an ordinary vector layer placed right
+  above the shape (above the layers already clipped to it). Why this and not a Figma-style mask
+  (`is_mask`):
+  - The document model's clip rule (`paint_tiles::clip`), the renderer
+    (`render::paint_layer::clipped`), hit testing (`paint_tiles::clipped_out`), moving with the
+    shape (`paint_layer::follow`, G18.9) and the Layers panel's arrow (`layers::row_mark`) were
+    written for *a node with that key*, not for paintings only. A line gets all five with no new
+    rule, and looks in the Layers panel exactly as a clipped painting does: the Pixel side and
+    the Vector side are one feature.
+  - The shape stays what it is: an ordinary layer with its own look, at its own place. A mask
+    in the Figma sense hides the mask layer, so the shape would have to be duplicated and the
+    pair wrapped in a group, changing the layers the owner made and what Unity is given.
+  - For a frame, a group or a section nothing is marked: the line is its top child, the frame
+    clips as it always does, a group does not (the same rule as `paint.inside`). In an auto
+    layout the line is taken out of the flow (`absolute`).
+- **Where it lands** (`cmd::paint_layer::inside`, `crates/engine/src/cmd/paint_inside.rs`):
+  `home(doc, target)` gives the parent, the index and whether to mark; `paint.pencil`'s `finish`
+  uses it instead of the frame under the stroke's first point. The target is held in
+  `ToolState.graybox_inside` with the file it belongs to, and checked each time it is read
+  (another file, a deleted layer, a part of an instance: none). The line is not selected, so
+  the selection that started it stays.
+- **Which layer a selection means** (`inside::suits`, asked by the app each frame the Pencil is in
+  hand and the selection has changed, `vector::aim`): a frame, group or section is itself; a
+  layer already clipped means the layer it is clipped to; a hidden layer, a part of an instance,
+  a line (an open path with no fill, or a box thinner than 2) and a lone painting mean none. The
+  line the pencil has just drawn and selected is not taken (`inside::take_own`), so drawing with
+  nothing selected stays what it was.
+- **The stroke in hand** (`vector::through`): the target's coverage is rendered once
+  (`render::paint_layer::coverage`: the base's own alpha, or a clipping frame's outline) into a
+  texture, kept until the view, the file or the canvas changes, and the stroke's strip is
+  drawn through it. Nothing jumps as the pen is lifted.
+- **Exports.** PNG, the canvas, Prototype, Play and Unity's sprites go through the renderer and
+  need nothing. SVG and PDF draw without it: `flattened_for` puts each run of clipped vector
+  layers in a group with a copy of their shape as a mask (`is_mask`, alpha), in the exported
+  copy of the document only, and gives the exported ids their group. A hidden shape hides its
+  lines there too. **The room an export takes** is what shows: a picture of a shape with its
+  lines is as large as the shape, in every format (`inside::shown_bounds`, asked by
+  `export_area`; before, a PNG was as large as the lines' whole boxes, hidden ends included,
+  while the SVG was not). This holds for a clipped painting too.
+- **Pixel and Vector share the layer**: Pixel paints inside the pencil's target; back on Vector,
+  the layer the open painting was made inside is selected again. (Before G18.10, going from
+  Vector to Pixel with a shape selected did not paint inside it.)
+- Limits: a shape with no fill shows the lines only on its outline (alpha is the rule, as for a
+  clipped painting); duplicate, delete and reorder of the shape do not take the lines (as for
+  paintings); a deleted shape leaves its lines clipped to whatever is then below them (`paint.clip`
+  releases them); the tag is the Vector side's (Pixel shows the relation with its Clip button
+  and the Layers arrow); a `.fig` export keeps the lines without their clipping; in SVG and PDF
+  each run of lines carries one copy of its shape as the mask.
+
 ### Stabilisation (as built in G18.5)
 
 - **`figcraft_paint::steady`** (pure, tested): `Steady` is `Off`, `Smooth(amount)` or
@@ -623,6 +689,8 @@ is (only upstream's own Done button goes through its translations).
   (Looked at in G18.9: making the stroke in hand one flat shape is not a small change.)
 - Continuing a line from its end is the Pen tool's, not the pencil's.
 - The Unity export crops any stroked line to its layer's box (older than G18; STATUS "Next").
+- Lines drawn inside a shape (G18.10): see that section's limits (no fill, no lines; duplicate,
+  delete and reorder leave them; `.fig` keeps them unclipped).
 
 **The interface**
 - The colour picker opens where upstream puts every picker, beside the Design panel, and covers

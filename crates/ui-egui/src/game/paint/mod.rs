@@ -381,6 +381,11 @@ pub struct Editor {
     /// given from them.
     pub(crate) vector: vector::Set,
     pub(crate) vector_given: Option<figcraft_engine::cmd::paint_layer::pencil::Pencil>,
+    /// The selection the pencil's layer to draw inside was last taken from (G18.10).
+    pub(crate) vector_aimed: vector::Aimed,
+    /// The painting made (or found) inside a layer as Paint mode was entered, and that layer: the
+    /// Vector side draws inside the same one.
+    pub(crate) inside_of: Option<(NodeId, NodeId)>,
 }
 
 impl Default for Editor {
@@ -420,6 +425,8 @@ impl Default for Editor {
             sel: select::State::default(),
             vector: vector::Set::default(),
             vector_given: None,
+            vector_aimed: None,
+            inside_of: None,
         }
     }
 }
@@ -677,6 +684,7 @@ fn enter_with(app: &mut FigApp, inside: bool) {
             return;
         }
     }
+    let of = app.session.selection().first().copied();
     if inside
         && !crate::game::pixel::active(app)
         && let Some((id, made)) = layers::inside_selected(app)
@@ -686,6 +694,7 @@ fn enter_with(app: &mut FigApp, inside: bool) {
             if made {
                 layers::born(app, id);
             }
+            app.paint.inside_of = of.map(|of| (id, of));
             return;
         }
     }
@@ -718,20 +727,34 @@ pub(crate) fn pixel(app: &mut FigApp) {
     app.paint.kind = Kind::Pixel;
     app.ui.right_tab = crate::RightTab::Design;
     // A path or a line being drawn with a design tool ends as Esc ends it. Coming from the
-    // pencil, what is selected is what it just drew: that is not painted inside.
+    // pencil, what is selected is what it just drew: that is not painted inside. The layer the
+    // pencil was drawing inside is: the brushes paint inside the same one (G18.10).
+    let target = figcraft_engine::cmd::paint_layer::inside::target(&app.session);
     let drew = app.session.tool.tool != figcraft_engine::ToolId::Move;
     if drew {
         app.run("tool.set", serde_json::json!({"tool": "move"}));
     }
-    enter_with(app, !drew);
+    if let Some(target) = target.filter(|t| app.session.selection() != vec![*t]) {
+        app.run("select.set", serde_json::json!({"ids": [target.0]}));
+    }
+    enter_with(app, !drew || target.is_some());
 }
 
 /// Draw vector strokes with the pencil.
 pub(crate) fn vector(app: &mut FigApp) {
     app.paint.kind = Kind::Vector;
+    // The layer the open painting was made inside is the one selected again: the pencil draws
+    // inside the same one (G18.10).
+    let of = match app.paint.mode {
+        Mode::Edit(open) => app.paint.inside_of.filter(|(painting, _)| *painting == open).map(|(_, of)| of),
+        _ => None,
+    };
     leave(app);
     crate::game::pixel::leave(app);
     app.ui.right_tab = crate::RightTab::Design;
+    if let Some(of) = of.filter(|of| app.session.doc().is_ok_and(|d| d.node(*of).is_some()) && app.session.selection() != vec![*of]) {
+        app.run("select.set", serde_json::json!({"ids": [of.0]}));
+    }
     app.run("tool.set", serde_json::json!({"tool": "pencil"}));
 }
 
@@ -1022,6 +1045,8 @@ pub(crate) fn tick(app: &mut FigApp) {
     warm_up(app);
     brushes::tick(app);
     paint_waiting(app);
+    // The layer the vector pencil draws inside follows the selection (G18.10).
+    vector::aim(app);
 }
 
 /// Starts the renderer (in the background: seconds, the first time) as the app's second frame

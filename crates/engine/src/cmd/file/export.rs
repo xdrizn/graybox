@@ -22,7 +22,8 @@ pub fn export_area(doc: &Document, ids: &[NodeId], setting: &ExportSetting) -> O
             } else if any_visible && node.is_some_and(|n| !n.visible) {
                 None
             } else {
-                figcraft_render::export_bounds(doc, *i)
+                // Graybox: a layer clipped to the one below it takes the room of what shows of it (G18.10).
+                crate::cmd::paint_layer::inside::shown_bounds(doc, *i).or_else(|| figcraft_render::export_bounds(doc, *i))
             }
         })
         .reduce(|a, b| a.union(b))

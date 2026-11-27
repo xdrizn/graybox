@@ -285,6 +285,10 @@ User guide: [`painting.md`](painting.md).
   its fixes (the bar in two rows on a narrow canvas, a painted shape moved with its painting, undo of
   strokes still waiting, a save that places the piece in hand), limits in one list (the spec, "Limits
   and what is left out").
+- [x] G18.10 Drawing in vector inside a shape (the Vector half of "draw inside shapes with the mask
+  applied", left out of G18.6): with a layer selected, the pencil's lines are born inside it and show
+  only where it does, while drawn and after; the bar says "Inside (name)"; Pixel and Vector share the
+  layer.
 
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,

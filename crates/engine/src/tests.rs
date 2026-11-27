@@ -441,8 +441,9 @@ fn every_command_survives_junk_params() {
         json!({"id": 2, "kind": "lasso", "op": [], "from": "x", "to": [1e308], "points": [[1], [2, "x"], []], "radius": -1, "matrix": [1, "x"], "png": 5}),
         json!({"id": 2, "kind": 7, "op": "xor", "from": [1e308, -1e308], "to": [], "x": -1, "tolerance": "x", "radius": 1e308, "matrix": [0, 0, 0, 0, 0, 0], "png": "!!!"}),
         // Graybox: the vector pencil (paint.pencil) as junk.
-        json!({"size": "x", "color": [1, "x"], "opacity": -1e308, "close": 7, "taper": "x"}),
-        json!({"size": 1e308, "color": {"r": "x"}, "opacity": [], "close": null}),
+        json!({"size": "x", "color": [1, "x"], "opacity": -1e308, "close": 7, "taper": "x", "inside": "x"}),
+        json!({"size": 1e308, "color": {"r": "x"}, "opacity": [], "close": null, "inside": 1e308}),
+        json!({"inside": u64::MAX, "id": u64::MAX, "on": "x"}),
         // Graybox: nested pages (page.nest, page.unnest, page.collapse, page.add parent, page.delete subpages) as junk.
         json!({"id": 1, "parent": "x", "index": -1, "subpages": [], "collapsed": {"x": 1}}),
         json!({"id": 1, "parent": 1, "index": 1e308, "subpages": "yes", "collapsed": null}),

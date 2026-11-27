@@ -54,7 +54,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![spec!(
         "paint.pencil",
         "Set the vector pencil",
-        "{size? (the line's width, 0.1–1000; with a pen, its width at full pressure), color? (a colour, or null: black, or white over something dark), opacity? (0–1), close? (true: a stroke that ends where it began becomes a closed shape), taper? (true: a line drawn without a pen's pressure thins out towards its ends)}  what the Pencil draws with from now on, as the Paint panel chooses it; with nothing given, says what is set → {size, color, opacity, close, taper}",
+        "{size? (the line's width, 0.1–1000; with a pen, its width at full pressure), color? (a colour, or null: black, or white over something dark), opacity? (0–1), close? (true: a stroke that ends where it began becomes a closed shape), taper? (true: a line drawn without a pen's pressure thins out towards its ends), inside? (a layer's id: the lines drawn from now on are made inside it, and it stays selected. In a frame, a group or a section: on top of what it holds. Any other layer, a shape, text, a picture: right above it and clipped to it (paint.clip), so they show only where it does. null: on the page or the frame under them, as always)}  what the Pencil draws with from now on, as the Paint panel chooses it; with nothing given, says what is set → {size, color, opacity, close, taper, inside (the layer's id, or null)}",
         false,
         pencil
     )]
@@ -88,9 +88,14 @@ fn pencil(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = given("taper").filter(|v| !v.is_null()) {
         set.taper = v.as_bool().ok_or_else(|| bad(cmd, "`taper` must be true or false"))?;
     }
-    let said = json!({"size": set.size, "color": set.color.map(Color::to_css_hex), "opacity": set.opacity, "close": set.close, "taper": set.taper});
-    // (asking what is set does not set anything: the Pencil stays as it was made)
-    let asked = p.as_object().is_none_or(|o| o.is_empty());
+    if let Some(v) = given("inside") {
+        super::inside::set(s, cmd, v)?;
+    }
+    let inside = super::inside::target(s).map(|id| id.0);
+    let said = json!({"size": set.size, "color": set.color.map(Color::to_css_hex), "opacity": set.opacity, "close": set.close, "taper": set.taper, "inside": inside});
+    // (asking what is set does not set anything, and neither does naming only the layer to draw
+    // inside: the Pencil's line stays as it was made)
+    let asked = p.as_object().is_none_or(|o| o.keys().all(|k| k == "inside"));
     if !asked || had.is_some() {
         s.tool.graybox_pencil = Some(set);
     }
@@ -291,9 +296,18 @@ pub(crate) fn finish(s: &mut Session, points: &[Point], pressure: &[Option<f32>]
     let weight = set.as_ref().map_or(PENCIL_STROKE.1, |p| p.size);
     let Some(drawn) = drawn(points, zoom, weight, set.as_ref().is_none_or(|p| p.close)) else { return Ok(()) };
     let page = s.page()?;
-    let parent = frame_at(s.doc()?, page, points.first().copied().unwrap_or_default(), &[]).unwrap_or(page);
+    // Inside the layer set (G18.10); else in the frame under its start, or on the page.
+    let home = super::inside::target(s).and_then(|target| super::inside::home(s.doc().ok()?, target));
+    let parent = match &home {
+        Some(home) => home.parent,
+        None => frame_at(s.doc()?, page, points.first().copied().unwrap_or_default(), &[]).unwrap_or(page),
+    };
     let mut path = path_of(&drawn);
-    path.apply_affine(s.doc()?.world_transform(parent).inverse());
+    // (a layer made in a group is placed in the space of the frame the group is in: `node.create`)
+    let doc = s.doc()?;
+    let follows = doc.node(parent).is_some_and(|p| p.kind.bounds_follow_children());
+    let space = if follows { doc.world_transform(parent) * doc.frame_relative(parent).inverse() } else { doc.world_transform(parent) };
+    path.apply_affine(space.inverse());
     let mut paint = Paint::solid(set.as_ref().and_then(|p| p.color).unwrap_or(auto));
     paint.opacity = set.as_ref().map_or(1.0, |p| p.opacity as f32);
     let stroke = serde_json::to_value(&paint).unwrap_or_else(|_| json!(auto.to_css_hex()));
@@ -312,9 +326,25 @@ pub(crate) fn finish(s: &mut Session, points: &[Point], pressure: &[Option<f32>]
     if let (Some(brush), Some(o)) = (&s.tool.pencil_brush, props.as_object_mut()) {
         o.insert("brush".to_string(), serde_json::to_value(brush).unwrap_or_default());
     }
-    s.execute(
-        "node.create",
-        &json!({"type": "vector", "path": path.to_svg(), "closed": drawn.closed, "parent": parent, "name": "Vector", "props": props}),
-    )?;
+    let mut make = json!({"type": "vector", "path": path.to_svg(), "closed": drawn.closed, "parent": parent, "name": "Vector"});
+    if let (Some(home), Some(o), Some(props)) = (&home, make.as_object_mut(), props.as_object_mut()) {
+        // (the layer it is drawn inside stays selected: the next line goes there too)
+        o.insert("select".to_string(), json!(false));
+        if let Some(index) = home.index {
+            o.insert("index".to_string(), json!(index));
+        }
+        if home.clip {
+            props.insert("pluginData".to_string(), json!({figcraft_paint::layer::CLIP_KEY: "1"}));
+        }
+        if home.absolute {
+            props.insert("absolute".to_string(), json!(true));
+        }
+    }
+    if let Some(o) = make.as_object_mut() {
+        o.insert("props".to_string(), props);
+    }
+    let made = s.execute("node.create", &make)?;
+    let line = made.get("id").and_then(crate::automation::params::id_of);
+    super::inside::made(s, line.filter(|_| home.is_none()));
     Ok(())
 }

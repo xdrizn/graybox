@@ -14,6 +14,9 @@ use crate::Session;
 // (G18.7: the selection)
 #[path = "paint_pencil_tests.rs"]
 mod pencil;
+// (G18.10: the pencil drawing inside a layer)
+#[path = "paint_inside_tests.rs"]
+mod inside;
 #[path = "paint_select_tests.rs"]
 mod select;
 use crate::cmd::file::{file_bytes, load_bytes};

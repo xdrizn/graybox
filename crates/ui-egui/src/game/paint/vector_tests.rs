@@ -247,3 +247,181 @@ fn a_stroke_that_comes_back_to_its_start_shows_a_ring_and_closes() {
     let (vertices, segments, _) = last(&u);
     assert_eq!(segments, vertices - 1);
 }
+
+// --- G18.10: drawing inside a layer ---
+
+use figcraft_doc::paint_tiles::{CLIP_KEY, Clip, clip};
+use figcraft_engine::cmd::paint_layer::inside;
+
+/// A design file with a red rectangle 240 × 160 round the middle of the canvas, selected, and the
+/// vector pencil taken up; the rectangle.
+fn pencil_over_a_rectangle() -> (Ui, NodeId) {
+    let mut u = Ui::new(Session::new());
+    u.app.paint.studio = Box::new(Fake::default());
+    u.app.run("page.setBackground", json!({"color": "#FFFFFF"}));
+    frames(&mut u, 2);
+    let c = u.app.to_page(u.app.canvas.rect.center());
+    let made = u.app.run("shape.rectangle", json!({"x": c.x - 120.0, "y": c.y - 80.0, "width": 240, "height": 160, "props": {"fill": "#ff0000"}}));
+    let rect = figcraft_engine::params::id_of(&made.unwrap()["id"]).unwrap();
+    assert_eq!(u.app.session.selection(), vec![rect]);
+    super::super::vector(&mut u.app);
+    frames(&mut u, 2);
+    (u, rect)
+}
+
+/// A straight stroke from `a` to `b` on screen, the button still down.
+fn line_held(u: &mut Ui, a: Pos2, b: Pos2) {
+    let points: Vec<Pos2> = (0..=30).map(|i| a + (b - a) * (i as f32 / 30.0)).collect();
+    draw_held(u, &points);
+}
+
+fn clipped_to(u: &Ui, id: NodeId) -> Clip {
+    let doc = u.app.session.doc().unwrap();
+    clip(doc, doc.node(id).unwrap())
+}
+
+fn tag_shown(u: &mut Ui) -> bool {
+    flat(&u.frame_output(vec![]).shapes).iter().any(|s| matches!(s, Shape::Text(t) if t.galley.text().starts_with("Inside ")))
+}
+
+#[test]
+fn with_a_shape_selected_the_lines_are_drawn_inside_it() {
+    let (mut u, rect) = pencil_over_a_rectangle();
+    assert_eq!(inside::target(&u.app.session), Some(rect), "the layer selected as the pencil is taken up");
+    // the bar says so, over the switch
+    let (tag, _) = vector::tag_at(&u.ctx).expect("the tag is drawn");
+    let switch = panel::kind_switch_rect(&u.app);
+    assert!(tag.max.y <= switch.min.y && u.app.canvas.rect.contains_rect(tag), "{tag:?} over {switch:?}");
+    assert!(tag_shown(&mut u), "it names the layer");
+    // a stroke from the page at its left, across it, out at its right
+    let c = u.app.canvas.rect.center();
+    let (a, b) = (c - egui::vec2(200.0, 0.0), c + egui::vec2(200.0, 0.0));
+    line_held(&mut u, a, b);
+    let shapes = flat(&u.frame_output(vec![]).shapes);
+    // in hand it is drawn through a picture of the rectangle, and only over the rectangle
+    let through: Vec<&egui::Mesh> = shapes
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Mesh(m) if m.texture_id != egui::TextureId::default() && m.vertices.len() >= 40 => Some(&**m),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(through.len(), 1, "the stroke in hand");
+    let on = |p: Pos2| through[0].vertices.iter().filter(|v| (v.pos - p).length() < 12.0).map(|v| v.uv).next();
+    let (left, right) = (on(a).expect("a point at its start"), on(b).expect("a point at its end"));
+    assert!(left.x < -0.2 && right.x > 1.2, "it begins left of the picture of the rectangle and ends right of it: {left:?} {right:?}");
+    assert!((left.y - 0.5).abs() < 0.1 && (right.y - 0.5).abs() < 0.1, "through its middle: {left:?} {right:?}");
+    let whole = |s: &Shape| match s {
+        Shape::Path(p) if !p.closed => {
+            p.points.first().is_some_and(|q| (*q - a).length() < 3.0) && p.points.last().is_some_and(|q| (*q - b).length() < 3.0)
+        }
+        _ => false,
+    };
+    assert!(!shapes.iter().any(whole), "and not whole as well");
+    let_go(&mut u, b);
+    let (_, _, line) = last(&u);
+    assert!(line.plugin_data.contains_key(CLIP_KEY));
+    assert_eq!(clipped_to(&u, line.id), Clip::By(rect));
+    assert_eq!(u.app.session.selection(), vec![rect], "the rectangle stays selected");
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), Some(rect), "and the next line goes inside it too");
+    line_held(&mut u, c - egui::vec2(0.0, 150.0), c + egui::vec2(0.0, 150.0));
+    let_go(&mut u, c + egui::vec2(0.0, 150.0));
+    let second = last(&u).2;
+    assert_ne!(second.id, line.id);
+    assert_eq!(clipped_to(&u, second.id), Clip::By(rect));
+    // the Layers panel marks both as it marks a clipped painting
+    let doc = u.app.session.doc().unwrap();
+    assert_eq!(super::super::layers::clipped_to(doc, second.id), Some(rect));
+}
+
+#[test]
+fn the_button_of_the_tag_stops_and_another_selection_starts_again() {
+    let (mut u, rect) = pencil_over_a_rectangle();
+    let c = u.app.canvas.rect.center();
+    let (_, stop) = vector::tag_at(&u.ctx).unwrap();
+    click(&mut u, stop);
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), None, "stopped");
+    assert_eq!(u.app.session.selection(), vec![rect], "the selection is as it was");
+    assert!(!tag_shown(&mut u), "no tag");
+    // a line drawn now is on the page, whole, and selected: it is not taken for a layer to draw in
+    let (a, b) = (c - egui::vec2(200.0, 40.0), c + egui::vec2(200.0, 40.0));
+    line_held(&mut u, a, b);
+    let_go(&mut u, b);
+    let free = last(&u).2;
+    assert_eq!(clipped_to(&u, free.id), Clip::Whole);
+    assert_eq!(u.app.session.selection(), vec![free.id]);
+    frames(&mut u, 3);
+    assert_eq!(inside::target(&u.app.session), None);
+    // the rectangle selected again (the Layers panel): inside it again
+    u.app.run("select.set", json!({"ids": [rect.0]}));
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), Some(rect));
+    line_held(&mut u, a, b);
+    let_go(&mut u, b);
+    let held = last(&u).2;
+    assert_eq!(clipped_to(&u, held.id), Clip::By(rect));
+    // a line drawn inside it selected: the same rectangle
+    u.app.run("select.set", json!({"ids": [held.id.0]}));
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), Some(rect));
+    // nothing selected: on the page again
+    u.app.run("select.set", json!({"ids": []}));
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), None);
+    // the pencil put down: nothing is drawn inside any more, whatever is selected
+    u.app.run("select.set", json!({"ids": [rect.0]}));
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), Some(rect));
+    u.app.run("tool.set", json!({"tool": "move"}));
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), None);
+}
+
+#[test]
+fn a_closed_shape_the_pencil_drew_is_drawn_inside_once_it_is_chosen() {
+    let mut u = pencil_in_hand();
+    let c = u.app.canvas.rect.center();
+    let ring: Vec<Pos2> = (0..=60).map(|i| c + 80.0 * egui::Vec2::angled(i as f32 / 60.0 * 6.2)).collect();
+    draw_held(&mut u, &ring);
+    let_go(&mut u, ring[60]);
+    let blob = last(&u).2;
+    assert_eq!(u.app.session.selection(), vec![blob.id]);
+    frames(&mut u, 3);
+    assert_eq!(inside::target(&u.app.session), None, "the shape the pencil just drew is not drawn inside by itself");
+    // the pencil put down and taken up again with the shape still selected: now it is
+    u.app.run("tool.set", json!({"tool": "move"}));
+    frames(&mut u, 2);
+    super::super::vector(&mut u.app);
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), Some(blob.id));
+}
+
+#[test]
+fn the_brushes_and_the_pencil_work_inside_the_same_layer() {
+    let (mut u, rect) = pencil_over_a_rectangle();
+    // Vector to Pixel: a painting inside the rectangle
+    super::super::pixel(&mut u.app);
+    frames(&mut u, 2);
+    let Mode::Edit(painting) = u.app.paint.mode else { panic!("a painting is open: {:?}", u.app.paint.mode) };
+    assert_eq!(clipped_to(&u, painting), Clip::By(rect));
+    // and back: the rectangle is selected again and drawn inside
+    super::super::vector(&mut u.app);
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.mode, Mode::Off);
+    assert_eq!((u.app.session.selection(), inside::target(&u.app.session)), (vec![rect], Some(rect)));
+    // a frame: the painting is among its layers, and so are the lines
+    let c = u.app.to_page(u.app.canvas.rect.center());
+    let made = u.app.run("node.create", json!({"type": "frame", "x": c.x - 300.0, "y": c.y + 120.0, "width": 200, "height": 100}));
+    let frame = figcraft_engine::params::id_of(&made.unwrap()["id"]).unwrap();
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), Some(frame), "the frame just selected");
+    super::super::pixel(&mut u.app);
+    frames(&mut u, 2);
+    let Mode::Edit(painting) = u.app.paint.mode else { panic!("a painting is open") };
+    assert_eq!(u.app.session.doc().unwrap().node(painting).unwrap().parent, Some(frame));
+    super::super::vector(&mut u.app);
+    frames(&mut u, 2);
+    assert_eq!((u.app.session.selection(), inside::target(&u.app.session)), (vec![frame], Some(frame)));
+}

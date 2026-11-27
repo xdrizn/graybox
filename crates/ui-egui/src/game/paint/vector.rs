@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use figcraft_color::Color;
-use figcraft_engine::cmd::paint_layer::pencil;
+use figcraft_engine::cmd::paint_layer::{inside, pencil};
 use figcraft_paint::fit::{self, Fitter};
 use serde_json::{Value, json};
 
@@ -288,10 +288,20 @@ pub(super) fn preview(app: &FigApp, painter: &egui::Painter, zoom: f64, auto: Co
     let flat = fit::flatten(&pieces, 2.0 / zoom.max(1e-6));
     let on_screen = |p: [f64; 2]| app.to_screen(p[0], p[1]);
     let wide = (weight * zoom) as f32;
+    // Drawn inside a layer, it shows only where it will once it is a layer (G18.10).
+    let through = match through(app, painter.ctx()) {
+        Shows::All => None,
+        Shows::Nothing => return true,
+        Shows::Through(through) => Some(through),
+    };
     match pencil::profile(points, pressure, false, set) {
         Some(profile) => {
             let line: Vec<(Pos2, f32)> = flat.iter().map(|(p, t)| (on_screen(*p), (wide * profile.scale_at(*t) as f32 / 2.0).max(0.35))).collect();
-            ribbon(painter, &line, color);
+            ribbon(painter, &line, color, through.as_ref());
+        }
+        None if through.is_some() => {
+            let line: Vec<(Pos2, f32)> = flat.iter().map(|(p, _)| (on_screen(*p), wide.max(1.0) / 2.0)).collect();
+            ribbon(painter, &line, color, through.as_ref());
         }
         None => {
             let mut line: Vec<Pos2> = flat.iter().map(|(p, _)| on_screen(*p)).collect();
@@ -314,8 +324,8 @@ pub(super) fn preview(app: &FigApp, painter: &egui::Painter, zoom: f64, auto: Co
 }
 
 /// A line of changing width: `line` is its points on screen, each with half its width there. Its
-/// ends are round, its edges soft over a pixel.
-fn ribbon(painter: &egui::Painter, line: &[(Pos2, f32)], color: Color32) {
+/// ends are round, its edges soft over a pixel. With `through`, only where that lets it show.
+fn ribbon(painter: &egui::Painter, line: &[(Pos2, f32)], color: Color32, through: Option<&Through>) {
     let (Some(first), Some(last)) = (line.first().copied(), line.last().copied()) else { return };
     let along = |a: Pos2, b: Pos2| {
         let d = b - a;
@@ -365,17 +375,231 @@ fn ribbon(painter: &egui::Painter, line: &[(Pos2, f32)], color: Color32) {
             }
         }
     }
-    painter.add(Shape::mesh(mesh));
     // A corner pinches a line drawn this way: rounded off, as the layer's own corners are (not
     // where the line is seen through: it would show twice there).
+    let mut corners: Vec<(Pos2, f32)> = Vec::new();
     if color.a() == 255 {
         for w in line.windows(3) {
             if let [a, b, c] = w
                 && let (Some(u), Some(v)) = (along(a.0, b.0), along(b.0, c.0))
                 && u.dot(v) < 0.8
             {
-                painter.circle_filled(b.0, b.1, color);
+                corners.push((b.0, b.1));
             }
         }
+    }
+    let Some(through) = through else {
+        painter.add(Shape::mesh(mesh));
+        for (at, half) in corners {
+            painter.circle_filled(at, half, color);
+        }
+        return;
+    };
+    for (at, half) in corners {
+        disc(&mut mesh, at, half, color, soft);
+    }
+    through.apply(&mut mesh);
+    painter.with_clip_rect(painter.clip_rect().intersect(through.rect)).add(Shape::mesh(mesh));
+}
+
+/// A filled circle added to `mesh`, its edge soft over `soft`.
+fn disc(mesh: &mut egui::Mesh, at: Pos2, half: f32, color: Color32, soft: f32) {
+    const STEPS: u32 = 20;
+    let base = mesh.vertices.len() as u32;
+    let (inner, outer) = ((half - soft / 2.0).max(0.0), half + soft / 2.0);
+    mesh.colored_vertex(at, color);
+    for k in 0..STEPS {
+        let way = Vec2::angled(std::f32::consts::TAU * k as f32 / STEPS as f32);
+        mesh.colored_vertex(at + way * inner, color);
+        mesh.colored_vertex(at + way * outer, Color32::TRANSPARENT);
+    }
+    for k in 0..STEPS {
+        let (a, b) = (base + 1 + 2 * k, base + 1 + 2 * ((k + 1) % STEPS));
+        mesh.add_triangle(base, a, b);
+        mesh.add_triangle(a, a + 1, b);
+        mesh.add_triangle(a + 1, b + 1, b);
+    }
+}
+
+/// What the layer a line is drawn inside lets show of the screen: a picture of how much, over
+/// `rect`.
+#[derive(Clone)]
+struct Through {
+    texture: egui::TextureHandle,
+    rect: Rect,
+}
+
+impl Through {
+    /// Makes `mesh` show only where the layer does: each of its points takes the picture's
+    /// alpha there.
+    fn apply(&self, mesh: &mut egui::Mesh) {
+        let (w, h) = (self.rect.width().max(1e-3), self.rect.height().max(1e-3));
+        mesh.texture_id = self.texture.id();
+        for v in &mut mesh.vertices {
+            v.uv = pos2((v.pos.x - self.rect.min.x) / w, (v.pos.y - self.rect.min.y) / h);
+        }
+    }
+}
+
+/// What a stroke drawn now shows of itself.
+enum Shows {
+    All,
+    /// The layer it is drawn inside is nowhere on the canvas.
+    Nothing,
+    Through(Through),
+}
+
+/// The picture kept from the last frame, and what it was made of.
+type KeptThrough = Arc<Mutex<Option<(Vec<u64>, Through)>>>;
+
+/// The longest side of that picture, in pixels (larger on screen: it is stretched).
+const THROUGH_SIDE: f32 = 2048.0;
+
+/// What the layer the pencil draws inside lets show of the canvas, for the stroke in hand. The
+/// picture is made once a stroke (the document and the view stay as they are while one is drawn).
+fn through(app: &FigApp, ctx: &egui::Context) -> Shows {
+    let Some(target) = inside::target(&app.session) else { return Shows::All };
+    let Ok(ds) = app.session.ds() else { return Shows::All };
+    let doc = &ds.doc;
+    let Some((by, shape)) = inside::shows_through(doc, target) else { return Shows::All };
+    let (Some(n), Some(bounds)) = (doc.node(by), doc.world_bounds(by)) else { return Shows::All };
+    // Where it is on screen, with what it draws outside its box (a stroke), within the canvas.
+    let zoom = ds.view.zoom;
+    let more = if shape { 0.0 } else { (n.stroke.weight.clamp(0.0, 1e4) * zoom) as f32 } + 2.0;
+    let (a, b) = (app.to_screen(bounds.x0, bounds.y0), app.to_screen(bounds.x1, bounds.y1));
+    let rect = Rect::from_two_pos(a, b).expand(more).intersect(app.canvas.rect);
+    if !(rect.is_positive() && rect.is_finite()) {
+        return Shows::Nothing;
+    }
+    let ppp = ctx.pixels_per_point().max(0.1);
+    let fit = (THROUGH_SIDE / (rect.width().max(rect.height()) * ppp)).min(1.0);
+    let (w, h) = (((rect.width() * ppp * fit).ceil() as u32).max(1), ((rect.height() * ppp * fit).ceil() as u32).max(1));
+    // The space of the layer's parent to the picture's pixels: to the page, to the screen, to the
+    // picture.
+    let (ox, oy) = ds.view.page_to_screen(0.0, 0.0);
+    let to_screen = figcraft_geom::Affine::new([zoom, 0.0, 0.0, zoom, ox + f64::from(app.canvas.rect.min.x), oy + f64::from(app.canvas.rect.min.y)]);
+    let to_picture = figcraft_geom::Affine::scale_non_uniform(f64::from(w) / f64::from(rect.width()), f64::from(h) / f64::from(rect.height()))
+        * figcraft_geom::Affine::translate((-f64::from(rect.min.x), -f64::from(rect.min.y)));
+    let parent = n.parent.map_or(figcraft_geom::Affine::IDENTITY, |p| doc.world_transform(p));
+    let xf = to_picture * to_screen * parent;
+    let mut made_of: Vec<u64> = vec![Arc::as_ptr(doc) as usize as u64, by.0, u64::from(shape), u64::from(w), u64::from(h)];
+    made_of.extend(xf.as_coeffs().iter().map(|c| c.to_bits()));
+    made_of.extend([rect.min.x, rect.min.y, rect.max.x, rect.max.y].iter().map(|c| u64::from(c.to_bits())));
+    let kept: KeptThrough = ctx.data_mut(|d| d.get_temp_mut_or_default::<KeptThrough>(egui::Id::unique("graybox_paint_pencil_through")).clone());
+    let Ok(mut kept) = kept.lock() else { return Shows::All };
+    if let Some((of, through)) = kept.as_ref()
+        && *of == made_of
+    {
+        return Shows::Through(through.clone());
+    }
+    let Some(cover) = figcraft_render::paint_layer::coverage(doc, by, (w, h), xf, shape) else { return Shows::All };
+    // (white, as much as the layer shows: what a mesh drawn with it is multiplied by)
+    let rgba: Vec<u8> = cover.iter().flat_map(|a| [*a; 4]).collect();
+    let image = egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &rgba);
+    let texture = ctx.load_texture("graybox-paint-inside", image, egui::TextureOptions::LINEAR);
+    let through = Through { texture, rect };
+    *kept = Some((made_of, through.clone()));
+    Shows::Through(through)
+}
+
+/// What the app last took the selection to mean for the pencil ([`aim`]).
+pub(crate) type Aimed = Option<Vec<figcraft_doc::NodeId>>;
+
+/// Keeps the layer the pencil draws inside the one the selection means, while Paint's Vector side
+/// is on: with one layer selected as the pencil is taken up, or selected later, the lines are
+/// drawn inside it ([`inside::suits`]) until another is selected or the pencil is put down. The
+/// line the pencil itself just drew and selected is not such a layer.
+pub(super) fn aim(app: &mut FigApp) {
+    if !super::vector_active(app) {
+        if app.paint.vector_aimed.take().is_some() && inside::target(&app.session).is_some() {
+            app.run("paint.pencil", json!({"inside": null}));
+        }
+        return;
+    }
+    let own = inside::take_own(&mut app.session);
+    let selected = app.session.selection();
+    if app.paint.vector_aimed.as_ref() == Some(&selected) {
+        return;
+    }
+    let taken_up = app.paint.vector_aimed.replace(selected.clone()).is_none();
+    if !taken_up && own.is_some_and(|line| selected == [line]) {
+        return;
+    }
+    let want = match (selected.as_slice(), app.session.doc()) {
+        ([one], Ok(doc)) => inside::suits(doc, *one),
+        _ => None,
+    };
+    if want != inside::target(&app.session) {
+        app.run("paint.pencil", json!({"inside": want.map(|id| id.0)}));
+    }
+}
+
+pub(crate) const INSIDE: &str = "Drawing inside";
+pub(crate) const STOP_INSIDE: &str = "Stop drawing inside";
+const TAG_H: f32 = 26.0;
+/// The most room the layer's name takes in the tag.
+const TAG_NAME_W: f32 = 150.0;
+
+/// Where the tag is for a label `text_w` wide: over the switch at `switch`, within `canvas`; and
+/// its button to stop.
+fn tag_cells(switch: Rect, canvas: Rect, text_w: f32) -> (Rect, Rect) {
+    let w = 8.0 + 16.0 + 6.0 + text_w + 4.0 + CELL + 3.0;
+    let cx = switch.center().x.min(canvas.max.x - 8.0 - w / 2.0).max(canvas.min.x + 8.0 + w / 2.0);
+    let r = Rect::from_center_size(pos2(cx, switch.min.y - 6.0 - TAG_H / 2.0), vec2(w, TAG_H));
+    (r, Rect::from_center_size(pos2(r.max.x - 3.0 - CELL / 2.0, r.center().y), vec2(CELL - 2.0, CELL - 2.0)))
+}
+
+/// What the tag says of a layer called `name`.
+fn tag_text(ui: &Ui, name: &str) -> String {
+    format!("Inside {}", crate::widgets::elide_font(ui, name, TAG_NAME_W, crate::theme::regular(11.5)))
+}
+
+/// Where the tag and its button to stop were last drawn (tests click as a person would).
+#[cfg(test)]
+pub(crate) fn tag_at(ctx: &egui::Context) -> Option<(Rect, Pos2)> {
+    ctx.data(|d| d.get_temp::<(Rect, Pos2)>(egui::Id::unique("graybox_paint_inside_tag")))
+}
+
+/// The tag over the Pixel / Vector switch at `switch` while lines are drawn inside a layer: which
+/// layer, and a button to stop.
+pub(super) fn tag(app: &mut FigApp, ui: &mut Ui, switch: Rect) {
+    let Some(target) = inside::target(&app.session) else { return };
+    let named = |d: &figcraft_doc::Document| Some((d.node(target)?.name.clone(), inside::shows_through(d, target).is_some()));
+    let Some((name, clipped)) = app.session.doc().ok().and_then(named) else { return };
+    let t = Tokens::get(ui.ctx());
+    let galley = ui.painter().layout_no_wrap(tag_text(ui, &name), crate::theme::regular(11.5), t.text);
+    let (r, stop) = tag_cells(switch, app.canvas.rect, galley.size().x);
+    let tip = if clipped {
+        format!("The lines you draw are made inside \"{name}\" and show only where it does. Select another layer to draw inside that one.")
+    } else {
+        format!("The lines you draw are made inside \"{name}\", on top of what it holds. Select another layer to draw inside that one.")
+    };
+    // It takes the press over the canvas, as the chips do (the pencil would draw under it).
+    let resp = super::panel::tip_over(ui.interact(r, ui.scope_id().with("paint_vector_inside"), Sense::CLICK | Sense::DRAG), &tip);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{INSIDE} {name}")));
+    #[cfg(test)]
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("graybox_paint_inside_tag"), (r, stop.center())));
+    ui.painter().rect_filled(r.expand(2.0).translate(vec2(0.0, 1.0)), CornerRadius::same(11), Color32::from_black_alpha(18));
+    ui.painter().rect_filled(r, CornerRadius::same(9), t.panel);
+    ui.painter().rect_stroke(r, CornerRadius::same(9), Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    // Its mark: a shape with a stroke drawn in it, cut off at the shape's edge.
+    let mark = Rect::from_center_size(pos2(r.min.x + 8.0 + 8.0, r.center().y), vec2(14.0, 14.0));
+    ui.painter().rect_stroke(mark, CornerRadius::same(4), Stroke::new(1.3, t.accent), egui::StrokeKind::Inside);
+    let wave: Vec<Pos2> = [(-0.1, 0.72), (0.3, 0.3), (0.62, 0.68), (1.1, 0.2)].iter().map(|(x, y)| mark.min + vec2(x * 14.0, y * 14.0)).collect();
+    ui.painter().with_clip_rect(mark.shrink(1.3)).add(Shape::line(wave, Stroke::new(1.5, t.accent)));
+    ui.painter().galley(pos2(mark.max.x + 6.0, r.center().y - galley.size().y / 2.0), galley, t.text);
+    // Stop: the lines go on the page again.
+    let resp =
+        super::panel::tip_over(ui.interact(stop, ui.scope_id().with("paint_vector_inside_stop"), Sense::click()), "Stop: draw on the page again");
+    crate::a11y::named_button(&resp, STOP_INSIDE);
+    if resp.hovered() {
+        ui.painter().rect_filled(stop, CornerRadius::same(5), t.hover);
+    }
+    let (c, d) = (stop.center(), 3.5);
+    for (a, b) in [(vec2(-d, -d), vec2(d, d)), (vec2(-d, d), vec2(d, -d))] {
+        ui.painter().line_segment([c + a, c + b], Stroke::new(1.4, t.icon));
+    }
+    if resp.clicked() {
+        app.run("paint.pencil", json!({"inside": null}));
     }
 }
