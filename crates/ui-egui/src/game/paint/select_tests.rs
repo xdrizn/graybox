@@ -673,3 +673,62 @@ fn a_save_or_an_export_lands_the_piece_carried() {
     u.app.run("view.zoomIn", json!({}));
     assert!(u.app.paint.sel.float.is_some());
 }
+
+/// Ctrl+Z while strokes still wait for the renderer (the first seconds after the app starts)
+/// takes the last of them back, and Ctrl+Shift+Z brings it back. The app's own undo, which does
+/// not know them yet, undid an older step and left the stroke to be painted.
+#[test]
+fn undo_and_redo_reach_the_strokes_still_waiting_for_the_renderer() {
+    let (mut u, fake, id) = painting(64, 64);
+    fake.0.borrow_mut().progress = Some(Progress::Starting);
+    u.app.run("paint.mode", json!({"id": id.0}));
+    frames(&mut u, 3);
+    let before = undo_steps(&u);
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 50.0, 30.0));
+    stroke(&mut u, a, b);
+    let (c, d) = (at(&u, 30.0, 10.0), at(&u, 30.0, 50.0));
+    stroke(&mut u, c, d);
+    assert_eq!(u.app.paint.waiting.len(), 2);
+    chord(&mut u, Key::Z, CTRL);
+    assert_eq!(u.app.paint.waiting.len(), 1, "the last stroke is taken back");
+    assert_eq!(undo_steps(&u), before, "and no older step is undone");
+    assert!(u.app.session.doc().unwrap().get(id).is_ok(), "the painting is still there");
+    chord(&mut u, Key::Z, Modifiers { shift: true, ..CTRL });
+    assert_eq!(u.app.paint.waiting.len(), 2, "redo brings it back");
+    chord(&mut u, Key::Z, CTRL);
+    chord(&mut u, Key::Z, CTRL);
+    assert!(u.app.paint.waiting.is_empty());
+    chord(&mut u, Key::Z, Modifiers { shift: true, ..CTRL });
+    assert_eq!(u.app.paint.waiting.len(), 1, "the first one drawn comes back first");
+    // the renderer comes: what waits is painted, what was taken back is not
+    fake.0.borrow_mut().progress = None;
+    frames(&mut u, 2);
+    assert_eq!((stored(&u, id, 12, 30), stored(&u, id, 30, 12)), (INK, [0; 4]));
+    assert_eq!(undo_steps(&u), before + 1);
+    // and from here on undo is the app's own
+    chord(&mut u, Key::Z, CTRL);
+    frames(&mut u, 2);
+    assert_eq!((stored(&u, id, 12, 30), undo_steps(&u)), ([0; 4], before));
+}
+
+/// Undo asked for another way (a menu, the control channel, after the painting was left) waits
+/// for the strokes still to be painted, so the step it undoes is the last stroke.
+#[test]
+fn undo_outside_paint_mode_waits_for_the_strokes_still_to_be_painted() {
+    let (mut u, fake, id) = painting(64, 64);
+    fake.0.borrow_mut().progress = Some(Progress::Starting);
+    u.app.run("paint.mode", json!({"id": id.0}));
+    frames(&mut u, 3);
+    let before = undo_steps(&u);
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 50.0, 30.0));
+    stroke(&mut u, a, b);
+    key(&mut u, Key::Escape);
+    assert_eq!((u.app.paint.mode, u.app.paint.waiting.len()), (Mode::Off, 1));
+    fake.0.borrow_mut().ready_when_waited_for = true;
+    u.app.run("edit.undo", json!({}));
+    assert_eq!(fake.0.borrow().waited, 1, "the renderer was waited for");
+    assert!(u.app.session.doc().unwrap().get(id).is_ok(), "the painting's making was not undone");
+    assert_eq!((stored(&u, id, 30, 30), undo_steps(&u)), ([0; 4], before), "the stroke was painted, then undone");
+    u.app.run("edit.redo", json!({}));
+    assert_eq!(stored(&u, id, 30, 30), INK);
+}

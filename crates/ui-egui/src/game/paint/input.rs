@@ -439,6 +439,13 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
             cancel(app);
             return true;
         }
+        // While strokes still wait for the renderer, undo takes the last of them back and redo
+        // brings it back: the app's own undo does not know them yet.
+        let redo = (*key == Key::Z && modifiers.shift) || *key == Key::Y;
+        let undo = *key == Key::Z && !modifiers.shift;
+        if !*repeat && ((undo && super::undo_waiting(app)) || (redo && super::redo_waiting(app))) {
+            return true;
+        }
         // And a selection being dragged out is dropped; a piece that floats goes back.
         if *key == Key::Z && !modifiers.shift && editing && (app.paint.sel.drag.take().is_some() || float::undo(app)) {
             return true;

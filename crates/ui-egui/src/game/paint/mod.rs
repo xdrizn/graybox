@@ -342,6 +342,9 @@ pub struct Editor {
     /// Strokes drawn and fills asked for before the renderer was ready, oldest first, each with
     /// its layer.
     pub(crate) waiting: Vec<Waiting>,
+    /// Those taken back with Ctrl+Z while they still waited, the last one last: Ctrl+Shift+Z
+    /// brings them back, until a new stroke is drawn or the renderer is ready.
+    pub(crate) taken_back: Vec<Waiting>,
     /// A new painting being dragged out (page points).
     pub(crate) dragging_new: Option<(Point, Point)>,
     /// Where the pointer was last seen on the canvas.
@@ -398,6 +401,7 @@ impl Default for Editor {
             linger: None,
             drawing: None,
             waiting: Vec::new(),
+            taken_back: Vec::new(),
             dragging_new: None,
             pointer: None,
             cursor: None,
@@ -942,7 +946,33 @@ pub(crate) fn settle(app: &mut FigApp) {
 /// Keeps `job` for layer `id` of the open file until the renderer is ready.
 pub(crate) fn hold(app: &mut FigApp, id: NodeId, job: Job) {
     let file = file_of(app);
+    // (a new stroke forgets those taken back, as an edit forgets what was undone)
+    app.paint.taken_back.clear();
     app.paint.waiting.push(Waiting { file, layer: id, job });
+}
+
+/// Ctrl+Z while strokes of the open file still wait for the renderer takes the last of them back.
+/// The app's own undo does not know them yet: it undid an older step (the layer's making, say)
+/// and left the stroke to be painted. False when nothing waits.
+pub(crate) fn undo_waiting(app: &mut FigApp) -> bool {
+    let file = file_of(app);
+    let Some(at) = app.paint.waiting.iter().rposition(|w| w.file == file) else { return false };
+    let taken = app.paint.waiting.remove(at);
+    app.paint.taken_back.push(taken);
+    true
+}
+
+/// Ctrl+Shift+Z brings back the stroke taken back last, once the app has nothing of its own to
+/// redo (what it has is older). False when none was taken back.
+pub(crate) fn redo_waiting(app: &mut FigApp) -> bool {
+    if app.session.ds().is_ok_and(|d| !d.history.redo.is_empty()) {
+        return false;
+    }
+    let file = file_of(app);
+    let Some(at) = app.paint.taken_back.iter().rposition(|w| w.file == file) else { return false };
+    let back = app.paint.taken_back.remove(at);
+    app.paint.waiting.push(back);
+    true
 }
 
 /// Whether strokes or fills of the open file wait for the renderer.
@@ -954,6 +984,9 @@ pub(crate) fn waits(app: &FigApp) -> bool {
 /// The commands that write the file out, or let it go: they wait for the strokes still to be
 /// painted (see [`before_run`]).
 const WRITES: [&str; 4] = ["file.save", "file.export", "file.close", "game.unity.export"];
+/// Undo and redo wait for them too, when they are not Paint mode's own keys (a menu, another
+/// mode): the steps they walk through then have every stroke.
+const STEPS: [&str; 2] = ["edit.undo", "edit.redo"];
 /// The longest a command waits for the renderer.
 const LONGEST_HELD: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -966,7 +999,7 @@ pub(crate) fn before_run(app: &mut FigApp, id: &str) {
         // A piece that floats lands first: what is written has it where it is seen.
         float::land(app);
     }
-    if !writes || !waits(app) {
+    if !(writes || STEPS.contains(&id)) || !waits(app) {
         return;
     }
     let started = Instant::now();
@@ -1186,6 +1219,10 @@ pub(crate) fn commit(app: &mut FigApp, open: &mut Open, rect: Rect) -> bool {
 /// order they came, each one undo step.
 fn paint_waiting(app: &mut FigApp) {
     if !waits(app) {
+        // (with the renderer ready, a stroke taken back while it waited is past bringing back)
+        if !app.paint.taken_back.is_empty() && !matches!(app.paint.studio.progress(), Progress::Starting) {
+            app.paint.taken_back.clear();
+        }
         return;
     }
     match app.paint.studio.progress() {
