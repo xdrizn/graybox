@@ -961,11 +961,14 @@ const LONGEST_HELD: std::time::Duration = std::time::Duration::from_secs(30);
 /// before the renderer was ready are painted, so what is written has them. With a renderer that
 /// takes longer than [`LONGEST_HELD`] the command goes ahead, and the strokes are painted later.
 pub(crate) fn before_run(app: &mut FigApp, id: &str) {
-    if !WRITES.iter().any(|w| id.starts_with(w)) || !waits(app) {
+    let writes = WRITES.iter().any(|w| id.starts_with(w));
+    if writes {
+        // A piece that floats lands first: what is written has it where it is seen.
+        float::land(app);
+    }
+    if !writes || !waits(app) {
         return;
     }
-    // (and a piece that floats lands: what is written has it where it is)
-    float::land(app);
     let started = Instant::now();
     app.paint.studio.wait(LONGEST_HELD);
     paint_waiting(app);

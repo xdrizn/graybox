@@ -649,3 +649,27 @@ fn with_no_system_clipboard_a_sprite_still_takes_what_a_painting_copied_and_the_
     let placed = float::placed(&u.app).expect("the sprite's copy floats over the painting");
     assert_eq!(placed.1, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 }
+
+/// A save or an export with a piece carried lands it first, as leaving the painting does: what
+/// is written has the piece where it is seen. (It landed only when strokes still waited for the
+/// renderer; otherwise the file had it where it was lifted.)
+#[test]
+fn a_save_or_an_export_lands_the_piece_carried() {
+    let (mut u, _, id) = with_block();
+    select_box(&mut u, 15.0, 15.0, 45.0, 45.0);
+    let steps = undo_steps(&u);
+    chord(&mut u, Key::V, Modifiers::NONE);
+    chord(&mut u, Key::ArrowRight, SHIFT);
+    assert!(u.app.paint.sel.float.is_some());
+    assert_eq!(stored(&u, id, 17, 30), RED, "the document has it where it was lifted");
+    u.app.run("file.export", json!({"ids": [id.0], "format": "png"})).expect("exported");
+    assert!(u.app.paint.sel.float.is_none(), "it landed");
+    assert_eq!(undo_steps(&u), steps + 1, "as one undo step");
+    assert_eq!((stored(&u, id, 17, 30), stored(&u, id, 50, 30)), ([0; 4], RED), "the document has it where it was carried");
+    assert_eq!(u.app.paint.mode, Mode::Edit(id), "and the painting stays open");
+    // a command that writes nothing leaves a piece in hand
+    chord(&mut u, Key::V, Modifiers::NONE);
+    chord(&mut u, Key::ArrowDown, Modifiers::NONE);
+    u.app.run("view.zoomIn", json!({}));
+    assert!(u.app.paint.sel.float.is_some());
+}
