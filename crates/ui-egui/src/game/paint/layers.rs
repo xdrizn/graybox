@@ -84,7 +84,22 @@ fn toggle(ui: &mut Ui, t: &Tokens, r: Rect, name: &str, tip: &str, on: bool, mar
 
 /// The open layer's alpha lock and clipping mask, in the pill after the pen's button at `pen`.
 pub(super) fn buttons(app: &mut FigApp, ui: &mut Ui, pen: Rect, id: NodeId, t: &Tokens) {
-    let [lock, clip] = cells(pen);
+    pair(app, ui, cells(pen), id, t);
+}
+
+/// The selected painting's alpha lock and clipping mask in the Design panel's Painting section,
+/// beside Scale: the same two buttons, there without opening the painting.
+pub(super) fn in_panel(app: &mut FigApp, ui: &mut Ui, id: NodeId, t: &Tokens) {
+    ui.add_space(8.0);
+    let cell = vec2(26.0, 26.0);
+    let lock = ui.allocate_exact_size(cell, Sense::hover()).0;
+    ui.add_space(2.0);
+    let clip = ui.allocate_exact_size(cell, Sense::hover()).0;
+    pair(app, ui, [lock, clip], id, t);
+}
+
+/// Layer `id`'s alpha lock and clipping mask as two buttons, at `lock` and `clip`.
+fn pair(app: &mut FigApp, ui: &mut Ui, [lock, clip]: [Rect; 2], id: NodeId, t: &Tokens) {
     let (locked, flagged, base) = app.session.doc().ok().map_or((false, false, None), |doc| {
         let flagged = doc.node(id).is_some_and(|n| figcraft_paint::layer::is_clipped(&n.plugin_data));
         (figcraft_engine::cmd::paint_layer::locked(doc, id), flagged, clipped_to(doc, id).and_then(|b| doc.node(b)).map(|b| b.name.clone()))

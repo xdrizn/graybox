@@ -1856,6 +1856,32 @@ fn alpha_lock_is_a_button_of_the_pill_and_strokes_and_fills_keep_what_is_clear()
 }
 
 #[test]
+fn the_design_panels_painting_section_locks_and_clips_the_selected_painting() {
+    let mut s = Session::new();
+    let below = s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 40, "height": 40})).unwrap()["id"].as_u64().unwrap();
+    let id = NodeId(s.execute("paint.create", &json!({"x": 0, "y": 0, "width": 64, "height": 64})).unwrap()["id"].as_u64().unwrap());
+    let mut u = Ui::new(s);
+    u.app.paint.studio = Box::new(Fake::default());
+    u.app.run("select.set", json!({"ids": [id.0]}));
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.mode, Mode::Off, "in Design, the painting only selected");
+    let before = undo_steps(&u);
+    let lock = button(&mut u, layers::LOCK);
+    click(&mut u, lock);
+    assert!(super::locked(&u.app, id));
+    assert_eq!(undo_steps(&u), before + 1, "locking is one undo step");
+    let clip = button(&mut u, layers::CLIP);
+    click(&mut u, clip);
+    assert_eq!(layers::clipped_to(u.app.session.doc().unwrap(), id), Some(NodeId(below)));
+    assert_eq!(undo_steps(&u), before + 2);
+    assert_eq!(u.app.paint.mode, Mode::Off, "neither opens the painting");
+    click(&mut u, lock);
+    click(&mut u, clip);
+    assert!(!super::locked(&u.app, id));
+    assert_eq!(layers::clipped_to(u.app.session.doc().unwrap(), id), None);
+}
+
+#[test]
 fn the_pill_clips_the_open_painting_to_the_layer_below_it() {
     let mut s = Session::new();
     let below = s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 30, "height": 30})).unwrap()["id"].as_u64().unwrap();

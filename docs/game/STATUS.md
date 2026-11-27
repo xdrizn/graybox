@@ -3,6 +3,11 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.6 leftovers (2026-11-26), asked by the orchestrator before G18.7, each its own commit:
+  - **Alpha lock and Clip are in the Design panel's Painting section**, beside Scale: the same
+    two buttons the pill has while painting, there with the painting only selected (they run
+    `paint.lock` and `paint.clip`, one undo step each, and don't open the painting).
+    `game/paint/layers.rs` (`in_panel`, `pair`), `game/paint/panel.rs` (`section`), 1 new test.
 - G18 warm-up (2026-11-26), asked by the orchestrator after the G18.5 follow-up's check: the
   brush renderer's start no longer gets in the way of the first strokes.
   - **The renderer starts with the app**, in the background, as the second frame begins (the

@@ -412,10 +412,10 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
     its clear parts from Design. The layer's name keeps the size it was made with.
 - Left by G18.6: while a layer is open it blends as Normal, shows without its own effects, and
   the layers clipped to it are hidden (all three come back as it is left); a click in Design on a
-  clipped layer's hidden part still selects it; the Design panel has no alpha lock or clip
-  control (the pill has them while painting, the Actions palette any time); entering Paint mode
+  clipped layer's hidden part still selects it; entering Paint mode
   inside a layer says nothing about it (the Layers panel shows the new painting and its arrow);
-  the Unity export of a clipped painting is not checked.
+  the Unity export of a clipped painting is not checked. (Done since: alpha lock and Clip are
+  in the Design panel's Painting section too, beside Scale.)
 - The renderer's start (fixed after the G18.5 follow-up's check): it starts with the app, in the
   background, once the first frame is on screen (about 10 s on the owner's machine, nearly all of
   it Direct3D 12 compiling shaders; no pipeline cache exists on that backend). Strokes drawn

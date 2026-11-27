@@ -276,6 +276,7 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
         if let Some(widgets::FieldEdit::Set(v) | widgets::FieldEdit::Scrub(v, true)) = edit {
             app.run("paint.scale", json!({"id": id.0, "scale": v / 100.0}));
         }
+        super::layers::in_panel(app, ui, *id, &t);
     });
     widgets::note(ui, &format!("{} × {} pixels", paint.width, paint.height), t.text_secondary);
     widgets::note(
