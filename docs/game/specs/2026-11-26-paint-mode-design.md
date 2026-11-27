@@ -231,7 +231,11 @@ and sets brush, size and opacity on the tool in hand.
   turns a file's settings into a `Brush` (`brush_from`, `abr_brush`, the stand-ins for the images
   a file only names) is ProCraft's `crates/core/src/brush_files.rs` and `stand_ins.rs`, **copied**
   into `crates/paint-gpu/src/procraft/` (headers say from where, at which commit, and what was
-  left out). Limits: 512 MB a file, 4096 brushes a file, 512 files. A file that isn't one is
+  left out). **The stand-ins are never reached**: an image a file only names is taken out of the
+  file first (`without_named_images`: the round tip, or the soft round by its name; no grain, no
+  material image), because ProCraft's stand-ins are drawn to measurements of the image named; the
+  import's outcome counts those brushes (`Outcome::Imported { plain }`) and the toast says a plain
+  tip stands in. Limits: 512 MB a file, 4096 brushes a file, 512 files. A file that isn't one is
   refused with a sentence; the tests cut short and scramble files of their own making.
 - **Where imports live**: `Shared::import_path` reads the file on a thread, writes a copy into the
   folder (`<settings>/Brushes`: the app gives it with `Studio::keep_in`, from the folder its

@@ -247,13 +247,13 @@ fn an_import_is_kept_as_the_file_it_was_and_read_again_at_the_next_start() {
     let first = own();
     let before = first.version();
     let outcome = first.import_now(Some(&dir), "My Inks.brushset", &bytes);
-    assert_eq!(outcome, Outcome::Imported { file: "My Inks.brushset".to_string(), sets: vec!["My Inks".to_string()], brushes: 2 });
+    assert_eq!(outcome, Outcome::Imported { file: "My Inks.brushset".to_string(), sets: vec!["My Inks".to_string()], brushes: 2, plain: 0 });
     assert!(first.version() > before, "a list of the library knows it changed");
     assert_eq!(std::fs::read(dir.join("My Inks.brushset")).unwrap(), bytes, "the file is kept byte for byte");
     assert!(first.with(|l| l.find("My Inks/Bold").is_some()));
     // a second file of the same name is kept beside the first
     let outcome = first.import_now(Some(&dir), "My Inks.brushset", &set_file("Others", &["Wet"]));
-    assert_eq!(outcome, Outcome::Imported { file: "My Inks 2.brushset".to_string(), sets: vec!["Others".to_string()], brushes: 1 });
+    assert_eq!(outcome, Outcome::Imported { file: "My Inks 2.brushset".to_string(), sets: vec!["Others".to_string()], brushes: 1, plain: 0 });
     assert!(first.with(|l| l.find("My Inks 2/Wet").is_some() && l.find("My Inks/Fine").is_some()));
     // something that is no brush file leaves nothing behind
     let refused = first.import_now(Some(&dir), "notes.abr", b"some notes");
@@ -306,7 +306,7 @@ fn a_files_name_can_never_lead_out_of_the_folder() {
 fn without_a_folder_an_import_lasts_the_run() {
     let library = own();
     let outcome = library.import_now(None, "One.brush", &brush_file("One", 0.1));
-    assert_eq!(outcome, Outcome::Imported { file: "One.brush".to_string(), sets: vec!["One".to_string()], brushes: 1 });
+    assert_eq!(outcome, Outcome::Imported { file: "One.brush".to_string(), sets: vec!["One".to_string()], brushes: 1, plain: 0 });
     assert!(library.with(|l| l.find("One/One").is_some()));
 }
 
@@ -331,4 +331,98 @@ fn samples_for_trying_the_importer_in_the_app() {
     std::fs::write(dir.join("Sample Chalk.brush"), brush_file("Soft Chalk", 0.3)).unwrap();
     std::fs::write(dir.join("Sample Leaves.abr"), abr_file(2, &["Oak", "Birch"], 48)).unwrap();
     std::fs::write(dir.join("Not Brushes.abr"), b"some notes").unwrap();
+}
+
+/// A `.brush` file whose shape, grain and materials are images it only names: ones that came with
+/// the app that wrote it (the names here are made up), as a file of another painting app has them.
+fn naming_file(name: &str, shape: &str, grain: &str, second: Option<&str>) -> Vec<u8> {
+    use procraft_engine::brush::StockImage;
+    let image = |name: &str| Some(StockImage { name: name.to_string(), inverted: false });
+    let mut brush = named(name, 0.2);
+    brush.stock.shape = image(shape);
+    brush.stock.grain = image(grain);
+    brush.stock.metallic = image(grain);
+    brush.stock.roughness = image(grain);
+    brush.secondary = second.map(|shape| {
+        let mut second = named("second", 0.2);
+        second.stock.shape = image(shape);
+        second.stock.grain = image(grain);
+        Box::new(second)
+    });
+    let (png, thumbnail) = (png(64), png(8));
+    let mut pictures = pictures(&png, &thumbnail);
+    pictures.secondary = second.map(|_| Box::new(self::pictures(&png, &[])));
+    brushfile::write(&brush, "A test", &pictures)
+}
+
+/// Whether `brush` draws with nothing made to stand in for another app's image: the round tip or
+/// one of the shapes and grains ProCraft designed for itself, no picture drawn to measurements.
+fn plain(brush: &Brush) -> bool {
+    use procraft_engine::textures::{grain, shape};
+    let stands_in = |source: &Option<procraft_engine::brush::Source>| source.as_ref().is_some_and(|s| s.stand_in_for.is_some());
+    brush.stock == Default::default()
+        && brush.shape.image.is_none_or(|i| i < shape::STOCK_GRAINY_DISC)
+        && brush.grain.image.is_none_or(|i| i < grain::RECYCLED)
+        && !stands_in(&brush.shape.source)
+        && !stands_in(&brush.grain.source)
+        && [&brush.metallic, &brush.roughness].iter().all(|m| m.image.is_none_or(|i| i < grain::RECYCLED) && !stands_in(&m.source))
+        && brush.secondary.as_deref().is_none_or(plain)
+}
+
+#[test]
+fn an_image_a_brush_file_only_names_is_stood_in_for_by_the_plain_round_tip_and_no_grain() {
+    // (names whose words ProCraft's reader takes for a chalk tip and a paper, and a dotted second)
+    let bytes = naming_file("Chalky", "made-up-chalk.png", "made-up-paper.jpg", Some("made-up-dots.png"));
+    let (read, plain_tips) = read_noting("Chalky.brush", &bytes).unwrap();
+    assert_eq!(plain_tips, 1, "one brush stands on a plain tip");
+    let brush = &read[0].1[0];
+    assert_eq!(brush.name, "Chalky");
+    assert!(plain(brush), "nothing drawn to another app's image: {:?} {:?}", brush.shape.image, brush.grain.image);
+    // the round tip as the pen has it, and no grain
+    assert!(brush.shape.image.is_none() && brush.shape.source.is_none());
+    assert!((brush.hardness - Brush::round_pen().hardness).abs() < 1e-6);
+    assert!(brush.grain.image.is_none() && brush.grain.source.is_none());
+    assert!(brush.metallic.image.is_none() && brush.roughness.image.is_none());
+    let second = brush.secondary.as_deref().expect("its second brush is kept");
+    assert!(second.shape.image.is_none() && second.grain.image.is_none());
+}
+
+#[test]
+fn a_named_image_called_soft_is_stood_in_for_by_our_own_soft_round() {
+    use procraft_engine::textures::shape;
+    let bytes = naming_file("Mist", "Made-Up-Soft-Airbrush.png", "made-up-blank.png", None);
+    let (read, plain_tips) = read_noting("Mist.brush", &bytes).unwrap();
+    assert_eq!(plain_tips, 1);
+    let brush = &read[0].1[0];
+    assert_eq!(brush.shape.image, Some(shape::SOFT_ROUND));
+    assert!(brush.shape.source.is_none(), "our soft round as it is, not drawn again to anything");
+    assert!(plain(brush));
+}
+
+#[test]
+fn a_brush_file_with_its_own_images_is_read_with_them_and_counts_no_plain_tip() {
+    let (read, plain_tips) = read_noting("Chalk.brush", &brush_file("Soft Chalk", 0.37)).unwrap();
+    assert_eq!(plain_tips, 0);
+    assert!(read[0].1[0].shape.source.is_some(), "the file's own shape is drawn with");
+}
+
+#[test]
+fn an_import_says_how_many_of_its_brushes_stand_on_a_plain_tip() {
+    let library = own();
+    let bytes = naming_file("Chalky", "made-up-chalk.png", "made-up-paper.jpg", None);
+    let outcome = library.import_now(None, "Chalky.brush", &bytes);
+    assert_eq!(outcome, Outcome::Imported { file: "Chalky.brush".to_string(), sets: vec!["Chalky".to_string()], brushes: 1, plain: 1 });
+}
+
+#[test]
+fn no_brush_that_comes_with_the_app_draws_with_a_stand_in_for_another_apps_image() {
+    let library = Library::stock();
+    let mut seen = 0;
+    for set in library.sets() {
+        for entry in &set.brushes {
+            assert!(plain(&entry.brush), "{} / {}", set.name, entry.name);
+            seen += 1;
+        }
+    }
+    assert!(seen >= 200, "{seen} brushes");
 }

@@ -255,9 +255,9 @@ pub(crate) fn tick(app: &mut FigApp) {
     }
     for outcome in app.paint.studio.imported() {
         match outcome {
-            Imported::Done { file, sets, brushes } => {
+            Imported::Done { file, sets, brushes, plain } => {
                 let set = sets.first().cloned().unwrap_or_default();
-                app.toast(format!("{brushes} {} imported as \"{set}\"", if brushes == 1 { "brush" } else { "brushes" }));
+                app.toast(import_said(&set, brushes, plain));
                 app.paint.picker.go_to = Some(file);
                 app.paint.picker.search.clear();
             }
@@ -651,5 +651,18 @@ pub(crate) fn show(app: &mut FigApp, ui: &mut Ui, pill: Rect, button: Rect) {
         }
         Some(Act::Close) => app.paint.picker.open = false,
         None => {}
+    }
+}
+
+/// What an import that went well says: how many brushes came and as which set, and, when some of
+/// them use an image that came with the app that made the file (which the file doesn't hold and
+/// Graybox draws nothing like), that a plain tip stands in for it.
+fn import_said(set: &str, brushes: usize, plain: usize) -> String {
+    let came = format!("{brushes} {} imported as \"{set}\"", if brushes == 1 { "brush" } else { "brushes" });
+    match plain {
+        0 => came,
+        1 if brushes == 1 => format!("{came}. It uses an image that came with the other app: a plain tip stands in"),
+        1 => format!("{came}. 1 uses an image that came with the other app: a plain tip stands in"),
+        n => format!("{came}. {n} use an image that came with the other app: a plain tip stands in"),
     }
 }

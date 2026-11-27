@@ -3,6 +3,12 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.3 follow-up (2026-11-26): an imported brush whose file only names an image (one that came
+  with the app that made the file) now draws with a **plain tip of ProCraft's own**: the round
+  tip, or the soft round when the name says soft; no grain. Before, it drew with a picture shaped
+  by measurements of the image named. The import's message says how many brushes that is.
+  `crates/paint-gpu/src/library.rs` (`read_noting`, `without_named_images`), 5 new tests there
+  and 1 in Paint mode's. See Decisions.
 - G18.6 (2026-11-26): Layers. A painting is now a layer among the others:
   - **Alpha lock**: a button in Paint mode's pill (after the pen's), lit while on. The brush, the
     smudge and the fill then colour only what is painted on the layer; what is clear stays
@@ -1545,6 +1551,27 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.3 follow-up (2026-11-26), asked by the orchestrator, **until the owner decides**:
+  - **Nothing is drawn to another product's image.** A brush file of another painting app may
+    only *name* an image for its shape, grain or materials: one that came with that app and is
+    not in the file. ProCraft's reader (the copy in `crates/paint-gpu/src/procraft/`) stands in
+    for it with a picture of its own, picked by the image's name and then **shaped by
+    measurements of the image named** (`procraft-engine`'s `stock_tones.rs`: its tones, its ink
+    row by row and column by column, its feature sizes; and the shapes `STOCK_*`, `SLIM_OVAL`,
+    `ULTRA_SOFT_ROUND`, `DAISY`, `FLICKS`, `SPINDLE`, `STUBBLE` and the grains from `SHEET` on,
+    drawn to such an image's proportions or tones). That reads as a "lookalike redraw" under the
+    asset rule, so Graybox never lets the reader see such a name:
+    `library::without_named_images` takes them out of the file before `brush_from` runs. The
+    shape becomes the **round tip** (ProCraft's own `SOFT_ROUND` when the image's name says
+    soft, air, blur or glow: by the name alone), the grain and the materials **none**; the brush
+    keeps every setting of its file. The import says so ("2 use an image that came with the
+    other app: a plain tip stands in"). The copied files are untouched; the tables stay in the
+    binary as data of the `procraft-engine` dependency that nothing reaches.
+  - Checked by a test: **none of the 204 brushes that ship** uses one of those shapes or grains,
+    names an image or holds a stand-in. They use shapes 0 to 42 and grains 0 to 28 only.
+  - A Photoshop file (`.abr`) holds its own tips and patterns and is not affected.
+  - To turn the measured stand-ins on again (only on the owner's word): take the call to
+    `without_named_images` out of `library::read_noting`.
 - G18.6 (2026-11-26), taken without the owner:
   - **Alpha lock and the clipping mask are the layer's own** (a flag each, kept in the file),
     not a setting of the brush: the layer stays locked or clipped until it is switched off,

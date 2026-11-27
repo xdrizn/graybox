@@ -158,34 +158,93 @@ fn stem_of(file: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }
 
+/// What a brush file holds: its sets, each with its name and its brushes.
+pub type Sets = Vec<(String, Vec<Brush>)>;
+
 /// The brushes in a brush file's bytes, set by set: a brush file's own (`.brush`: one brush;
 /// `.brushset`: a set) or a Photoshop file's (`.abr`), told apart by what the bytes hold. `name`
 /// is the file's name, which names the set when the file doesn't.
-pub fn read(name: &str, bytes: &[u8]) -> Result<Vec<(String, Vec<Brush>)>, String> {
+pub fn read(name: &str, bytes: &[u8]) -> Result<Sets, String> {
+    read_noting(name, bytes).map(|(read, _)| read)
+}
+
+/// [`read`], and how many of the brushes stand on a plain tip of ours because their file only
+/// names an image: one that came with the app that made the file (see [`without_named_images`]).
+pub fn read_noting(name: &str, bytes: &[u8]) -> Result<(Sets, usize), String> {
     use procraft_engine::{abr, brushfile};
     let stem = shown_name(stem_of(name));
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(format!("\"{name}\" is too large to read as a brush file"));
     }
-    let made = |mut brushes: Vec<Brush>, set: String| {
+    let made = |mut brushes: Vec<Brush>, set: String, plain: usize| {
         brushes.truncate(MAX_BRUSHES_PER_FILE);
-        if brushes.is_empty() { Err(format!("\"{name}\" holds no brush Graybox can read")) } else { Ok(vec![(set, brushes)]) }
+        if brushes.is_empty() { Err(format!("\"{name}\" holds no brush Graybox can read")) } else { Ok((vec![(set, brushes)], plain)) }
+    };
+    let plain_brush = |mut file: brushfile::BrushFile, plain: &mut usize| {
+        *plain += usize::from(without_named_images(&mut file));
+        brush_from(&file)
     };
     if let Some((set, files)) = brushfile::read_set(bytes) {
         let set = if set.trim().is_empty() || set == "Imported" { stem } else { set };
-        return made(files.iter().take(MAX_BRUSHES_PER_FILE).map(brush_from).collect(), set);
+        let mut plain = 0;
+        let brushes = files.into_iter().take(MAX_BRUSHES_PER_FILE).map(|file| plain_brush(file, &mut plain)).collect();
+        return made(brushes, set, plain);
     }
     if let Some(file) = brushfile::read(bytes) {
-        return made(vec![brush_from(&file)], stem);
+        let mut plain = 0;
+        return made(vec![plain_brush(file, &mut plain)], stem, plain);
     }
     if let Some(presets) = abr::read_brushes(bytes) {
-        // each made a brush side by side (a big tip takes a while), in their order
+        // each made a brush side by side (a big tip takes a while), in their order (a Photoshop
+        // file holds its own tips and patterns: it names no image of the app's)
         let presets: Vec<abr::AbrBrush> = presets.into_iter().take(MAX_BRUSHES_PER_FILE).collect();
         let brushes = procraft_engine::par::side_by_side(&presets, abr_brush).into_iter().flatten().collect();
-        return made(brushes, stem);
+        return made(brushes, stem, 0);
     }
     Err(format!("\"{name}\" is not a brush file Graybox can read (.brush, .brushset or .abr)"))
 }
+
+/// Takes out of `file` (and of its second brush) every image it only names: one that came with
+/// the app that made the file, which is not in the file and which Graybox has not. True when there
+/// was one.
+///
+/// ProCraft's reader would draw such a brush with a picture of its own shaped by measurements of
+/// the image named. Graybox draws nothing made to look like another product's image, so the reader
+/// is never given one to stand in for: the shape becomes the round tip (ProCraft's own soft round
+/// when the image's name says it is soft), the grain and the materials none.
+fn without_named_images(file: &mut procraft_engine::brushfile::BrushFile) -> bool {
+    use procraft_engine::brushfile::{Pick, StandIn, Texture};
+    let named = |t: &Texture| matches!(t, Texture::Stock { .. });
+    let mut any = false;
+    if let Texture::Stock { name, .. } = &file.shape {
+        // (said by its name alone, as whole words: nothing of the image itself is known or used)
+        let name = name.to_lowercase();
+        let soft = name.split(|c: char| !c.is_alphanumeric()).any(|word| SOFT_WORDS.iter().any(|soft| word.starts_with(soft)));
+        file.shape = if soft {
+            Texture::Drawn(StandIn { pick: Pick::Ours(Some(procraft_engine::textures::shape::SOFT_ROUND)), key: NO_IMAGE, inverted: false })
+        } else {
+            Texture::None
+        };
+        any = true;
+    }
+    for texture in [&mut file.grain, &mut file.metallic, &mut file.roughness] {
+        if named(texture) {
+            *texture = Texture::None;
+            any = true;
+        }
+    }
+    if let Some(second) = file.secondary.as_deref_mut() {
+        any |= without_named_images(second);
+    }
+    any
+}
+
+/// The words in a named image's name that say its tip is soft.
+const SOFT_WORDS: [&str; 4] = ["soft", "air", "blur", "glow"];
+
+/// The key no image's measurements are kept under in ProCraft's tables (they are kept by a hash of
+/// the image's name): our soft round standing in is drawn as it is, to nothing measured.
+const NO_IMAGE: u64 = 0;
 
 /// A name for a new file in `dir` like `name`, made safe for a folder and not one already there.
 fn free_name(dir: &Path, name: &str) -> String {
@@ -209,7 +268,8 @@ fn free_name(dir: &Path, name: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// A file was imported: its sets' names and how many brushes.
-    Imported { file: String, sets: Vec<String>, brushes: usize },
+    /// `plain` of them stand on a plain tip, their file naming an image it doesn't hold.
+    Imported { file: String, sets: Vec<String>, brushes: usize, plain: usize },
     /// A file could not be imported (why).
     Refused(String),
 }
@@ -348,7 +408,7 @@ impl Shared {
 
     /// [`Shared::import`], done before it returns.
     pub fn import_now(&self, dir: Option<&Path>, name: &str, bytes: &[u8]) -> Outcome {
-        let read = match read(name, bytes) {
+        let (read, plain) = match read_noting(name, bytes) {
             Ok(read) => read,
             Err(why) => return Outcome::Refused(why),
         };
@@ -377,7 +437,7 @@ impl Shared {
         };
         let sets = read.iter().map(|(set, _)| shown_name(set)).collect();
         let brushes = self.change(|l| l.add_file(&file, read));
-        Outcome::Imported { file, sets, brushes }
+        Outcome::Imported { file, sets, brushes, plain }
     }
 
     /// Takes the imported file `file` out of the library and out of `dir`.

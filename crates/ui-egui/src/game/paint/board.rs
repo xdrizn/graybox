@@ -57,8 +57,9 @@ pub(crate) struct ShelfSet {
 /// What an import of a brush file came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Imported {
-    /// The file it is kept as, its sets' names and how many brushes came.
-    Done { file: String, sets: Vec<String>, brushes: usize },
+    /// The file it is kept as, its sets' names and how many brushes came; `plain` of them draw
+    /// with a plain tip, their file naming an image that came with the app that made it.
+    Done { file: String, sets: Vec<String>, brushes: usize, plain: usize },
     /// Why the file wasn't taken.
     Refused(String),
 }
@@ -247,7 +248,7 @@ mod gpu {
 
         fn imported(&mut self) -> Vec<Imported> {
             let said = |o: Outcome| match o {
-                Outcome::Imported { file, sets, brushes } => Imported::Done { file, sets, brushes },
+                Outcome::Imported { file, sets, brushes, plain } => Imported::Done { file, sets, brushes, plain },
                 Outcome::Refused(why) => Imported::Refused(why),
             };
             library::shared().take_outcomes().into_iter().map(said).collect()

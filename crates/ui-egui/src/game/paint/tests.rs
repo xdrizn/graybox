@@ -104,14 +104,15 @@ impl Studio for Fake {
     fn import(&mut self, path: std::path::PathBuf) {
         use figcraft_paint_gpu::library;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let read = std::fs::read(&path).map_err(|e| format!("\"{name}\" could not be read ({e})")).and_then(|bytes| library::read(&name, &bytes));
+        let read =
+            std::fs::read(&path).map_err(|e| format!("\"{name}\" could not be read ({e})")).and_then(|bytes| library::read_noting(&name, &bytes));
         let mut state = self.0.borrow_mut();
         let outcome = match read {
-            Ok(read) => {
+            Ok((read, plain)) => {
                 let sets = read.iter().map(|(set, _)| set.clone()).collect();
                 let brushes = state.library.get_or_insert_with(library::Library::stock).add_file(&name, read);
                 state.version += 1;
-                Imported::Done { file: name, sets, brushes }
+                Imported::Done { file: name, sets, brushes, plain }
             }
             Err(why) => Imported::Refused(why),
         };
@@ -1977,4 +1978,21 @@ fn the_pictures_under_and_over_a_layer_put_it_where_the_page_has_it() {
     assert!(half[0].abs_diff(150) <= 2 && half[1].abs_diff(50) <= 2, "{half:?}");
     // Pictures of different sizes are no pictures.
     assert!(super::inplace::compose(&[0; 8], &[0; 4], &[0; 8]).is_none());
+}
+
+#[test]
+fn an_import_whose_brushes_only_name_an_image_says_a_plain_tip_stands_in() {
+    let (mut u, fake, id) = painting(64, 64);
+    open(&mut u, id);
+    let done = |brushes, plain| Imported::Done { file: "Inks.brushset".to_string(), sets: vec!["Inks".to_string()], brushes, plain };
+    let said = |u: &mut Ui| {
+        frames(u, 2);
+        u.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default()
+    };
+    fake.0.borrow_mut().imported.push(done(3, 2));
+    assert_eq!(said(&mut u), "3 brushes imported as \"Inks\". 2 use an image that came with the other app: a plain tip stands in");
+    fake.0.borrow_mut().imported.push(done(1, 1));
+    assert_eq!(said(&mut u), "1 brush imported as \"Inks\". It uses an image that came with the other app: a plain tip stands in");
+    fake.0.borrow_mut().imported.push(done(3, 0));
+    assert_eq!(said(&mut u), "3 brushes imported as \"Inks\"");
 }
