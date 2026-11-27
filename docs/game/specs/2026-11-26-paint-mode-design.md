@@ -416,10 +416,12 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   control (the pill has them while painting, the Actions palette any time); entering Paint mode
   inside a layer says nothing about it (the Layers panel shows the new painting and its arrow);
   the Unity export of a clipped painting is not checked.
-- Seen in the check of the G18.5 follow-up, not fixed yet: strokes drawn before the brush renderer is
-  ready (about 10 s after the first Paint of a run on the owner's machine) show as plain lines only
-  while their painting is open. Left before the renderer is ready, the painting looks empty until
-  they are painted. Nothing is lost, but for those seconds it looks as if it were.
+- The renderer's start (fixed after the G18.5 follow-up's check): it starts with the app, in the
+  background, once the first frame is on screen (about 10 s on the owner's machine, nearly all of
+  it Direct3D 12 compiling shaders; no pipeline cache exists on that backend). Strokes drawn
+  before it is ready show as plain lines wherever their painting shows, in Design too, until
+  they are painted; a save, an export or closing the file waits for them (30 s at the longest);
+  each waits for its own file.
 - Left by G18.5: the pressure is not smoothed; the vector pencil's own fitting is G18.8's. (Done
   since: **J** goes round off, smooth and string; a smoothed stroke ends in steps that lean
   half way from the straight way towards the way the pointer went, `Steadier::finish`.)

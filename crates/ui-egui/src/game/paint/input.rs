@@ -283,7 +283,7 @@ pub(crate) fn finish(app: &mut FigApp) {
         return;
     }
     let Some(mut open) = app.paint.open.take_if(|o| o.id == d.id && !o.board.lost()) else {
-        app.paint.waiting.push((d.id, Job::Stroke(d.stroke)));
+        super::hold(app, d.id, Job::Stroke(d.stroke));
         return;
     };
     let started = Instant::now();

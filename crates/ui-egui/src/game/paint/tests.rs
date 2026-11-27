@@ -32,6 +32,9 @@ pub(crate) struct State {
     /// How far it says it is (None: ready).
     pub(crate) progress: Option<Progress>,
     pub(crate) woken: bool,
+    /// How often it was waited for, and whether it is ready by the end of a wait.
+    pub(crate) waited: usize,
+    pub(crate) ready_when_waited_for: bool,
     /// The sizes of the boards it made, and the boxes uploaded to them.
     pub(crate) opened: Vec<(u32, u32)>,
     pub(crate) uploads: Vec<Rect>,
@@ -73,6 +76,15 @@ impl Studio for Fake {
 
     fn progress(&mut self) -> Progress {
         self.0.borrow().progress.clone().unwrap_or(Progress::Ready)
+    }
+
+    fn wait(&mut self, _: std::time::Duration) -> Progress {
+        let mut state = self.0.borrow_mut();
+        state.waited += 1;
+        if state.ready_when_waited_for {
+            state.progress = None;
+        }
+        state.progress.clone().unwrap_or(Progress::Ready)
     }
 
     fn open(&mut self, pixels: &Raster) -> Result<Box<dyn Board>, String> {
@@ -460,7 +472,7 @@ fn strokes_drawn_before_the_renderer_is_ready_are_kept_and_painted_in_order() {
     let (a, b) = (at(&u, 10.0, 30.0), at(&u, 50.0, 30.0));
     stroke(&mut u, a, b);
     u.app.paint.color = [200, 40, 40];
-    assert!(matches!(u.app.paint.waiting.first(), Some((layer, super::Job::Stroke(_))) if *layer == id));
+    assert!(matches!(u.app.paint.waiting.first(), Some(super::Waiting { layer, job: super::Job::Stroke(_), .. }) if *layer == id));
     let (c, d) = (at(&u, 30.0, 10.0), at(&u, 30.0, 50.0));
     stroke(&mut u, c, d);
     assert_eq!(u.app.paint.waiting.len(), 2);
@@ -498,6 +510,95 @@ fn strokes_still_waiting_when_the_mode_is_left_are_painted_later() {
     frames(&mut u, 2);
     assert_eq!(stored(&u, id, 30, 30), INK, "no stroke is lost");
     assert_eq!(u.app.paint.mode, Mode::Off);
+}
+
+#[test]
+fn the_renderer_is_started_as_the_apps_second_frame_begins_whatever_the_file_holds() {
+    let mut u = Ui::new(Session::new());
+    let fake = Fake::default();
+    u.app.paint.studio = Box::new(fake.clone());
+    u.app.paint.frames = 0;
+    u.frame(vec![]);
+    assert!(!fake.0.borrow().woken, "not before the first frame is on screen");
+    u.frame(vec![]);
+    assert!(fake.0.borrow().woken, "the file has no painting, and it is started all the same");
+}
+
+#[test]
+fn a_renderer_that_cannot_start_says_nothing_until_paint_mode_is_entered() {
+    let (mut u, fake, id) = painting(64, 64);
+    fake.0.borrow_mut().progress = Some(Progress::Failed("no GPU here".to_string()));
+    frames(&mut u, 3);
+    assert!(fake.0.borrow().woken);
+    assert!(u.app.ui.toast.is_none(), "nothing is said to somebody who isn't painting");
+    u.app.run("paint.mode", json!({"id": id.0}));
+    frames(&mut u, 2);
+    let toast = u.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.contains("no GPU here"), "{toast}");
+}
+
+/// A painting with one stroke drawn before the renderer was ready, and Paint mode left.
+fn left_with_a_stroke_waiting() -> (Ui, Fake, NodeId, Pos2) {
+    let (mut u, fake, id) = painting(64, 64);
+    fake.0.borrow_mut().progress = Some(Progress::Starting);
+    u.app.run("paint.mode", json!({"id": id.0}));
+    frames(&mut u, 3);
+    let (a, b) = (at(&u, 10.0, 30.0), at(&u, 50.0, 30.0));
+    stroke(&mut u, a, b);
+    assert!(super::draw::waiting_elsewhere(&u.app).is_empty(), "on the open painting it is drawn with it");
+    key(&mut u, Key::Escape);
+    assert_eq!(u.app.paint.mode, Mode::Off);
+    assert_eq!(stored(&u, id, 30, 30), [0; 4]);
+    (u, fake, id, a)
+}
+
+#[test]
+fn a_stroke_waiting_for_the_renderer_still_shows_as_its_line_once_paint_mode_is_left() {
+    let (mut u, fake, id, a) = left_with_a_stroke_waiting();
+    {
+        let lines = super::draw::waiting_elsewhere(&u.app);
+        assert_eq!(lines.len(), 1, "the painting doesn't look empty");
+        let (drawn, xf, _) = lines[0];
+        let first = drawn.samples.first().expect("the stroke has samples");
+        let on_page = xf * figcraft_geom::Point::new(f64::from(first.x), f64::from(first.y));
+        assert!(u.app.to_screen(on_page.x, on_page.y).distance(a) < 1.5, "where it was drawn");
+    }
+    fake.0.borrow_mut().progress = None;
+    frames(&mut u, 2);
+    assert!(super::draw::waiting_elsewhere(&u.app).is_empty(), "painted: the line gives way to the stroke");
+    assert_eq!(stored(&u, id, 30, 30), INK);
+}
+
+#[test]
+fn an_export_waits_for_the_strokes_still_to_be_painted_and_has_them() {
+    let (mut u, fake, id, _) = left_with_a_stroke_waiting();
+    let export = json!({"ids": [id.0], "format": "png"});
+    // (the engine alone knows nothing of what waits: the painting as it is stored, empty)
+    let without = u.app.session.execute("file.export", &export).unwrap();
+    assert_eq!(fake.0.borrow().waited, 0);
+    fake.0.borrow_mut().ready_when_waited_for = true;
+    let with = u.app.run("file.export", export.clone()).expect("exported");
+    assert_eq!(fake.0.borrow().waited, 1, "the renderer was waited for");
+    assert!(u.app.paint.waiting.is_empty());
+    assert_eq!(stored(&u, id, 30, 30), INK, "the stroke was painted before the export ran");
+    assert_ne!(with["data"], without["data"], "and the picture exported has it");
+    u.app.run("file.export", export);
+    assert_eq!(fake.0.borrow().waited, 1, "with nothing waiting, nothing is waited for");
+}
+
+#[test]
+fn a_stroke_waiting_in_one_file_is_painted_there_and_never_on_another_files_painting() {
+    let (mut u, fake, id, _) = left_with_a_stroke_waiting();
+    u.app.session.execute("file.new", &json!({})).unwrap();
+    let other = u.app.session.execute("paint.create", &json!({"x": 0, "y": 0, "width": 64, "height": 64})).unwrap()["id"].as_u64().unwrap();
+    fake.0.borrow_mut().progress = None;
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.waiting.len(), 1, "kept for its own file");
+    assert_eq!(stored(&u, NodeId(other), 30, 30), [0; 4], "the other file's painting is as it was");
+    u.app.session.execute("doc.switch", &json!({"index": 0})).unwrap();
+    frames(&mut u, 2);
+    assert_eq!(stored(&u, id, 30, 30), INK, "painted once its file is the one open again");
+    assert!(u.app.paint.waiting.is_empty());
 }
 
 #[test]

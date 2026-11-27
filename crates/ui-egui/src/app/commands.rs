@@ -16,6 +16,8 @@ impl FigApp {
         let layers_generation = self.session.clipboard.layers_generation;
         // Graybox: words typed in a document and not yet sent go first (G13).
         crate::game::docs::before_run(self, id);
+        // Graybox: a save or an export waits for the strokes still to be painted (G18).
+        crate::game::paint::before_run(self, id);
         let r = self.session.execute(id, &params);
         self.clear_comment_draft_after_tool_set(id, r.is_ok());
         // Graybox: a new file asks which game it plays.

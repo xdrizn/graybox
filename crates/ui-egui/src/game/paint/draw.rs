@@ -25,7 +25,7 @@ pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
     sync(app);
     lingering(app, painter);
     // The renderer is watched while something waits for it.
-    let waits = !app.paint.waiting.is_empty() || (matches!(app.paint.mode, Mode::Edit(_)) && app.paint.open.is_none());
+    let waits = super::waits(app) || (matches!(app.paint.mode, Mode::Edit(_)) && app.paint.open.is_none());
     if waits {
         painter.ctx().request_repaint_after(std::time::Duration::from_millis(50));
     }
@@ -43,6 +43,11 @@ pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
             true
         }
     };
+    // A painting with strokes still to be painted never looks empty: they show as their lines.
+    let t = Tokens::get(painter.ctx());
+    for (stroke, xf, zoom) in waiting_elsewhere(app) {
+        waiting_line(app, painter, xf, zoom, stroke, &t);
+    }
     let open = match app.paint.mode {
         Mode::Edit(id) => Some(id),
         _ => None,
@@ -133,6 +138,29 @@ fn show(ctx: &egui::Context, open: &mut Open, nearest: bool) -> Result<(), Strin
     Ok(())
 }
 
+/// The strokes of the open file that wait for the renderer on a layer that isn't the one being
+/// painted (Paint mode was left, or is on another painting), each with where its layer is on the
+/// page and the zoom: they show as their plain lines until they are painted.
+pub(crate) fn waiting_elsewhere(app: &FigApp) -> Vec<(&figcraft_paint::Stroke, Affine, f32)> {
+    let file = super::file_of(app);
+    let open = match app.paint.mode {
+        Mode::Edit(id) => Some(id),
+        _ => None,
+    };
+    let placed = |w: &super::Waiting| {
+        let layer = layer_of(app, w.layer)?;
+        let xf = to_page(app, w.layer, &layer)?;
+        Some((xf, zoom_of(app, xf)))
+    };
+    let mut lines = Vec::new();
+    for w in app.paint.waiting.iter().filter(|w| w.file == file && Some(w.layer) != open) {
+        if let (Job::Stroke(stroke), Some((xf, zoom))) = (&w.job, placed(w)) {
+            lines.push((stroke, xf, zoom));
+        }
+    }
+    lines
+}
+
 /// The plain line a stroke shows as while it waits for the renderer.
 fn waiting_line(app: &FigApp, painter: &egui::Painter, xf: Affine, zoom: f32, stroke: &figcraft_paint::Stroke, t: &Tokens) {
     let points: Vec<Pos2> = stroke
@@ -213,8 +241,9 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
     }
     painter.add(Shape::closed_line(q.to_vec(), Stroke::new(1.0, t.accent.gamma_multiply(0.7))));
     // What the renderer hasn't painted yet.
-    for (layer, job) in &app.paint.waiting {
-        if let (true, Job::Stroke(stroke)) = (*layer == id, job) {
+    let file = super::file_of(app);
+    for w in &app.paint.waiting {
+        if let (true, Job::Stroke(stroke)) = (w.layer == id && w.file == file, &w.job) {
             waiting_line(app, painter, xf, zoom, stroke, &t);
         }
     }

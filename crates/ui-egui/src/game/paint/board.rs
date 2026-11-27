@@ -77,6 +77,8 @@ pub(crate) trait Studio {
     /// Whether [`Studio::wake`] was ever asked for.
     fn woken(&self) -> bool;
     fn progress(&mut self) -> Progress;
+    /// Waits, for `most` at the longest, while the renderer is being made; how far it is then.
+    fn wait(&mut self, most: std::time::Duration) -> Progress;
     /// A board holding `pixels`; only once the renderer is ready.
     fn open(&mut self, pixels: &Raster) -> Result<Box<dyn Board>, String>;
     /// A number that changes whenever the brush library does.
@@ -132,6 +134,10 @@ impl Studio for Unavailable {
 
     fn progress(&mut self) -> Progress {
         Progress::Failed("it works in the desktop app only (here paint layers show as they are)".to_string())
+    }
+
+    fn wait(&mut self, _: std::time::Duration) -> Progress {
+        self.progress()
     }
 
     fn open(&mut self, _: &Raster) -> Result<Box<dyn Board>, String> {
@@ -205,6 +211,17 @@ mod gpu {
                 figcraft_paint_gpu::Progress::Starting => Progress::Starting,
                 figcraft_paint_gpu::Progress::Ready(_) => Progress::Ready,
                 figcraft_paint_gpu::Progress::Failed(why) => Progress::Failed(why),
+            }
+        }
+
+        fn wait(&mut self, most: std::time::Duration) -> Progress {
+            let started = std::time::Instant::now();
+            loop {
+                let now = self.progress();
+                if now != Progress::Starting || started.elapsed() >= most {
+                    return now;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
 

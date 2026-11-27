@@ -102,7 +102,7 @@ fn make() -> Result<Gpu, String> {
     })
     .map_err(|e| format!("the brush renderer couldn't be prepared ({e})"))?;
     log::info!(
-        "paint: the brush renderer is ready on {} (its device in {made} ms, all of it in {} ms)",
+        "paint: the brush renderer is ready on {} (its device and pipelines in {made} ms, all of it in {} ms)",
         Gpu::backend_name(backend),
         started.elapsed().as_millis()
     );

@@ -3,6 +3,31 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18 warm-up (2026-11-26), asked by the orchestrator after the G18.5 follow-up's check: the
+  brush renderer's start no longer gets in the way of the first strokes.
+  - **The renderer starts with the app**, in the background, as the second frame begins (the
+    first is on screen no later than before; nothing waits for it). It used to start when a file
+    with a painting was open or Paint mode was entered. One that can't start says so only once
+    Paint mode is entered (the notice there was before).
+  - **A painting never looks empty while strokes wait.** Strokes drawn before the renderer is
+    ready showed as plain lines only while their painting was open; now they show in Design too
+    (and while another painting is open) until they are painted.
+  - **A save, an export or closing the file waits for them** (`paint::before_run`: the command
+    is held until the renderer is ready, 30 s at the longest, and the strokes are painted first,
+    so the file written has them).
+  - **A stroke waits for its own file.** Strokes waiting when another file's tab is brought
+    forward used to be painted on that file's layer of the same number; now each is kept with
+    its file and painted when that file is the one open.
+  - **Where the start's seconds go** (release build, RTX 4070, Direct3D 12): the GPUs listed in
+    4 ms, the device made in 86 ms, **the pipelines in 9469 ms**, the brushes' shapes and grains
+    in 270 ms, the first stroke about 50 ms: 9.9 s in all, 96% of it Direct3D 12's old shader
+    compiler (FXC) compiling ProCraft's shaders. wgpu 30 has no pipeline cache on Direct3D 12
+    (`create_pipeline_cache` there does nothing; the feature is Vulkan's only), so nothing is
+    kept on disk. See Decisions for the two ways to make the start itself shorter, both left.
+  - `game/paint/mod.rs` (`warm_up`, `Waiting`, `hold`, `waits`, `before_run`),
+    `game/paint/draw.rs` (`waiting_elsewhere`), `game/paint/board.rs` (`Studio::wait`), 5 new
+    tests in Paint mode's.
+  - **Checked in the app** (release build, scratch file, scratch `APPDATA`): nobody asking, the renderer was ready 9.7 to 10.3 s after the app started (before: that long after the first Paint); two strokes drawn 1 s after the start showed as their lines in Paint mode and still after it was left at 1.5 s; a save asked at 2 s waited 6.2 s and the file, opened again, has both strokes; Paint mode entered later painted a stroke at once, with no notice. Not measured: the time to the app's first frame (the start runs on a thread of its own).
 - G18.5 follow-up (2026-11-26): two things G18.5 left.
   - **J changes how strokes are steadied**: off, smooth, string, and round again, on a painting
     and with the vector pencil. The chip's tip says so. It runs `paint.steady`, so each way keeps
@@ -1568,6 +1593,25 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18 warm-up (2026-11-26):
+  - **Saving waits, it doesn't go ahead without them.** The other way (save now, paint later)
+    writes a file that lacks strokes the person saw, and leaves the file unsaved again a moment
+    later. The wait is the rest of the renderer's start: none in ordinary use, since it starts
+    with the app, and under 10 s on the owner's machine in the worst case (a stroke and a save in
+    the app's first seconds). The window freezes for that time. After 30 s the command goes
+    ahead and the strokes stay waiting. Recovery copies written in those seconds don't have the
+    waiting strokes.
+  - **The renderer starts for everybody**, also for somebody who never paints: a second GPU
+    device and some seconds of one processor core in the background at each start. It was the
+    orchestrator's call; the alternative (start when a painting is in the file) is what made the
+    first strokes wait.
+  - **The start itself was not made shorter**, the numbers are in Done. Two ways, both the
+    owner's to decide: (1) Microsoft's newer shader compiler (`dxcompiler.dll` and `dxil.dll`
+    beside the app: ProCraft uses them when they are there, and says it halved the time on the
+    GPU it measured), which means shipping two files of another company, with their licences;
+    (2) Vulkan for the brush renderer: measured here, **2.8 s** instead of 9.9 s (pipelines
+    2262 ms), and ProCraft keeps a pipeline cache on disk there (`keep_pipelines_in`), but G18.0
+    chose Direct3D 12 first because a Vulkan driver that faults takes the whole app with it.
 - G18.3 follow-up (2026-11-26), asked by the orchestrator, **until the owner decides**:
   - **Nothing is drawn to another product's image.** A brush file of another painting app may
     only *name* an image for its shape, grain or materials: one that came with that app and is
@@ -2118,6 +2162,10 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   drawn by `paint_layer::clipped`), and `mask_pixels` and `draw_masked` made `pub(crate)` for
   it; `crates/ui-egui/src/panels/layers.rs` `node_icon` (a paint layer shows the brush) and the
   row's icon (`game::paint::row_mark` draws the clipped layer's arrow before it).
+- G18 warm-up: `crates/ui-egui/src/app/commands.rs` `FigApp::run` and
+  `crates/ui-egui/src/control.rs` `handle` (`"engine.execute"`): one line each before the
+  command runs → `game::paint::before_run` (a save, an export or closing the file waits for the
+  strokes still to be painted).
 - G18.5 Stabilisation: `crates/ui-egui/src/app/commands.rs` UI request (`"paint.steady"` →
   `game::paint::steady_request`); `crates/ui-egui/src/canvas/input.rs` `send` (every pointer
   event to the tools goes through `game::paint::steady_pencil`, which gives the pencil's stroke

@@ -183,6 +183,15 @@ pub(crate) enum Job {
     Fill(Pour),
 }
 
+/// A stroke or a fill that waits for the renderer, and the layer it is for.
+#[derive(Clone, Debug)]
+pub(crate) struct Waiting {
+    /// The file ([`figcraft_engine::DocState::uid`]) the layer is in: it is painted there only.
+    pub(crate) file: u64,
+    pub(crate) layer: NodeId,
+    pub(crate) job: Job,
+}
+
 /// A paint layer on its board, and the picture of it drawn over the canvas.
 pub(crate) struct Open {
     pub(crate) id: NodeId,
@@ -260,7 +269,7 @@ pub struct Editor {
     pub(crate) drawing: Option<Drawing>,
     /// Strokes drawn and fills asked for before the renderer was ready, oldest first, each with
     /// its layer.
-    pub(crate) waiting: Vec<(NodeId, Job)>,
+    pub(crate) waiting: Vec<Waiting>,
     /// A new painting being dragged out (page points).
     pub(crate) dragging_new: Option<(Point, Point)>,
     /// Where the pointer was last seen on the canvas.
@@ -275,8 +284,9 @@ pub struct Editor {
     /// What the next stroke's random parts start from.
     seed: u32,
     pub(crate) stats: Stats,
-    /// The last look for a paint layer in the open file (the renderer starts when there is one).
-    scanned: Option<(usize, Instant)>,
+    /// How many frames the app has begun, as far as the renderer's start cares (it starts once
+    /// the first one is on screen).
+    pub(crate) frames: u8,
     /// The Painting section of the Design panel is folded away.
     pub(crate) panel_closed: bool,
     /// The brush list, and the brushes painted with last.
@@ -318,7 +328,7 @@ impl Default for Editor {
             canvas_latency: (None, None),
             seed: 1,
             stats: Stats::default(),
-            scanned: None,
+            frames: 0,
             panel_closed: false,
             picker: brushes::Picker::default(),
             pen: pen::Pen::default(),
@@ -757,12 +767,12 @@ pub(crate) fn pick(app: &mut FigApp, pos: Pos2) {
 /// ready it is kept, and done in its turn once it is.
 pub(crate) fn pour(app: &mut FigApp, id: NodeId, at: (u32, u32)) {
     let job = Pour { lock: locked(app, id), ..app.paint.new_pour(at) };
-    if !app.paint.waiting.is_empty() {
-        app.paint.waiting.push((id, Job::Fill(job)));
+    if waits(app) {
+        hold(app, id, Job::Fill(job));
         return;
     }
     let Some(mut open) = app.paint.open.take_if(|o| o.id == id && !o.board.lost()) else {
-        app.paint.waiting.push((id, Job::Fill(job)));
+        hold(app, id, Job::Fill(job));
         return;
     };
     run_pour(app, &mut open, job);
@@ -815,8 +825,39 @@ pub(crate) fn settle(app: &mut FigApp) {
     }
 }
 
+/// Keeps `job` for layer `id` of the open file until the renderer is ready.
+pub(crate) fn hold(app: &mut FigApp, id: NodeId, job: Job) {
+    let file = file_of(app);
+    app.paint.waiting.push(Waiting { file, layer: id, job });
+}
+
+/// Whether strokes or fills of the open file wait for the renderer.
+pub(crate) fn waits(app: &FigApp) -> bool {
+    let file = file_of(app);
+    app.paint.waiting.iter().any(|w| w.file == file)
+}
+
+/// The commands that write the file out, or let it go: they wait for the strokes still to be
+/// painted (see [`before_run`]).
+const WRITES: [&str; 4] = ["file.save", "file.export", "file.close", "game.unity.export"];
+/// The longest a command waits for the renderer.
+const LONGEST_HELD: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Run before command `id`: a save, an export or closing the file waits until the strokes drawn
+/// before the renderer was ready are painted, so what is written has them. With a renderer that
+/// takes longer than [`LONGEST_HELD`] the command goes ahead, and the strokes are painted later.
+pub(crate) fn before_run(app: &mut FigApp, id: &str) {
+    if !WRITES.iter().any(|w| id.starts_with(w)) || !waits(app) {
+        return;
+    }
+    let started = Instant::now();
+    app.paint.studio.wait(LONGEST_HELD);
+    paint_waiting(app);
+    log::info!("paint: {id} waited {} ms for the strokes still to be painted", started.elapsed().as_millis());
+}
+
 /// Run every frame: gives the engine what paints `paint.stroke`, starts the brush renderer once
-/// the open file has a paint layer, and paints the strokes that waited for it.
+/// the app's first frame is on screen, and paints the strokes that waited for it.
 pub(crate) fn tick(app: &mut FigApp) {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -831,22 +872,15 @@ pub(crate) fn tick(app: &mut FigApp) {
     paint_waiting(app);
 }
 
-/// Starts the renderer (in the background) the first time the open file is seen to have a paint
-/// layer, so the first stroke doesn't wait for it. The file is looked through at most once a
-/// second, and only when it changed.
+/// Starts the renderer (in the background: seconds, the first time) as the app's second frame
+/// begins, so the first one is on screen no later than it was and the first stroke rarely waits.
+/// A renderer that can't start says so only once Paint mode is entered.
 fn warm_up(app: &mut FigApp) {
     if app.paint.studio.woken() {
         return;
     }
-    let Ok(ds) = app.session.ds() else { return };
-    let at = Arc::as_ptr(&ds.doc) as usize;
-    let now = Instant::now();
-    if app.paint.scanned.is_some_and(|(seen, when)| seen == at || now.duration_since(when) < std::time::Duration::from_secs(1)) {
-        return;
-    }
-    let found = ds.doc.nodes().any(|n| figcraft_paint::layer::is_paint(&n.plugin_data));
-    app.paint.scanned = Some((at, now));
-    if found {
+    app.paint.frames = app.paint.frames.saturating_add(1);
+    if app.paint.frames > 1 {
         app.paint.studio.wake();
     }
 }
@@ -999,7 +1033,7 @@ pub(crate) fn commit(app: &mut FigApp, open: &mut Open, rect: Rect) -> bool {
 /// Paints the strokes drawn and does the fills asked for before the renderer was ready, in the
 /// order they came, each one undo step.
 fn paint_waiting(app: &mut FigApp) {
-    if app.paint.waiting.is_empty() {
+    if !waits(app) {
         return;
     }
     match app.paint.studio.progress() {
@@ -1011,7 +1045,11 @@ fn paint_waiting(app: &mut FigApp) {
         }
         Progress::Ready => {}
     }
-    for (id, job) in std::mem::take(&mut app.paint.waiting) {
+    // (those of another file stay until that file is the one open)
+    let file = file_of(app);
+    let (now, later): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut app.paint.waiting).into_iter().partition(|w| w.file == file);
+    app.paint.waiting = later;
+    for Waiting { layer: id, job, .. } in now {
         if app.paint.mode == Mode::Edit(id) {
             sync(app);
         }
