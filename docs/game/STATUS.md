@@ -8,6 +8,12 @@
     two buttons the pill has while painting, there with the painting only selected (they run
     `paint.lock` and `paint.clip`, one undo step each, and don't open the painting).
     `game/paint/layers.rs` (`in_panel`, `pair`), `game/paint/panel.rs` (`section`), 1 new test.
+  - **A click on the hidden part of a clipped layer is not for it.** In Design, a click where a
+    layer clipped to the one below it doesn't show reaches what is behind (or nothing), and
+    "Select layer" in the context menu doesn't list it there; with the layer below hidden, the
+    clipped one takes no click at all. The layer below counts by its shape, as a mask does (a
+    painting or a picture with clear parts counts all over its box).
+    `crates/doc/src/paint_tiles.rs` (`clipped_out`), 1 new engine test.
 - G18 warm-up (2026-11-26), asked by the orchestrator after the G18.5 follow-up's check: the
   brush renderer's start no longer gets in the way of the first strokes.
   - **The renderer starts with the app**, in the background, as the second frame begins (the
@@ -2167,6 +2173,10 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   drawn by `paint_layer::clipped`), and `mask_pixels` and `draw_masked` made `pub(crate)` for
   it; `crates/ui-egui/src/panels/layers.rs` `node_icon` (a paint layer shows the brush) and the
   row's icon (`game::paint::row_mark` draws the clipped layer's arrow before it).
+- G18.6 leftovers: `crates/doc/src/geometry.rs` `masked_out` (first lines →
+  `paint_tiles::clipped_out`: a layer clipped to the one below it takes no click where that layer
+  doesn't show; every hit test already asks `masked_out`), and `covers` there made
+  `pub(crate)` for it.
 - G18 warm-up: `crates/ui-egui/src/app/commands.rs` `FigApp::run` and
   `crates/ui-egui/src/control.rs` `handle` (`"engine.execute"`): one line each before the
   command runs → `game::paint::before_run` (a save, an export or closing the file waits for the

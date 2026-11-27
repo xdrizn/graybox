@@ -759,6 +759,45 @@ fn page_shot(s: &Session, w: u32, h: u32) -> impl Fn(u32, u32) -> [u8; 4] + use<
 }
 
 #[test]
+fn a_click_on_the_hidden_part_of_a_clipped_painting_reaches_what_is_behind_it() {
+    use figcraft_geom::Point;
+    let mut s = Session::new();
+    let page = s.page().unwrap();
+    let shape = |s: &mut Session, kind: &str, at: [i64; 4], fill: &str| {
+        let [x, y, width, height] = at;
+        NodeId(ex(s, kind, json!({"x": x, "y": y, "width": width, "height": height, "props": {"fill": fill}}))["id"].as_u64().unwrap())
+    };
+    // A square behind everything, a disc over it, and a painting painted all over, over both.
+    let behind = shape(&mut s, "shape.rectangle", [50, 50, 30, 30], "#00ff00");
+    let disc = shape(&mut s, "shape.ellipse", [100, 100, 100, 100], "#0000ff");
+    let raw = ex(&mut s, "paint.create", json!({"x": 50, "y": 50, "width": 200, "height": 200}))["id"].as_u64().unwrap();
+    put(&mut s, raw, (0, 0), (200, 200), [255, 0, 0, 255]);
+    let id = NodeId(raw);
+    let hit = |s: &Session, x: f64, y: f64| s.doc().unwrap().hit_test(page, Point::new(x, y), 0.0, None);
+    let listed = |s: &Session, x: f64, y: f64| -> Vec<NodeId> {
+        figcraft_doc::geometry::layers_at(s.doc().unwrap(), page, Point::new(x, y), 0.0, None).into_iter().map(|(id, _)| id).collect()
+    };
+    assert_eq!((hit(&s, 60.0, 60.0), hit(&s, 150.0, 150.0)), (Some(id), Some(id)), "unclipped, it takes the click all over its box");
+    ex(&mut s, "paint.clip", json!({"id": raw}));
+    assert_eq!(hit(&s, 150.0, 150.0), Some(id), "on the disc it shows, and is clicked");
+    assert_eq!(hit(&s, 60.0, 60.0), Some(behind), "off the disc nothing of it shows: the click reaches the square behind");
+    assert_eq!(hit(&s, 102.0, 102.0), None, "the disc's box is not its outline");
+    assert_eq!(hit(&s, 230.0, 230.0), None);
+    // "Select layer" lists what is under the pointer by the same rule.
+    assert_eq!(listed(&s, 60.0, 60.0), vec![behind]);
+    assert_eq!(listed(&s, 150.0, 150.0), vec![id, disc]);
+    // The disc hidden: so is the painting clipped to it, all of it.
+    ex(&mut s, "node.set", json!({"id": disc.0, "props": {"visible": false}}));
+    assert_eq!((hit(&s, 150.0, 150.0), hit(&s, 60.0, 60.0)), (None, Some(behind)));
+    // The disc locked still shows the painting, which is still clicked on it.
+    ex(&mut s, "node.set", json!({"id": disc.0, "props": {"visible": true, "locked": true}}));
+    assert_eq!((hit(&s, 150.0, 150.0), hit(&s, 60.0, 60.0)), (Some(id), Some(behind)));
+    // Unclipped again, it is clicked all over.
+    ex(&mut s, "paint.clip", json!({"id": raw, "on": false}));
+    assert_eq!(hit(&s, 60.0, 60.0), Some(id));
+}
+
+#[test]
 fn a_painting_clipped_to_the_layer_below_shows_only_where_that_layer_does() {
     let mut s = Session::new();
     let disc =

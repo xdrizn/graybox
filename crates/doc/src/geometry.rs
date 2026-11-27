@@ -158,6 +158,10 @@ pub fn hit_leaf(doc: &Document, page: NodeId, pt: Point, tol: f64, result: BoolR
 /// Whether child `c` of `parent` is masked at `pt`: a visible mask below it (the nearest mask
 /// below it, a hidden one masks nothing) doesn't cover the point, so nothing of `c` shows there.
 pub fn masked_out(doc: &Document, parent: &Node, c: NodeId, pt: Point) -> bool {
+    // Graybox: a layer clipped to the one below it takes no click where that layer doesn't show (G18.6).
+    if crate::paint_tiles::clipped_out(doc, c, pt) {
+        return true;
+    }
     if !doc.has_masks() {
         return false;
     }
@@ -167,7 +171,8 @@ pub fn masked_out(doc: &Document, parent: &Node, c: NodeId, pt: Point) -> bool {
 }
 
 /// Whether mask `id` draws at `pt` (its shape, or for a group or frame what its layers draw).
-fn covers(doc: &Document, id: NodeId, n: &Node, pt: Point, depth: usize) -> bool {
+// Graybox: also what a layer clipped to this one shows through (`paint_tiles::clipped_out`).
+pub(crate) fn covers(doc: &Document, id: NodeId, n: &Node, pt: Point, depth: usize) -> bool {
     depth < 512
         && (hits_node_itself(doc, id, n, pt, 0.0, false)
             || n.children.iter().any(|c| doc.node(*c).is_some_and(|k| k.visible && !k.is_mask && covers(doc, *c, k, pt, depth + 1))))

@@ -51,6 +51,19 @@ pub fn clip(doc: &Document, n: &Node) -> Clip {
     }
 }
 
+/// Whether nothing of layer `c` shows at `pt` (page coordinates) because it is clipped to the
+/// layer below it and that layer draws nothing there (or is hidden): a click there is not for
+/// `c`. The layer below counts by its shape, as a mask does: a painting or a picture with clear
+/// parts counts all over its box.
+pub fn clipped_out(doc: &Document, c: NodeId, pt: figcraft_geom::Point) -> bool {
+    let Some(n) = doc.node(c).filter(|n| n.plugin_data.contains_key(CLIP_KEY)) else { return false };
+    match clip(doc, n) {
+        Clip::Whole => false,
+        Clip::Hidden => true,
+        Clip::By(base) => doc.node(base).is_some_and(|b| !crate::geometry::covers(doc, base, b, pt, 0)),
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct Tiles {
     #[serde(default)]
