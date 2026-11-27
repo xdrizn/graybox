@@ -437,6 +437,9 @@ fn every_command_survives_junk_params() {
         json!({"id": 2, "points": [[1e308, "x", -1]], "brush": 7, "color": [1], "size": -5, "opacity": 1e308, "erase": "x", "seed": -1, "pixels": 5, "png": []}),
         json!({"id": 2, "x": 1e308, "y": -1e308, "width": 1e308, "height": 0.2, "pixels": "!!!", "points": "x", "brush": "\u{0}".repeat(500)}),
         json!({"id": 2, "width": -1, "anchor": 7, "offset": [1e308, "x"], "scale": -1e308, "on": "maybe", "eraser": 3, "color": {"r": "x"}, "opacity": []}),
+        // Graybox: a painting's selection (paint.select, paint.clear, paint.transform, paint.paste) as junk.
+        json!({"id": 2, "kind": "lasso", "op": [], "from": "x", "to": [1e308], "points": [[1], [2, "x"], []], "radius": -1, "matrix": [1, "x"], "png": 5}),
+        json!({"id": 2, "kind": 7, "op": "xor", "from": [1e308, -1e308], "to": [], "x": -1, "tolerance": "x", "radius": 1e308, "matrix": [0, 0, 0, 0, 0, 0], "png": "!!!"}),
         // Graybox: nested pages (page.nest, page.unnest, page.collapse, page.add parent, page.delete subpages) as junk.
         json!({"id": 1, "parent": "x", "index": -1, "subpages": [], "collapsed": {"x": 1}}),
         json!({"id": 1, "parent": 1, "index": 1e308, "subpages": "yes", "collapsed": null}),

@@ -605,7 +605,8 @@ fn undo(app: &mut FigApp) {
 /// another program (G16.10); with nothing readable there nothing is pasted at all.
 pub(crate) fn paste_events(app: &mut FigApp, paste: crate::shortcuts::PasteEvents) -> crate::shortcuts::PasteEvents {
     if !paste.image || !matches!(app.pixel.mode, Mode::Edit(_)) {
-        return paste;
+        // (with a painting open, the picture goes into the painting: G18.7)
+        return crate::game::paint::paste_events(app, paste);
     }
     if !app.pixel.pasted {
         command_key(app, Key::V, false);
@@ -659,6 +660,14 @@ fn command_key(app: &mut FigApp, key: Key, shift: bool) -> bool {
                         on_cel(app, "pixel.paste", json!({"png": png, "x": x, "y": y}));
                     }
                 }
+                // Pixels copied in a painting, where no system clipboard carried them over (G18.7).
+                (None, None) if crate::game::paint::copied(app).is_some() => {
+                    let copied = crate::game::paint::copied(app).and_then(|(w, h, rgba)| super::outside::fitted(w, h, rgba));
+                    let Some(png) = copied else { return true };
+                    if !super::floating::start_outside(app, png.clone()) {
+                        on_cel(app, "pixel.paste", json!({"png": png, "x": 0, "y": 0}));
+                    }
+                }
                 // Layers copied on the canvas (a vector, a group, anything drawn) come in as
                 // pixels, at their own size in art pixels, fitted to the board (G16.8).
                 (None, None) if super::copied_layers(app) > 0 => {
@@ -686,6 +695,8 @@ fn copy(app: &mut FigApp) {
     let (x, y) = d.selection.as_ref().and_then(figcraft_pixel::Mask::bounds).map_or((0, 0), |b| (b.0, b.1));
     app.pixel.to_system = Some(piece.clone());
     app.pixel.clipboard = Some((piece, x, y));
+    // (the pixels copied last are what Paste takes, in a painting too: G18.7)
+    crate::game::paint::forget_copy(app);
     // These pixels are what Paste takes now, until layers are copied on the canvas again (G16.8).
     app.pixel.clip_layers = super::copied_layers(app);
 }

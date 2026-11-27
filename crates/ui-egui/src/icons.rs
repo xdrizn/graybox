@@ -145,6 +145,18 @@ icons! {
     PaintBrush,
     /// Graybox: the smudge tool (a blot dragged out into a fading trail).
     Smudge,
+    /// Graybox: ellipse selection (a dashed ellipse).
+    SelectEllipse,
+    /// Graybox: a new selection in place of the old one (a plain square).
+    SelectNew,
+    /// Graybox: select everything (a dashed square with a solid one inside).
+    SelectAll,
+    /// Graybox: deselect (a dashed square struck through).
+    Deselect,
+    /// Graybox: invert the selection (a square, the half below its diagonal filled).
+    SelectInvert,
+    /// Graybox: feather the selection (a disc inside a dotted ring).
+    Feather,
     Home,
     Bell,
     Panels,

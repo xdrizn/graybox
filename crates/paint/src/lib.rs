@@ -12,10 +12,14 @@
 
 pub mod layer;
 pub mod pen;
+pub mod place;
 pub mod raster;
+pub mod select;
 pub mod steady;
 pub mod stroke;
 
 pub use layer::{PaintLayer, TileChange};
+pub use place::Matrix;
 pub use raster::{Raster, Rect};
+pub use select::Mask;
 pub use stroke::{Patch, Rasterizer, Sample, Stroke, Tool};

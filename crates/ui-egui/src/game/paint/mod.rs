@@ -16,7 +16,7 @@ use egui::Pos2;
 use figcraft_doc::{Document, NodeId};
 use figcraft_geom::{Affine, Point};
 use figcraft_paint::layer::KEY;
-use figcraft_paint::{PaintLayer, Rect, Stroke};
+use figcraft_paint::{Mask, PaintLayer, Rect, Stroke};
 use web_time::Instant;
 
 use crate::FigApp;
@@ -25,11 +25,13 @@ mod board;
 mod brushes;
 mod draw;
 mod dress;
+mod float;
 mod inplace;
 mod input;
 mod layers;
 mod panel;
 mod pen;
+mod select;
 mod steady;
 #[cfg(test)]
 mod tests;
@@ -39,6 +41,7 @@ pub(crate) use draw::draw;
 pub(crate) use input::{input, key, off_canvas};
 pub(crate) use layers::{is_painting, row_mark};
 pub(crate) use panel::{section, toolbar};
+pub(crate) use select::{copied, forget_copy, paste_events};
 
 /// The inks a brush starts with, before a colour is chosen.
 const INK_DARK: [u8; 3] = [0x1b, 0x1d, 0x29];
@@ -82,10 +85,31 @@ pub(crate) enum Tool {
     Fill,
     /// Takes the colour the page shows under the pointer.
     Eyedropper,
+    /// Selects a rectangle, an ellipse, what a freehand line goes round, or the area of one
+    /// colour (G18.7).
+    Marquee,
+    Ellipse,
+    Lasso,
+    Wand,
+    /// Moves, scales and turns what is selected (the whole painting with nothing selected).
+    Move,
 }
 
 impl Tool {
-    pub(crate) const ALL: [Tool; 5] = [Tool::Brush, Tool::Eraser, Tool::Smudge, Tool::Fill, Tool::Eyedropper];
+    pub(crate) const ALL: [Tool; 10] =
+        [Tool::Brush, Tool::Eraser, Tool::Smudge, Tool::Fill, Tool::Eyedropper, Tool::Marquee, Tool::Ellipse, Tool::Lasso, Tool::Wand, Tool::Move];
+    /// The tools as the pill lays them out: each has a button of its own, but the four that
+    /// select share one (it shows the one used last; a click on it while one of them is in hand
+    /// takes the next).
+    pub(crate) const SLOTS: [&'static [Tool]; 7] = [
+        &[Tool::Brush],
+        &[Tool::Eraser],
+        &[Tool::Smudge],
+        &[Tool::Fill],
+        &[Tool::Eyedropper],
+        &[Tool::Marquee, Tool::Ellipse, Tool::Lasso, Tool::Wand],
+        &[Tool::Move],
+    ];
 
     /// Its name in the `paint.brush` command.
     pub(crate) fn name(self) -> &'static str {
@@ -95,6 +119,11 @@ impl Tool {
             Tool::Smudge => "smudge",
             Tool::Fill => "fill",
             Tool::Eyedropper => "eyedropper",
+            Tool::Marquee => "marquee",
+            Tool::Ellipse => "ellipse",
+            Tool::Lasso => "lasso",
+            Tool::Wand => "wand",
+            Tool::Move => "move",
         }
     }
 
@@ -109,10 +138,16 @@ impl Tool {
             Tool::Smudge => "Smudge",
             Tool::Fill => "Fill",
             Tool::Eyedropper => "Eyedropper",
+            Tool::Marquee => "Rectangle selection",
+            Tool::Ellipse => "Ellipse selection",
+            Tool::Lasso => "Freehand selection",
+            Tool::Wand => "Automatic selection",
+            Tool::Move => "Move and transform",
         }
     }
 
-    /// Its key (the same letters as Pixel mode's pencil, eraser, bucket and eyedropper).
+    /// Its key (the same letters as Pixel mode's pencil, eraser, bucket, eyedropper, marquee,
+    /// lasso, wand and move).
     pub(crate) fn key(self) -> &'static str {
         match self {
             Tool::Brush => "B",
@@ -120,6 +155,11 @@ impl Tool {
             Tool::Smudge => "S",
             Tool::Fill => "G",
             Tool::Eyedropper => "I",
+            Tool::Marquee => "M",
+            Tool::Ellipse => "Shift+M",
+            Tool::Lasso => "Q",
+            Tool::Wand => "W",
+            Tool::Move => "V",
         }
     }
 
@@ -131,6 +171,11 @@ impl Tool {
             Tool::Smudge => Icon::Smudge,
             Tool::Fill => Icon::PaintBucket,
             Tool::Eyedropper => Icon::Eyedropper,
+            Tool::Marquee => Icon::Marquee,
+            Tool::Ellipse => Icon::SelectEllipse,
+            Tool::Lasso => Icon::Lasso,
+            Tool::Wand => Icon::MagicWand,
+            Tool::Move => Icon::Move,
         }
     }
 
@@ -140,8 +185,19 @@ impl Tool {
             Tool::Brush => Some(0),
             Tool::Eraser => Some(1),
             Tool::Smudge => Some(2),
-            Tool::Fill | Tool::Eyedropper => None,
+            Tool::Fill | Tool::Eyedropper | Tool::Marquee | Tool::Ellipse | Tool::Lasso | Tool::Wand | Tool::Move => None,
         }
+    }
+
+    /// Whether it makes a selection.
+    pub(crate) fn selects(self) -> bool {
+        matches!(self, Tool::Marquee | Tool::Ellipse | Tool::Lasso | Tool::Wand)
+    }
+
+    /// Which button of the pill it is ([`Tool::SLOTS`]).
+    #[cfg(test)]
+    pub(crate) fn slot(self) -> usize {
+        Tool::SLOTS.iter().position(|s| s.contains(&self)).unwrap_or(0)
     }
 
     /// Whether it draws strokes.
@@ -193,6 +249,13 @@ pub(crate) struct Waiting {
     pub(crate) job: Job,
 }
 
+/// The selection of the open layer, as its board has it.
+pub(crate) struct Held {
+    pub(crate) mask: Mask,
+    /// Its outline: closed lines along the sides of pixels, in the layer's pixels.
+    pub(crate) loops: Vec<Vec<(u32, u32)>>,
+}
+
 /// A paint layer on its board, and the picture of it drawn over the canvas.
 pub(crate) struct Open {
     pub(crate) id: NodeId,
@@ -208,6 +271,10 @@ pub(crate) struct Open {
     /// Which making of the pictures around the layer its texture was last given the blend mode
     /// and the clipped layers from ([`inplace::dress`]); 0: it shows the layer's own pixels.
     pub(crate) dressed: u64,
+    /// The picture of the document the layer's selection was last read from (none: it had none),
+    /// and that selection: strokes and fills on the board keep inside it.
+    pub(crate) selected: Option<String>,
+    pub(crate) selection: Option<Held>,
 }
 
 /// The stroke under the pointer.
@@ -304,6 +371,8 @@ pub struct Editor {
     pub(crate) born: Option<(NodeId, usize)>,
     /// The open layer's place on the page: what is drawn under and over its live picture.
     pub(crate) place: inplace::Place,
+    /// The selection tools, a piece that floats, and the pixels copied (G18.7).
+    pub(crate) sel: select::State,
 }
 
 impl Default for Editor {
@@ -339,6 +408,7 @@ impl Default for Editor {
             steady: steady::Steadying::default(),
             born: None,
             place: inplace::Place::default(),
+            sel: select::State::default(),
         }
     }
 }
@@ -347,6 +417,16 @@ impl Editor {
     /// The tool the pointer has now: the eyedropper while Alt is held.
     pub(crate) fn tool_now(&self) -> Tool {
         if self.picking { Tool::Eyedropper } else { self.tool }
+    }
+
+    /// Takes `tool` in hand. A selection tool is then the one its button shows.
+    pub(crate) fn pick(&mut self, tool: Tool) {
+        self.tool = tool;
+        if tool.selects() {
+            self.sel.shown = tool;
+        }
+        // (a selection half dragged out with another tool is let go)
+        self.sel.drag = None;
     }
 
     /// What the tool in hand draws its strokes with (none: it draws no stroke).
@@ -660,6 +740,17 @@ pub(crate) fn vector_active(app: &FigApp) -> bool {
 /// canvas shows it again.
 fn close(app: &mut FigApp) {
     input::finish(app);
+    // A piece that floats lands; the board then has what the document has, for the picture that
+    // stays drawn until the canvas shows the layer again.
+    app.paint.sel.drag = None;
+    if app.paint.sel.float.is_some() {
+        float::land(app);
+        if let Some(mut open) = app.paint.open.take()
+            && follow(app, &mut open)
+        {
+            app.paint.open = Some(open);
+        }
+    }
     if let Some(open) = app.paint.open.take() {
         app.paint.linger = open.texture.is_some().then(|| (open, Instant::now()));
     }
@@ -694,7 +785,7 @@ pub(crate) fn ui_request(app: &mut FigApp, data: &serde_json::Value) {
 pub(crate) fn brush_request(app: &mut FigApp, data: &serde_json::Value) {
     let e = &mut app.paint;
     if let Some(tool) = data.get("tool").and_then(serde_json::Value::as_str).and_then(Tool::named) {
-        e.tool = tool;
+        e.pick(tool);
     }
     if let Some(color) = data.get("color").and_then(serde_json::Value::as_array) {
         let byte = |i: usize| color.get(i).and_then(serde_json::Value::as_u64).map_or(0, |v| v.min(255) as u8);
@@ -854,6 +945,8 @@ pub(crate) fn before_run(app: &mut FigApp, id: &str) {
     if !WRITES.iter().any(|w| id.starts_with(w)) || !waits(app) {
         return;
     }
+    // (and a piece that floats lands: what is written has it where it is)
+    float::land(app);
     let started = Instant::now();
     app.paint.studio.wait(LONGEST_HELD);
     paint_waiting(app);
@@ -921,7 +1014,13 @@ fn make_open(app: &mut FigApp, id: NodeId) -> Option<Open> {
         return None;
     };
     match app.paint.studio.open(&pixels) {
-        Ok(board) => Some(Open { id, board, synced, seen, texture: None, nearest: false, stale: None, dressed: 0 }),
+        Ok(board) => {
+            let mut open = Open { id, board, synced, seen, texture: None, nearest: false, stale: None, dressed: 0, selected: None, selection: None };
+            if let Ok(doc) = app.session.doc() {
+                follow_selection(doc, &mut open);
+            }
+            Some(open)
+        }
         Err(why) => {
             app.toast(format!("This painting can't be painted here: {why}"));
             None
@@ -936,12 +1035,14 @@ fn follow(app: &FigApp, open: &mut Open) -> bool {
     let Ok(doc) = app.session.doc() else { return false };
     let Some(text) = description(doc, open.id) else { return false };
     if text == open.seen {
+        follow_selection(doc, open);
         return true;
     }
     let Some(paint) = doc.node(open.id).and_then(|n| PaintLayer::load(&n.plugin_data)) else { return false };
     if (paint.width, paint.height, paint.origin()) != (open.synced.width, open.synced.height, open.synced.origin()) {
         return false;
     }
+    follow_selection(doc, open);
     let (was, now) = (open.synced.tiles(), paint.tiles());
     let changed: Vec<&String> = was.keys().chain(now.keys()).filter(|name| was.get(*name) != now.get(*name)).collect();
     let mut done = std::collections::BTreeSet::new();
@@ -961,6 +1062,29 @@ fn follow(app: &FigApp, open: &mut Open) -> bool {
     true
 }
 
+/// Makes `open`'s board keep strokes and fills inside the selection the document has for its
+/// layer now (read anew only when that selection's picture is another one).
+fn follow_selection(doc: &Document, open: &mut Open) {
+    let key = figcraft_engine::cmd::paint_layer::selection_key(doc, open.id);
+    if key == open.selected.as_deref() {
+        return;
+    }
+    let started = Instant::now();
+    let held = figcraft_engine::cmd::paint_layer::selection(doc, open.id).map(|mask| Held { loops: mask.outline(), mask });
+    open.board.select(held.as_ref().map(|h| &h.mask));
+    if let Some(h) = &held {
+        log::info!(
+            "paint: a selection on a {}×{} layer read, outlined ({} lines) and given to the board in {:.1} ms",
+            h.mask.width(),
+            h.mask.height(),
+            h.loops.len(),
+            started.elapsed().as_secs_f32() * 1000.0
+        );
+    }
+    open.selected = key.map(str::to_string);
+    open.selection = held;
+}
+
 /// Keeps the open layer's board the same as the document, and opens it once the renderer is
 /// ready. Not under a stroke being painted.
 pub(crate) fn sync(app: &mut FigApp) {
@@ -976,6 +1100,8 @@ pub(crate) fn sync(app: &mut FigApp) {
         if open.board.lost() {
             app.paint.studio.wake();
         }
+        // (a piece lifted off that board has no board to go back to: the layer is read anew)
+        app.paint.sel.float = None;
     }
     match app.paint.studio.progress() {
         Progress::Starting => {}

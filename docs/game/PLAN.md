@@ -275,7 +275,7 @@ in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engi
 - [x] G18.5 Stabilisation: smoothing, and the pulled-string mode, for pixel and vector strokes.
 - [x] G18.6 Layers: blend mode, opacity, alpha lock, clipping by the parent (painting inside a selected
   shape), groups that do not mask.
-- [ ] G18.7 Selection: rectangle, ellipse, freehand, automatic; add, subtract, invert, feather; move, scale,
+- [x] G18.7 Selection: rectangle, ellipse, freehand, automatic; add, subtract, invert, feather; move, scale,
   rotate; cut, copy, paste; painting only inside it.
 - [ ] G18.8 Vector brush: the vector pencil made good (from the owner's answer on what is bad).
 - [ ] G18.9 Guide (`painting.md`) and wrap-up.

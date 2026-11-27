@@ -3,6 +3,46 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.7 (2026-11-26): Selection. A painting can be selected in part, and everything then works
+  on that part only:
+  - **Four selection tools** in Paint mode, sharing one button of the pill: rectangle (M),
+    ellipse (M again or Shift+M), freehand (Q), automatic by colour with a tolerance (W). Shift
+    adds, Alt takes away, both keep what the two share; the pill shows the same four choices as
+    buttons, lit while a key is held. A moving outline ("marching ants") shows what is selected.
+  - **Select all, deselect, invert, feather** in a chip beside the Pixel / Vector switch, with
+    Ctrl+A, Ctrl+D and Shift+Ctrl+I; each shortcut is in its tooltip.
+  - **Brush, eraser, smudge and fill change only what is selected**, live as the stroke is drawn
+    (the mask goes to ProCraft's shaders), by command too (`paint.stroke`, `paint.fill`).
+  - **Move (V)**: what is selected floats with handles: drag to move, corners and sides to
+    scale, the knob to turn, buttons to flip and to turn a quarter; Enter lands it as one undo
+    step, Esc or Ctrl+Z put it back. Nothing is resampled until it lands (see Decisions for the
+    resampling).
+  - **Cut, copy, paste, delete**: through Graybox's own clipboard path, as the sprite's. A
+    selection copied in a painting pastes into another painting, into a sprite and into Design
+    as a picture; a picture another program copied floats in the middle of the painting.
+  - The selection is the layer's own: saved with the file, one undo step for each change.
+  - Code: `crates/paint/src/select.rs` (`Mask`: shapes, flood, combine, invert, feather,
+    outline, confine) and `place.rs` (`Matrix`, `lift`, `placed`, `moved`, `lay`), both pure and
+    built for wasm; engine `cmd/paint_select.rs` (`paint.select`, `paint.clear`,
+    `paint.transform`, `paint.paste`; `paint.stroke`, `paint.fill` and `paint.get` know the
+    selection); `crates/paint-gpu` `Surface::select`; app `game/paint/select.rs` (tools, chip,
+    outline, clipboard) and `float.rs` (the floating piece). Tests: 21 of the masks and the
+    placing, 10 of the commands, 15 UI tests (`select_tests.rs`; the clipboard is a stand-in,
+    none touches the real one).
+  - **Checked in the app** (release, scratch file, own settings folder; no copy, cut or paste
+    there, so the owner's clipboard was never touched): each tool and each way of joining, the
+    keys, the four painting tools inside a feathered selection, the piece moved, scaled, turned,
+    landed (one step each) and put back with Esc, Delete, and the selection still there after a
+    save and a restart. **Numbers on a 2048×2048 painting**: the outline of an ellipse 1750 px
+    wide (4100 corners) is drawn in 0.12 ms a frame (95%: 0.14), a wobbly freehand one (9068
+    corners) in 0.20 ms (95%: 0.24, longest 0.27); a floating piece of 1436×1496 up to the whole
+    2048×2048 is carried, scaled and turned at a frame every 5.0 ms (95%: 5.1 to 10.1, longest
+    10.4: the pace the test sent the pointer at, the app never fell behind). Once each: a new
+    selection read, outlined and given to the board 14 to 21 ms; the piece lifted 39 to 63 ms;
+    landing 87 to 98 ms after a move (pixels copied), 137 ms turned, 178 ms scaled (resampled,
+    stored and encoded); the automatic selection 60 ms.
+  - Only the owner can check: the pen's feel with the selection tools and the handles, and copy
+    and paste to and from other programs through the real Windows clipboard.
 - G18.6 leftovers (2026-11-26), asked by the orchestrator before G18.7 (alpha lock and Clip in
   the panel, the click, and the open painting's look: three commits):
   - **An open painting shows with its own blend mode and opacity**, as the page will show it once
@@ -1626,6 +1666,51 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.7 (2026-11-26), taken without the owner (what someone used to painting apps expects):
+  - **The selection is the layer's own and is saved with the file** (a grey picture kept with the
+    layer); every change to it is one undo step, as in the painting apps. Leaving Paint mode
+    keeps it: opened again, the layer still paints only inside it.
+  - **Keys**: Shift adds, Alt takes away, both keep what the two share; the pill's four buttons
+    (New, Add, Take away, Keep what both select) do the same for a pen with no keyboard at
+    hand and light up while a key is held. Shift pressed *after* the press makes a square or a
+    circle (pressed before, it adds). A click without a drag deselects. Alt is the eyedropper
+    only with a tool that paints.
+  - **Shortcuts** (all free in Paint mode): M rectangle (M again or Shift+M: ellipse), Q
+    freehand, W automatic, V move; Ctrl+A all, Ctrl+D deselect, Shift+Ctrl+I invert; Delete
+    clears what is selected (nothing with no selection: a slip of the finger must not empty a
+    painting); Ctrl+C / X / V. Each is in its tooltip.
+  - **The four selection tools share one button of the pill** (it shows the one used last; a
+    click on it while one is in hand takes the next), so the pill keeps its width at 1440.
+  - **The Move tool lifts at once**: with it in hand the selected pixels (the whole painting with
+    nothing selected) already float with their handles. A drag anywhere moves the piece, a
+    corner scales keeping proportions (Shift frees them), a side scales one way, the knob over
+    the top turns (Shift: steps of 15°); arrows nudge by 1 pixel (Shift: 10). Moves are on whole
+    pixels. **Enter lands, Esc or Ctrl+Z put it back**; another tool, Done, a save or an export
+    land it too. A piece nobody touched lands as nothing (no undo step). Esc goes in order: a
+    selection being dragged out, the piece, the selection, then leaving Paint mode.
+  - **Resampling**: nothing is resampled while the piece floats (the screen stretches one
+    texture). Landing resamples once, from the pixels lifted: bilinear in premultiplied colour,
+    and when shrinking each new pixel averages a grid of spots (up to 8×8) so nothing shimmers;
+    whole-pixel moves, flips and quarter turns copy pixels exactly. Scaling a piece twice in two
+    landings resamples twice (as everywhere); scaling it twice before landing resamples once.
+  - **Paste**: a picture another program copied floats in the middle, made to fit when it is
+    larger than the painting; our own copy floats where it was copied; with neither, the copy a
+    sprite made. The pixels copied last win between a sprite and a painting, and both give way
+    to layers copied later in Design. A pasted piece lands *over* what is there and lets go of
+    the selection. With nothing selected, copy and cut take the whole painting.
+  - **A feathered selection moved leaves a faint ring where it was** (each edge pixel was taken
+    in part, and paint laid through the same soft edge is taken in part again): this is what
+    the painting apps do too.
+  - **The selection's chip** (select all, deselect, invert, feather) floats right of the Pixel /
+    Vector switch while a selection tool or Move is in hand or something is selected. Feather
+    starts at 8 px, the automatic selection's tolerance at 15%.
+  - Limits: a floating piece shows as Normal at the layer's opacity until it lands (a blend mode
+    on the layer shows again as it lands); the automatic selection refuses while strokes still
+    wait for the renderer; a stroke drawn in the app's first seconds (the renderer starting)
+    shows as a plain line across the selection until it is painted, inside it only; a pasted
+    picture larger than the GPU's largest texture shows only its box while it floats; in Design,
+    paste with exactly one layer selected that takes image fills puts the picture in that
+    layer's fill (upstream's behaviour) instead of making a new picture layer.
 - G18.6 leftovers (2026-11-26):
   - **The blend mode and the clipped layers are one commit**, not two as asked: both are the same
     step (the open layer's picture dressed from the pictures around it), and one without the
@@ -2206,6 +2291,12 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.7 Selection: `crates/ui-egui/src/icons.rs` / `icons/draw.rs` (six icons drawn in code:
+  `SelectEllipse`, `SelectNew`, `SelectAll`, `Deselect`, `SelectInvert`, `Feather`);
+  `crates/engine/src/tests.rs` `every_command_survives_junk_params` (two junk rows for
+  `paint.select`, `paint.clear`, `paint.transform`, `paint.paste`). Not upstream: the commands
+  are in our `cmd/paint_select.rs` (a `#[path]` module of `cmd/paint_layer.rs`), the masks in
+  `crates/paint/src/select.rs` and `place.rs`.
 - G18.6 Layers: `crates/render/src/draw.rs` `draw_layer` (a layer clipped to the one below it is
   drawn by `paint_layer::clipped`), and `mask_pixels` and `draw_masked` made `pub(crate)` for
   it; `crates/ui-egui/src/panels/layers.rs` `node_icon` (a paint layer shows the brush) and the

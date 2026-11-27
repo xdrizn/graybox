@@ -59,7 +59,8 @@ fn fields(tool: Tool) -> &'static [Field] {
     match tool {
         Tool::Brush | Tool::Eraser | Tool::Smudge => &[Field::Size, Field::Opacity],
         Tool::Fill => &[Field::Tolerance],
-        Tool::Eyedropper => &[],
+        // (the selection tools and the Move tool have options of their own)
+        Tool::Eyedropper | Tool::Marquee | Tool::Ellipse | Tool::Lasso | Tool::Wand | Tool::Move => &[],
     }
 }
 
@@ -71,7 +72,7 @@ const OPTIONS_W: f32 = super::brushes::BUTTON_W + GAP + FIELD_W + GAP + 100.0;
 fn edit_width(label: bool) -> f32 {
     let label_w = if label { LABEL_W + GAP } else { 0.0 };
     PAD * 2.0
-        + Tool::ALL.len() as f32 * (TOOL_CELL + GAP)
+        + Tool::SLOTS.len() as f32 * (TOOL_CELL + GAP)
         + DIVIDER
         + GAP
         + TOOL_CELL
@@ -102,7 +103,7 @@ fn edit_rect(app: &FigApp) -> Rect {
 
 /// Where the colour is in the pill at `rect`: after the tools, whatever the tool in hand.
 fn swatch_cell(rect: Rect) -> Rect {
-    let x = rect.min.x + PAD + Tool::ALL.len() as f32 * (TOOL_CELL + GAP) + DIVIDER + GAP;
+    let x = rect.min.x + PAD + Tool::SLOTS.len() as f32 * (TOOL_CELL + GAP) + DIVIDER + GAP;
     Rect::from_center_size(pos2(x + TOOL_CELL / 2.0, rect.center().y), vec2(TOOL_CELL, TOOL_CELL))
 }
 
@@ -134,8 +135,15 @@ pub(super) fn pen_graph(app: &FigApp) -> Rect {
 #[cfg(test)]
 pub(super) fn tool_button(app: &FigApp, tool: Tool) -> egui::Pos2 {
     let rect = edit_rect(app);
-    let i = Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0) as f32;
+    let i = tool.slot() as f32;
     pos2(rect.min.x + PAD + i * (TOOL_CELL + GAP) + TOOL_CELL / 2.0, rect.center().y)
+}
+
+/// Where a way of joining selections is in the pill now.
+#[cfg(test)]
+pub(super) fn op_button(app: &FigApp, op: figcraft_paint::select::Op) -> egui::Pos2 {
+    let rect = edit_rect(app);
+    super::select::op_at(brush_cell(rect).min.x, rect.center().y, op)
 }
 
 /// Where the colour, the brush button, a set of the brush list (0: Recent) and a row of it are
@@ -311,15 +319,27 @@ pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
     };
     kind_switch(app, ui, pill);
     // How strokes are steadied, beside the switch: the same place on both of its sides.
-    if matches!(app.paint.mode, Mode::Edit(_)) {
+    if let Mode::Edit(id) = app.paint.mode {
         super::steady::chip(app, ui, kind_cells(pill).0);
+        // And the selection's own buttons, on its other side.
+        super::select::chip(app, ui, kind_cells(pill).0, id);
     }
     true
 }
 
 /// A number in the pill, dragged or typed.
 #[allow(clippy::too_many_arguments)]
-fn field(ui: &mut Ui, x: f32, cy: f32, w: f32, value: &mut f64, range: std::ops::RangeInclusive<f64>, prefix: &str, suffix: &str, tip: &str) {
+pub(super) fn field(
+    ui: &mut Ui,
+    x: f32,
+    cy: f32,
+    w: f32,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    prefix: &str,
+    suffix: &str,
+    tip: &str,
+) {
     let r = Rect::from_min_size(pos2(x, cy - 12.0), vec2(w, 24.0));
     ui.put(r, egui::DragValue::new(value).range(range).prefix(format!("{prefix} ")).suffix(suffix).speed(0.5).max_decimals(0)).on_hover_text(tip);
 }
@@ -341,17 +361,38 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
     let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t);
     let cy = rect.center().y;
     let mut x = rect.min.x + PAD;
-    for tool in Tool::ALL {
+    for (i, slot) in Tool::SLOTS.iter().enumerate() {
         let r = Rect::from_center_size(pos2(x + TOOL_CELL / 2.0, cy), vec2(TOOL_CELL, TOOL_CELL));
+        // The button shows the tool in hand; the selection tools' one, else, the one used last.
+        let in_hand = slot.contains(&app.paint.tool);
+        let several = slot.len() > 1;
+        let tool = match (in_hand, several) {
+            (true, _) => app.paint.tool,
+            (false, true) => app.paint.sel.shown,
+            (false, false) => slot.first().copied().unwrap_or_default(),
+        };
         let more = match tool {
             Tool::Smudge => "\nDrags the paint that is there",
-            Tool::Fill => "\nPours the colour into the area clicked",
-            Tool::Eyedropper => "\nTakes the colour under the pointer (Alt, with any tool)",
+            Tool::Fill => "\nPours the colour into the area clicked: inside the selection, when there is one",
+            Tool::Eyedropper => "\nTakes the colour under the pointer (Alt, with a tool that paints)",
+            Tool::Marquee | Tool::Ellipse | Tool::Lasso | Tool::Wand => {
+                "\nThe brush, the eraser, the smudge and the fill then change only what is selected\nShift adds, Alt takes away, both keep what the two share\nClick again for the next: rectangle M, ellipse Shift+M, freehand Q, automatic W"
+            }
+            Tool::Move => "\nMoves, scales and turns what is selected (the whole painting with nothing selected)\nEnter places it, Esc puts it back",
             Tool::Brush | Tool::Eraser => "",
         };
         let tip = format!("{}  {}{more}", tool.label(), pretty_shortcut(tool.key()));
-        if tool_cell(ui, &t, r, ("paint_tool", tool.label()), tool.icon(), app.paint.tool == tool, &tip).clicked() {
-            app.paint.tool = tool;
+        if tool_cell(ui, &t, r, ("paint_tool", i), tool.icon(), in_hand, &tip).clicked() {
+            // (a click on the selection tools' button while one is in hand takes the next)
+            let at = slot.iter().position(|s| *s == tool).unwrap_or(0);
+            let next = if in_hand && several { slot.get((at + 1) % slot.len()).copied().unwrap_or(tool) } else { tool };
+            app.paint.pick(next);
+        }
+        if several {
+            // (the small corner that says more tools are behind this button)
+            let c = r.right_bottom() - vec2(5.0, 5.0);
+            let corner = vec![c + vec2(2.5, -2.5), c + vec2(2.5, 2.5), c + vec2(-2.5, 2.5)];
+            ui.painter().add(egui::Shape::convex_polygon(corner, if in_hand { t.accent_on } else { t.icon_secondary }, Stroke::NONE));
         }
         x += TOOL_CELL + GAP;
     }
@@ -373,6 +414,11 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
     if app.paint.tool == Tool::Eyedropper {
         let hint = "Click the page to take its colour";
         ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, hint, crate::theme::regular(11.5), t.text_tertiary);
+    }
+    if app.paint.tool.selects() {
+        super::select::options(app, ui, x, cy, &t);
+    } else if app.paint.tool == Tool::Move {
+        super::select::move_options(app, ui, x, cy, &t);
     }
     let shown = fields(app.paint.tool);
     for f in shown {

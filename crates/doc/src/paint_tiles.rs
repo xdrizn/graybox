@@ -15,6 +15,10 @@ pub const KEY: &str = "graybox.paint";
 /// shows only where the layer below it does.
 pub const CLIP_KEY: &str = "graybox.paint.clip";
 
+/// The plugin data key of a paint layer's selection (as `figcraft_paint::select::KEY`): the key of
+/// the grey picture it is kept in (G18.7).
+pub const SELECT_KEY: &str = "graybox.paint.selection";
+
 /// What a layer clipped to the one below it (G18.6) shows through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clip {
@@ -70,9 +74,13 @@ struct Tiles {
     tiles: BTreeMap<String, String>,
 }
 
-/// Adds the image keys of `n`'s paint tiles to `out` (nothing for a layer that isn't a paint layer).
+/// Adds the image keys of `n`'s paint tiles, and of its selection, to `out` (nothing for a layer
+/// that isn't a paint layer).
 pub fn tiles(n: &Node, out: &mut BTreeSet<String>) {
     let Some(json) = n.plugin_data.get(KEY) else { return };
+    if let Some(key) = n.plugin_data.get(SELECT_KEY) {
+        out.insert(key.clone());
+    }
     if let Ok(t) = serde_json::from_str::<Tiles>(json) {
         out.extend(t.tiles.into_values());
     }

@@ -12,7 +12,7 @@ use serde_json::json;
 use web_time::Instant;
 
 use super::pen::From;
-use super::{Drawing, Job, MAX_BRUSH, Mode, Tool, commit, enter, is_paint_layer, layer_of, leave, settle, to_page, union, zoom_of};
+use super::{Drawing, Job, MAX_BRUSH, Mode, Tool, commit, enter, float, is_paint_layer, layer_of, leave, select, settle, to_page, union, zoom_of};
 use crate::FigApp;
 
 /// A brush circle smaller than this on screen (points across) is shown as a crosshair.
@@ -38,9 +38,14 @@ pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos:
         }
         Mode::New => new_painting(app, ui, resp, pos),
         Mode::Edit(id) => {
-            // Alt holds the eyedropper with any tool (not under a stroke being drawn).
-            app.paint.picking = ui.input(|i| i.modifiers.alt) && app.paint.drawing.is_none() && app.paint.tool != Tool::Eyedropper;
+            float::settle(app);
+            // Alt holds the eyedropper with a tool that paints (not under a stroke being drawn);
+            // with a selection tool it takes from the selection.
+            let in_hand = app.paint.tool;
+            let paints = !in_hand.selects() && !matches!(in_hand, Tool::Eyedropper | Tool::Move);
+            app.paint.picking = paints && ui.input(|i| i.modifiers.alt) && app.paint.drawing.is_none();
             let tool = app.paint.tool_now();
+            let mut pointer = None;
             // (a stroke begun with a tool goes on to its end whatever tool is picked meanwhile)
             if tool.strokes() || app.paint.drawing.is_some() {
                 stroke(app, ui, resp.hovered() && tool.strokes(), id);
@@ -54,13 +59,15 @@ pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos:
                 }
                 // (pressed and dragged, it follows the pointer)
                 Tool::Eyedropper if down && resp.hovered() && app.paint.drawing.is_none() => super::pick(app, pos),
+                t if t.selects() => select::pointer(app, ui, resp.hovered(), id, pos),
+                Tool::Move => pointer = Some(float::pointer(app, ui, resp.hovered(), id, pos)),
                 _ => {}
             }
             if resp.hovered() {
                 let size = app.paint.tip().map_or(0.0, |t| t.size);
                 let across = layer_of(app, id).and_then(|l| to_page(app, id, &l)).map_or(0.0, |xf| zoom_of(app, xf) * size);
                 let circle = tool.strokes() && across >= CURSOR_FROM;
-                let icon = if circle { egui::CursorIcon::None } else { egui::CursorIcon::Crosshair };
+                let icon = pointer.unwrap_or(if circle { egui::CursorIcon::None } else { egui::CursorIcon::Crosshair });
                 app.paint.cursor = Some(icon);
                 ui.ctx().set_cursor_icon(icon);
             }
@@ -76,6 +83,8 @@ pub(crate) fn off_canvas(app: &mut FigApp, ui: &egui::Ui) {
     if let (Mode::Edit(id), true) = (app.paint.mode, app.paint.drawing.is_some()) {
         stroke(app, ui, false, id);
     }
+    select::off_canvas(app, ui);
+    float::off_canvas(app, ui);
 }
 
 /// The pixel of layer `id` under screen point `pos` (none: off the layer).
@@ -356,8 +365,49 @@ pub(crate) fn step_size(size: f32, up: bool) -> f32 {
     (if up { size + step } else { size - step }).round().clamp(1.0, MAX_BRUSH)
 }
 
+/// The selection's keys with layer `id` open (G18.7): the tools (M: the rectangle, and again or
+/// with Shift the ellipse; Q: freehand; W: automatic; V: move); the arrows move a piece that
+/// floats; Esc drops a selection being dragged out, then puts a floating piece back, then lets go
+/// of the selection (and only then leaves Paint mode); Enter lands a floating piece; Delete takes
+/// away what is selected. True when the key was one of these.
+fn selection_key(app: &mut FigApp, id: NodeId, key: Key, held: egui::Modifiers, repeat: bool) -> bool {
+    // (held, the arrows go on)
+    if app.paint.tool == Tool::Move && float::nudge(app, key, held) {
+        return true;
+    }
+    if repeat {
+        return false;
+    }
+    match key {
+        Key::Escape if app.paint.sel.drag.take().is_some() => {}
+        Key::Escape if float::undo(app) => {}
+        Key::Escape if select::selected(app, id) => select::none(app, id),
+        Key::Enter if float::touched(app) => float::land(app),
+        Key::M => {
+            let ellipse = held.shift || app.paint.tool == Tool::Marquee;
+            app.paint.pick(if ellipse { Tool::Ellipse } else { Tool::Marquee });
+        }
+        Key::Q => app.paint.pick(Tool::Lasso),
+        Key::W => app.paint.pick(Tool::Wand),
+        Key::V => app.paint.pick(Tool::Move),
+        Key::Delete | Key::Backspace => select::clear(app, id),
+        _ => return false,
+    }
+    true
+}
+
 /// A key pressed in Paint mode: true when it was Paint mode's (the app's shortcuts leave it alone).
 pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
+    // The desktop shell sends Cmd/Ctrl+C, X and V as copy, cut and paste events, not keys; a
+    // browser sends both (`select::command_key` acts once a frame).
+    if matches!(app.paint.mode, Mode::Edit(_)) {
+        match ev {
+            Event::Copy => return select::command_key(app, Key::C, false),
+            Event::Cut => return select::command_key(app, Key::X, false),
+            Event::Paste(_) => return select::command_key(app, Key::V, false),
+            _ => {}
+        }
+    }
     let Event::Key { key, pressed: true, repeat, modifiers, .. } = ev else { return false };
     // Esc with the smoothing settings open closes them only (with the vector pencil too).
     if *key == Key::Escape && super::steady::close_if_open(app) {
@@ -389,10 +439,21 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
             cancel(app);
             return true;
         }
-        return false;
+        // And a selection being dragged out is dropped; a piece that floats goes back.
+        if *key == Key::Z && !modifiers.shift && editing && (app.paint.sel.drag.take().is_some() || float::undo(app)) {
+            return true;
+        }
+        // Select all, deselect, invert, copy, cut and paste work on the painting's pixels.
+        return editing && !*repeat && !modifiers.alt && select::command_key(app, *key, modifiers.shift);
     }
     if modifiers.alt {
         return false;
+    }
+    if let Mode::Edit(id) = app.paint.mode
+        && app.paint.drawing.is_none()
+        && selection_key(app, id, *key, *modifiers, *repeat)
+    {
+        return true;
     }
     let sizes = matches!(key, Key::OpenBracket | Key::CloseBracket);
     // 1 to 9 and 0: the opacity of the tool in hand, in tenths (0: all of it).
@@ -406,11 +467,11 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     match key {
         Key::Escape if app.paint.drawing.is_some() => cancel(app),
         Key::Escape | Key::Enter => leave(app),
-        Key::B if editing => app.paint.tool = Tool::Brush,
-        Key::E if editing => app.paint.tool = Tool::Eraser,
-        Key::S if editing => app.paint.tool = Tool::Smudge,
-        Key::G if editing => app.paint.tool = Tool::Fill,
-        Key::I if editing => app.paint.tool = Tool::Eyedropper,
+        Key::B if editing => app.paint.pick(Tool::Brush),
+        Key::E if editing => app.paint.pick(Tool::Eraser),
+        Key::S if editing => app.paint.pick(Tool::Smudge),
+        Key::G if editing => app.paint.pick(Tool::Fill),
+        Key::I if editing => app.paint.pick(Tool::Eyedropper),
         Key::OpenBracket | Key::CloseBracket => {
             if let Some(tip) = app.paint.tip_mut() {
                 tip.size = step_size(tip.size, *key == Key::CloseBracket);

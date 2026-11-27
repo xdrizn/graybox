@@ -10,6 +10,10 @@ use figcraft_paint::{PaintLayer, Patch, Raster, Rasterizer, Rect, Stroke, Tool};
 use serde_json::{Value, json};
 
 use crate::Session;
+
+// (G18.7: the selection)
+#[path = "paint_select_tests.rs"]
+mod select;
 use crate::cmd::file::{file_bytes, load_bytes};
 use crate::cmd::paint_layer::set_test_rasterizer;
 
@@ -536,7 +540,7 @@ fn brush_hands_the_app_the_settings_it_was_given_and_refuses_junk() {
         assert!(!refused(&mut s, "paint.brush", junk.clone()).is_empty(), "{junk}");
     }
     // the tool by its name; `eraser` is the older way to say two of them
-    for tool in ["brush", "eraser", "smudge", "fill", "eyedropper"] {
+    for tool in ["brush", "eraser", "smudge", "fill", "eyedropper", "marquee", "ellipse", "lasso", "wand", "move"] {
         assert_eq!(ex(&mut s, "paint.brush", json!({"tool": tool})), json!({"tool": tool}));
     }
     assert_eq!(ex(&mut s, "paint.brush", json!({"eraser": false})), json!({"tool": "brush"}));

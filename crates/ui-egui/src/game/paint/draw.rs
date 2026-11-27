@@ -22,6 +22,8 @@ const PIXELS_SHOWN_FROM: f32 = 2.0;
 /// then not drawn).
 pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
     settle(app);
+    super::select::tick(app, painter.ctx());
+    super::float::settle(app);
     app.paint.watch_canvas(app.canvas.preview_latency_ms, app.canvas.refine_latency_ms);
     sync(app);
     lingering(app, painter);
@@ -59,7 +61,7 @@ pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
 }
 
 /// A textured quad: `q` (top left, top right, bottom right, bottom left) showing the whole texture.
-fn quad(tex: egui::TextureId, q: [Pos2; 4], tint: Color32) -> Shape {
+pub(super) fn quad(tex: egui::TextureId, q: [Pos2; 4], tint: Color32) -> Shape {
     let mut m = Mesh::with_texture(tex);
     let uvs = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
     for (pos, uv) in q.iter().zip(uvs) {
@@ -87,11 +89,17 @@ fn tint(app: &FigApp, id: NodeId) -> Color32 {
 
 /// The layer just left stays drawn until the canvas's own picture shows it again.
 fn lingering(app: &mut FigApp, painter: &egui::Painter) {
-    let Some((open, since)) = app.paint.linger.take() else { return };
+    let Some((mut open, since)) = app.paint.linger.take() else { return };
     if app.paint.caught_up(since) || matches!(app.paint.mode, Mode::Edit(id) if id == open.id) {
         return;
     }
     let Some(xf) = to_page(app, open.id, &open.synced) else { return };
+    // (a piece that landed as the layer was left: its picture is brought up to it)
+    if open.stale.is_some() {
+        let dress = super::inplace::dress(app, open.id).filter(|_| open.dressed != 0).map(|(dress, made)| (dress, made, xf));
+        let nearest = open.nearest;
+        let _ = show(painter.ctx(), &mut open, nearest, dress);
+    }
     if let Some(tex) = &open.texture {
         let placed = super::inplace::under_kept(app, painter, open.id);
         painter.add(quad(tex.id(), corners(app, xf, &open.synced), if placed { Color32::WHITE } else { tint(app, open.id) }));
@@ -235,6 +243,7 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
     // Drawn in its place once the canvas's own picture has let the layer go (it would show twice).
     let q = corners(app, xf, &layer);
     let hidden = app.paint.hidden.id == Some(id) && app.paint.hidden.since.is_some_and(|since| app.paint.caught_up(since));
+    let nearest = zoom * ctx.pixels_per_point() >= PIXELS_SHOWN_FROM;
     if hidden && app.paint.open.as_ref().is_some_and(|o| o.id == id) {
         super::inplace::ready(app, &ctx, id, &q);
     }
@@ -242,7 +251,7 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
     if let Some(mut open) = app.paint.open.take_if(|o| o.id == id) {
         let started = Instant::now();
         let dress = super::inplace::dress(app, id).filter(|_| hidden).map(|(dress, made)| (dress, made, xf));
-        match show(&ctx, &mut open, zoom * ctx.pixels_per_point() >= PIXELS_SHOWN_FROM, dress) {
+        match show(&ctx, &mut open, nearest, dress) {
             Ok(()) => app.paint.open = Some(open),
             // A lost device: the layer is opened again on a new one.
             Err(_) if open.board.lost() => app.paint.studio.wake(),
@@ -261,15 +270,26 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
     if let Some(tex) = app.paint.open.as_ref().and_then(|o| o.texture.as_ref()).map(egui::TextureHandle::id) {
         // What is behind it in its box, its own picture, then what hides it and what is in front.
         // Where that can't be drawn, its picture is over everything, with the layer's opacity.
+        // A piece that floats is drawn over the layer's picture, under what is in front of it.
+        let own = tint(app, id);
         if hidden {
             let placed = super::inplace::under(app, painter, id);
-            painter.add(quad(tex, q, if placed { Color32::WHITE } else { tint(app, id) }));
+            painter.add(quad(tex, q, if placed { Color32::WHITE } else { own }));
+            super::float::picture(app, painter, id, xf, nearest, own);
             super::inplace::over(app, painter, id);
         } else {
+            super::float::picture(app, painter, id, xf, nearest, own);
             ctx.request_repaint();
         }
+    } else {
+        // (a pasted picture floats before the layer's own picture is there)
+        let own = tint(app, id);
+        super::float::picture(app, painter, id, xf, nearest, own);
     }
     painter.add(Shape::closed_line(q.to_vec(), Stroke::new(1.0, t.accent.gamma_multiply(0.7))));
+    // The selection's moving outline, and the handles of a piece that floats.
+    super::select::draw(app, painter, id, &layer, xf);
+    super::float::handles(app, painter, id, xf);
     // What the renderer hasn't painted yet.
     let file = super::file_of(app);
     for w in &app.paint.waiting {

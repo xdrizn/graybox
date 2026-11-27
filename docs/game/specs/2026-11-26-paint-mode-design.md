@@ -176,6 +176,16 @@ making it when there is none yet: `{id, made}`. `paint.create` takes `index` (it
 parent's layers); `paint.get` says `lock: true` and `clip: true` when they are on. All are in the
 junk-parameter sweep.
 
+Added in G18.7: `paint.select {id, kind, op?, from?, to?, points?, x?, y?, tolerance?, radius?}`
+(`kind`: `rect`, `ellipse`, `lasso`, `color`, `all`, `none`, `invert`, `feather`; `op`: `replace`,
+`add`, `subtract`, `intersect`), `paint.clear {id}` (clears what is selected, the whole painting
+when nothing is), `paint.transform {id, matrix}` (lifts what is selected, carries it through the
+matrix and lays it back over what is there; the selection goes with it) and `paint.paste {id, png,
+x?, y? | matrix?}` (lays a picture over the layer; the selection is let go). Each is one undo
+step. `paint.stroke` and `paint.fill` change only what is selected; `paint.get` says `selection`
+(the box round it) and takes `selected: true` with `png`; `paint.brush` takes the tools
+`marquee`, `ellipse`, `lasso`, `wand` and `move`. All are in the junk-parameter sweep.
+
 Added in G18.5: `paint.steady {mode?, amount?, length?}` (how strokes are steadied: `off`,
 `smooth` with an amount of 0.01 to 1, or `string` with a length of 2 to 200 screen points; asks
 the app, not undoable).
@@ -202,6 +212,7 @@ and sets brush, size and opacity on the tool in hand.
   brushes on a paint layer (**Pixel**) and the vector pencil (**Vector**), chosen with a small
   switch that floats over the pill. The switch shows over Paint mode's own pill, and over the
   app's toolbar while the pencil or its eraser is in hand.
+- (Since G18.7 the pill also has the selection tools and Move: see "Selection".)
 - Five tools: brush, eraser, smudge, fill, eyedropper (B, E, S, G, I). Brush, eraser and smudge
   are strokes (`figcraft_paint::Tool::{Paint, Erase, Smudge}`) and each keeps its own brush, size
   and opacity. Fill and eyedropper are clicks.
@@ -306,9 +317,63 @@ and sets brush, size and opacity on the tool in hand.
   - Not made, and the layer drawn over everything as before, when the canvas shows outlines,
     whole pixels (pixel preview) or a soft proof, or when the layer or a layer it is in is hidden
     (it can still be painted on).
-  - Limits: while open, the layer blends as Normal and shows without its own effects; layers
-    clipped to it are hidden until it is left (their mask is its live picture); a blend mode on a
-    layer in front of it is approximated where it overlaps the paint.
+  - Limits: while open, the layer shows without its own effects (its blend mode, its opacity and
+    the layers clipped to it do show since the G18.6 leftovers: `game/paint/dress.rs`); inside a
+    parent that blends, is faint or has effects it blends as Normal; a blend mode on a layer in
+    front of it is approximated where it overlaps the paint.
+
+### Selection (as built in G18.7)
+
+- **What it is**: one byte of coverage for each pixel of the layer (`figcraft_paint::Mask`,
+  `crates/paint/src/select.rs`), kept as a grey PNG in the document's images and named by the
+  layer's plugin data (`graybox.paint.selection`). It is the layer's own: saved with the file,
+  undone and redone like any change, and it follows the canvas when the painting grows or is
+  cropped (it is in the painting's pixels, so scaling the painting on the page leaves it as it
+  is). A soft edge (feather) selects in part.
+- **Making one** (`paint.select`): a rectangle, an ellipse, the inside of a freehand line (even-odd,
+  up to 20 000 points), or the joined area of like colour round a pixel (ProCraft's flood, with a
+  tolerance); each replaces, adds to, takes from or intersects the one there. All, none, invert
+  and feather (a box blur run three times, 0.5 to 250 pixels) act on the one there.
+- **Painting inside it**: every way of painting keeps to it. The engine's `paint.stroke` and
+  `paint.fill` mix what they painted with what was there by the coverage (`Mask::confine`). The
+  open layer's board gives the mask to ProCraft's canvas (`Canvas::set_selection`), whose stamp
+  and smudge shaders multiply by it, so the live stroke is confined on the GPU as it is drawn;
+  the fill confines its patch before it is uploaded. `paint.put` stores what the board painted
+  as it is (confining twice would thin a soft edge).
+- **Moving, scaling, turning** (`crates/paint/src/place.rs`, `paint.transform`): the selected
+  pixels are lifted (`lift`: the piece, and the layer without it), carried through a matrix and
+  laid back over what is there (`placed`, `lay`); the selection is carried too (`moved`). A move
+  by whole pixels, a flip and a quarter turn copy pixels exactly; anything else is resampled
+  once: bilinear in premultiplied colour, each new pixel averaging a grid of spots (up to 8×8)
+  when the piece shrinks, on up to 8 threads for large pieces (one on wasm).
+- **In the app** (`game/paint/select.rs`, `float.rs`):
+  - Tools: rectangle (M), ellipse (M again, or Shift+M), freehand (Q), automatic (W), sharing
+    one button of the pill, and Move (V). Shift adds, Alt takes away, both intersect; the pill's
+    four buttons do the same and light up with the keys. Shift after the press squares.
+  - The chip right of the Pixel / Vector switch: select all (Ctrl+A), deselect (Ctrl+D), invert
+    (Shift+Ctrl+I), feather (a field and a button).
+  - The outline ("marching ants") is the mask's edge at half coverage as closed lines along
+    pixel sides (`Mask::outline`, made once for each selection), drawn each frame as one mesh:
+    a white line with black dashes that move; only the part in sight is drawn.
+  - **The floating piece**: with Move in hand what is selected is lifted at once: the board
+    shows the layer without it and the piece is one texture drawn through a matrix, so carrying,
+    scaling and turning it cost a quad a frame and resample nothing. It lands (`paint.transform`,
+    one undo step) on Enter, another tool, Done, a save or an export; Esc or Ctrl+Z put it back.
+    A piece nobody touched lands as nothing.
+  - **Cut, copy, paste, delete**: copy keeps the pixels in the app and puts a picture on the
+    system clipboard (the sprite's path: `services::egui_copy_png`). Paste takes, in order, a
+    picture another program copied (floating in the middle, made to fit), our own copy (floating
+    where it was copied), the copy a sprite made; it lands with `paint.paste`. A sprite pastes
+    what a painting copied, and Design pastes it as a picture layer. No test touches the real
+    clipboard (a stand-in for the app's services).
+  - While the renderer is still starting, the outline is read from the document and strokes that
+    wait are painted inside the selection once it is ready.
+- Limits: a floating piece shows as Normal at the layer's opacity until it lands; a feathered
+  selection moved leaves a faint ring where it was (its edge pixels are taken in part); the
+  automatic selection refuses, with a line saying so, while strokes still wait for the renderer;
+  a stroke drawn while the renderer starts shows as a plain line across the selection until it
+  is painted; in the browser build
+  paintings are read-only, so there is no selection to make there.
 
 ### Stabilisation (as built in G18.5)
 

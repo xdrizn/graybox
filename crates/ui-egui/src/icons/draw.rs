@@ -366,6 +366,16 @@ fn draw_pixel_art(p: &P, icon: Icon) {
     }
 }
 
+/// Graybox: a dashed square, three dashes a side (what the selection icons of G18.7 share).
+fn dashed_square(p: &P) {
+    for (a, b) in [(2.5, 5.0), (7.0, 9.0), (11.0, 13.5)] {
+        p.line(a, 2.5, b, 2.5);
+        p.line(a, 13.5, b, 13.5);
+        p.line(2.5, a, 2.5, b);
+        p.line(13.5, a, 13.5, b);
+    }
+}
+
 /// Graybox: the painting icons (G18), drawn from simple primitives.
 fn draw_painting(p: &P, icon: Icon) {
     use Icon::*;
@@ -384,6 +394,39 @@ fn draw_painting(p: &P, icon: Icon) {
             p.fill(&[(8.4, 3.2), (12.8, 7.6), (2.4, 13.6)]);
             p.line(2.6, 9.4, 5.4, 6.6);
             p.line(6.6, 13.4, 9.4, 10.6);
+        }
+        // Graybox: a dashed ellipse (ellipse selection): eight dashes round a wide oval.
+        SelectEllipse => {
+            for i in 0..8 {
+                let a = |k: f32| (i as f32 + k) * std::f32::consts::FRAC_PI_4;
+                let at = |t: f32| (8.0 + 6.0 * t.cos(), 8.0 + 4.6 * t.sin());
+                p.path(&[at(a(0.1)), at(a(0.35)), at(a(0.6))], false);
+            }
+        }
+        // Graybox: a plain square (a new selection in place of the old one).
+        SelectNew => p.rect(3.5, 3.5, 12.5, 12.5, 0.0),
+        // Graybox: a dashed square with a solid one inside (select everything).
+        SelectAll => {
+            dashed_square(p);
+            p.fill_rect(5.5, 5.5, 10.5, 10.5, 0.0);
+        }
+        // Graybox: a dashed square struck through from corner to corner (deselect).
+        Deselect => {
+            dashed_square(p);
+            p.line(4.5, 11.5, 11.5, 4.5);
+        }
+        // Graybox: a square, the half below its diagonal filled (invert the selection).
+        SelectInvert => {
+            p.rect(3.0, 3.0, 13.0, 13.0, 0.0);
+            p.fill(&[(3.0, 13.0), (13.0, 3.0), (13.0, 13.0)]);
+        }
+        // Graybox: a disc inside a ring of dots (a soft edge round a selection).
+        Feather => {
+            p.dot(8.0, 8.0, 2.6);
+            for i in 0..10 {
+                let a = i as f32 * std::f32::consts::TAU / 10.0;
+                p.dot(8.0 + 5.6 * a.cos(), 8.0 + 5.6 * a.sin(), 0.65);
+            }
         }
         _ => {}
     }
@@ -754,7 +797,7 @@ fn draw(p: &P, icon: Icon) {
             draw_pixel_art(p, icon)
         }
         // Graybox: the painting icons (G18).
-        PaintBrush | Smudge => draw_painting(p, icon),
+        PaintBrush | Smudge | SelectEllipse | SelectNew | SelectAll | Deselect | SelectInvert | Feather => draw_painting(p, icon),
         // Graybox: a page with lines of text (the Documents tab).
         Document => {
             p.poly(&[(3.5, 2.5), (9.5, 2.5), (12.5, 5.5), (12.5, 13.5), (3.5, 13.5)], true);

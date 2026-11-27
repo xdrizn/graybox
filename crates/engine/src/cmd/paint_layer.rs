@@ -20,6 +20,11 @@ use super::CommandSpec;
 use crate::automation::params::{boolean, color_of, get, num, opt_id, req_id};
 use crate::{Result, Session, bad, spec};
 
+// (G18.7: the selection and what is done to the selected pixels)
+#[path = "paint_select.rs"]
+mod select;
+pub use select::{selection, selection_key};
+
 /// The size a paint layer is made with when none is given.
 const DEFAULT_SIDE: u32 = 1024;
 /// How far outside the layer a point may be given (pixels); further is brought in.
@@ -60,6 +65,12 @@ fn with_rasterizer<T>(f: impl FnOnce(&mut dyn Rasterizer) -> T) -> Option<T> {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
+    let mut all = own_specs();
+    all.extend(select::specs());
+    all
+}
+
+fn own_specs() -> Vec<CommandSpec> {
     vec![
         spec!(
             "paint.create",
@@ -134,7 +145,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "paint.brush",
             "Set the brush",
-            "{tool? (brush|eraser|smudge|fill|eyedropper: Paint mode's tool), brush? (its name in the brush library; \"\": the default one), size? (its width in the painting's pixels, 1–1000), opacity? (0–1) (brush, size and opacity are the tool's own: the brush, the eraser and the smudge each keep theirs), color?, tolerance? (0–1: how unlike the colour clicked the fill's area may be), eraser? (true: the same as tool eraser; false: tool brush)}  what Paint mode paints with next; only what is given changes → what was set",
+            "{tool? (brush|eraser|smudge|fill|eyedropper, or a selection tool: marquee|ellipse|lasso|wand, or move: Paint mode's tool), brush? (its name in the brush library; \"\": the default one), size? (its width in the painting's pixels, 1–1000), opacity? (0–1) (brush, size and opacity are the tool's own: the brush, the eraser and the smudge each keep theirs), color?, tolerance? (0–1: how unlike the colour clicked the fill's area may be), eraser? (true: the same as tool eraser; false: tool brush)}  what Paint mode paints with next; only what is given changes → what was set",
             false,
             brush
         ),
@@ -176,7 +187,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "paint.get",
             "Read a paint layer",
-            "{id, x?, y?, width?, height? (a box to read; default none), png? (true: the box, or the whole layer, as a base64 PNG)}  → {width, height, scale, tiles (how many hold paint), lock? (true: its transparency is locked), clip? (true: it is clipped to the layer below), used? [x, y, width, height] (the box round what is painted, with png), png?}",
+            "{id, x?, y?, width?, height? (a box to read; default none), png? (true: the box, or the whole layer, as a base64 PNG), selected? (true, with png: only what is selected, by default the box round the selection)}  → {width, height, scale, tiles (how many hold paint), lock? (true: its transparency is locked), clip? (true: it is clipped to the layer below), selection? [x, y, width, height] (the box round what is selected, when something is), used? [x, y, width, height] (the box round what is painted, with png), png?}",
             false,
             get_layer
         ),
@@ -250,6 +261,7 @@ pub fn flattened(doc: &Document) -> Option<Document> {
         n.plugin_data.remove(layer::KEY);
         n.plugin_data.remove(layer::CLIP_KEY);
         n.plugin_data.remove(layer::LOCK_KEY);
+        n.plugin_data.remove(figcraft_paint::select::KEY);
     }
     Some(flat)
 }
@@ -288,6 +300,8 @@ fn resize(cmd: &str, doc: &mut Document, id: NodeId, paint: &PaintLayer, left: i
     next.save(&mut doc.get_mut(id)?.plugin_data);
     let now: BTreeSet<String> = next.keys().map(str::to_string).collect();
     let_go(doc, were.difference(&now).cloned().collect());
+    // (its selection stays where it was on the painting)
+    select::resized(doc, id, paint, left, top, width, height);
     Ok(next)
 }
 
@@ -575,7 +589,7 @@ fn mode(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Paint mode's tools, as `paint.brush` names them.
-pub const TOOLS: [&str; 5] = ["brush", "eraser", "smudge", "fill", "eyedropper"];
+pub const TOOLS: [&str; 10] = ["brush", "eraser", "smudge", "fill", "eyedropper", "marquee", "ellipse", "lasso", "wand", "move"];
 
 fn brush(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "paint.brush";
@@ -586,7 +600,9 @@ fn brush(s: &mut Session, p: &Value) -> Result<Value> {
         (Some(Value::String(t)), _) if TOOLS.contains(&t.as_str()) => {
             set.insert("tool".into(), json!(t));
         }
-        (Some(v), _) if !v.is_null() => return Err(bad(cmd, "`tool` must be brush, eraser, smudge, fill or eyedropper")),
+        (Some(v), _) if !v.is_null() => {
+            return Err(bad(cmd, "`tool` must be brush, eraser, smudge, fill, eyedropper, marquee, ellipse, lasso, wand or move"));
+        }
         (_, Some(Value::Bool(on))) => {
             set.insert("tool".into(), json!(if *on { "eraser" } else { "brush" }));
         }
@@ -820,7 +836,8 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
     let painted = with_rasterizer(|r| r.stroke(&pixels, &stroke))
         .ok_or_else(|| bad(cmd, "brush strokes are painted on the GPU, by the desktop app: there is no brush renderer here (paint.put stores pixels painted elsewhere)"))?
         .map_err(|why| bad(cmd, why))?;
-    let Some(patch) = painted else { return Ok(json!({"changed": false})) };
+    // (with a selection, only what is selected changes)
+    let Some(patch) = painted.and_then(|patch| select::confined(s.doc().ok()?, id, &pixels, patch)) else { return Ok(json!({"changed": false})) };
     let changed = write(s, id, i64::from(patch.x), i64::from(patch.y), &patch.raster)?;
     Ok(json!({"changed": changed, "x": patch.x, "y": patch.y, "width": patch.raster.width(), "height": patch.raster.height()}))
 }
@@ -892,7 +909,7 @@ fn fill(s: &mut Session, p: &Value) -> Result<Value> {
     let lock = locked(s.doc()?, id);
     let filled =
         with_rasterizer(|r| r.fill(&pixels, (x, y), color, tolerance, lock)).ok_or_else(|| bad(cmd, NO_RENDERER))?.map_err(|why| bad(cmd, why))?;
-    let Some(patch) = filled else { return Ok(json!({"changed": false})) };
+    let Some(patch) = filled.and_then(|patch| select::confined(s.doc().ok()?, id, &pixels, patch)) else { return Ok(json!({"changed": false})) };
     let changed = write(s, id, i64::from(patch.x), i64::from(patch.y), &patch.raster)?;
     Ok(json!({"changed": changed, "x": patch.x, "y": patch.y, "width": patch.raster.width(), "height": patch.raster.height()}))
 }
@@ -946,11 +963,21 @@ fn get_layer(s: &mut Session, p: &Value) -> Result<Value> {
             o.insert("clip".into(), json!(true));
         }
     }
+    let mask = selection(doc, id);
+    if let (Some(m), Some(o)) = (&mask, out.as_object_mut()) {
+        o.insert("selection".into(), select::said(Some(m)));
+    }
     if boolean(p, "png").unwrap_or(false) {
         let most = f64::from(raster::MAX_SIDE);
         let at = |key: &str, default: u32| -> Result<u32> { Ok(whole(cmd, p, key, 0.0, most)?.map_or(default, |v| v as u32)) };
-        let rect = figcraft_paint::Rect::new(at("x", 0)?, at("y", 0)?, at("width", paint.width)?, at("height", paint.height)?);
-        let pixels = paint.read(rect, image(doc)).ok_or_else(|| bad(cmd, "that box is off the layer"))?;
+        // (only what is selected: the box round the selection, each pixel as far as it is selected)
+        let only = mask.as_ref().filter(|_| boolean(p, "selected").unwrap_or(false));
+        let all = only.and_then(|m| m.bounds()).unwrap_or(paint.bounds());
+        let rect = figcraft_paint::Rect::new(at("x", all.x)?, at("y", all.y)?, at("width", all.width)?, at("height", all.height)?);
+        let mut pixels = paint.read(rect, image(doc)).ok_or_else(|| bad(cmd, "that box is off the layer"))?;
+        if let Some(m) = only {
+            pixels = pixels.covered(&m.part(rect)).ok_or_else(|| bad(cmd, "that box is off the layer"))?;
+        }
         let png = pixels.to_png().ok_or_else(|| bad(cmd, "the picture couldn't be made"))?;
         if let Some(o) = out.as_object_mut() {
             o.insert("png".into(), json!(base64::engine::general_purpose::STANDARD.encode(png)));

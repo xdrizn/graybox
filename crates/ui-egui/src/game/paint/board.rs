@@ -2,7 +2,7 @@
 //! (`figcraft-paint-gpu`: ProCraft's engine on a GPU device of its own), a plain stand-in in tests,
 //! and nothing in the browser build, where paint layers only show.
 
-use figcraft_paint::{Raster, Rect, Sample, Stroke};
+use figcraft_paint::{Mask, Raster, Rect, Sample, Stroke};
 
 /// One paint layer held ready to be painted, a stroke at a time.
 pub(crate) trait Board {
@@ -25,6 +25,9 @@ pub(crate) trait Board {
     /// within `tolerance` (0 to 1) of that pixel's: the box it changed (none: nothing changed).
     /// With `lock` the layer's transparency stays as it is. Not under an open stroke.
     fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32, lock: bool) -> Result<Option<Rect>, String>;
+    /// Sets the layer's selection (none: all of it): strokes begun and fills poured from now on
+    /// change only what is selected.
+    fn select(&mut self, mask: Option<&Mask>);
     /// The layer's pixels in `rect`, without a stroke still open.
     fn read(&self, rect: Rect) -> Result<Raster, String>;
     /// What is to be shown of `rect` (the part on the layer): the layer with the open stroke, as
@@ -177,7 +180,7 @@ impl Studio for Unavailable {
 
 #[cfg(all(not(test), not(target_arch = "wasm32")))]
 mod gpu {
-    use figcraft_paint::{Raster, Rect, Sample, Stroke};
+    use figcraft_paint::{Mask, Raster, Rect, Sample, Stroke};
     use figcraft_paint_gpu::library::{self, Outcome};
     use figcraft_paint_gpu::preview::{self, Previews};
     use figcraft_paint_gpu::{Device, Live, Painter, Surface};
@@ -337,6 +340,10 @@ mod gpu {
                 return Err("a stroke is being drawn".to_string());
             }
             self.surface.fill(at, color, tolerance, lock)
+        }
+
+        fn select(&mut self, mask: Option<&Mask>) {
+            self.surface.select(mask);
         }
 
         fn read(&self, rect: Rect) -> Result<Raster, String> {

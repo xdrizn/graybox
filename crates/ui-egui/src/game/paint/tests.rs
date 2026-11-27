@@ -26,6 +26,9 @@ use super::steady::{self, Way};
 use super::{Board, Kind, Mode, Progress, Studio, Tool, brushes, layers, panel};
 use crate::layers_drag_tests::Ui;
 
+#[path = "select_tests.rs"]
+mod select;
+
 /// What the stand-in renderer was asked, for the tests to look at and steer.
 #[derive(Default)]
 pub(crate) struct State {
@@ -89,7 +92,7 @@ impl Studio for Fake {
 
     fn open(&mut self, pixels: &Raster) -> Result<Box<dyn Board>, String> {
         self.0.borrow_mut().opened.push((pixels.width(), pixels.height()));
-        Ok(Box::new(Plain { layer: pixels.clone(), open: None, state: self.0.clone() }))
+        Ok(Box::new(Plain { layer: pixels.clone(), open: None, mask: None, state: self.0.clone() }))
     }
 
     fn shelf_version(&self) -> u64 {
@@ -165,7 +168,22 @@ impl Studio for Fake {
 struct Plain {
     layer: Raster,
     open: Option<(Stroke, Raster, Option<Rect>)>,
+    /// The layer's selection: a stroke that ends and a fill change only what it selects.
+    mask: Option<figcraft_paint::Mask>,
     state: Rc<RefCell<State>>,
+}
+
+impl Plain {
+    /// Makes the layer `after` inside box `reach`, as far as the selection lets it.
+    fn take(&mut self, after: &Raster, reach: Option<Rect>) {
+        let Some(reach) = reach.map(|r| r.intersect(self.layer.bounds())).filter(|r| !r.is_empty()) else { return };
+        let (Some(was), Some(now)) = (self.layer.crop(reach), after.crop(reach)) else { return };
+        let kept = match &self.mask {
+            Some(mask) => mask.confine(reach.x, reach.y, &was, &now).unwrap_or(was),
+            None => now,
+        };
+        self.layer.put(i64::from(reach.x), i64::from(reach.y), &kept);
+    }
 }
 
 impl Board for Plain {
@@ -244,7 +262,7 @@ impl Board for Plain {
 
     fn end(&mut self) -> Option<Rect> {
         let (_, picture, reach) = self.open.take()?;
-        self.layer = picture;
+        self.take(&picture, reach);
         reach
     }
 
@@ -269,16 +287,22 @@ impl Board for Plain {
             return Ok(None);
         }
         let (mut todo, mut reach) = (vec![at], None);
+        let mut filled = self.layer.clone();
         while let Some((x, y)) = todo.pop() {
-            if self.layer.pixel(x, y) != from {
+            if filled.pixel(x, y) != from {
                 continue;
             }
-            self.layer.put(i64::from(x), i64::from(y), &to);
+            filled.put(i64::from(x), i64::from(y), &to);
             reach = super::union(reach, Rect::new(x, y, 1, 1));
             let near = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)];
             todo.extend(near.into_iter().filter(|(nx, ny)| *nx < w && *ny < h));
         }
+        self.take(&filled, reach);
         Ok(reach)
+    }
+
+    fn select(&mut self, mask: Option<&figcraft_paint::Mask>) {
+        self.mask = mask.cloned();
     }
 
     fn read(&self, rect: Rect) -> Result<Raster, String> {

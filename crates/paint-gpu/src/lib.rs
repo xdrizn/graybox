@@ -27,7 +27,7 @@ mod procraft;
 
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc};
 
-use figcraft_paint::{Patch, Raster, Rasterizer, Rect, Sample, Stroke, Tool};
+use figcraft_paint::{Mask, Patch, Raster, Rasterizer, Rect, Sample, Stroke, Tool};
 use procraft_engine::brush::Brush;
 use procraft_engine::document::{Document, LayerId};
 use procraft_engine::geom::{IRect, Vec2};
@@ -266,6 +266,8 @@ pub struct Surface {
     owed: Option<IRect>,
     /// The buffer pixels to show come back through, kept from frame to frame.
     back: Option<wgpu::Buffer>,
+    /// The layer's selection: strokes and fills keep inside it (none: the whole layer takes them).
+    mask: Option<Mask>,
 }
 
 fn irect(r: Rect) -> IRect {
@@ -305,7 +307,7 @@ impl Surface {
         }
         surface_pixels.map_err(|e| format!("the GPU didn't take the layer's pixels ({e})"))?;
         canvas.render(gpu, &mut doc, None);
-        Ok(Surface { gpu: gpu.clone(), canvas, doc, layer, width, height, owed: None, back: None })
+        Ok(Surface { gpu: gpu.clone(), canvas, doc, layer, width, height, owed: None, back: None, mask: None })
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -330,10 +332,27 @@ impl Surface {
     /// Not under an open stroke.
     pub fn fill(&mut self, at: (u32, u32), color: [f32; 3], tolerance: f32, lock: bool) -> Result<Option<Rect>, String> {
         let layer = self.read(Rect::new(0, 0, self.width, self.height))?;
-        let Some(patch) = fill::pour(&layer, at, color, tolerance, lock) else { return Ok(None) };
+        let Some(mut patch) = fill::pour(&layer, at, color, tolerance, lock) else { return Ok(None) };
         let rect = Rect::new(patch.x, patch.y, patch.raster.width(), patch.raster.height());
+        // (with a selection, only what is selected takes the colour)
+        if let Some(mask) = &self.mask {
+            let Some(before) = layer.crop(rect) else { return Ok(None) };
+            let Some(kept) = mask.confine(rect.x, rect.y, &before, &patch.raster) else { return Ok(None) };
+            if kept == before {
+                return Ok(None);
+            }
+            patch.raster = kept;
+        }
         self.upload(rect, &patch.raster)?;
         Ok(Some(rect))
+    }
+
+    /// Sets the layer's selection (none: all of it): strokes begun and fills poured from now on
+    /// keep inside it. One of another size than the layer selects everything.
+    pub fn select(&mut self, mask: Option<&Mask>) {
+        let mask = mask.filter(|m| (m.width(), m.height()) == (self.width, self.height));
+        self.canvas.set_selection(&self.gpu, mask.map(Mask::data));
+        self.mask = mask.cloned();
     }
 
     pub fn upload(&mut self, at: Rect, pixels: &Raster) -> Result<(), String> {

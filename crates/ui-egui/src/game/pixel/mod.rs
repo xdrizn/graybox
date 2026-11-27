@@ -32,6 +32,7 @@ mod title;
 
 pub(crate) use draw::draw;
 pub(crate) use input::{alt_wheel, input, key, off_canvas, paste_events};
+pub(crate) use outside::clipboard_picture;
 pub(crate) use panel::section;
 pub(crate) use pill::toolbar;
 
@@ -499,6 +500,17 @@ pub(crate) fn settle(app: &mut FigApp) {
             }
         }
     }
+}
+
+/// The pixels copied in a sprite last, as straight RGBA (their width, their height, the pixels): a
+/// painting pastes them where no system clipboard carries them over (G18.7).
+pub(crate) fn copied(app: &FigApp) -> Option<(u32, u32, Vec<u8>)> {
+    app.pixel.clipboard.as_ref().map(|(c, ..)| (c.width(), c.height(), c.to_bytes()))
+}
+
+/// Lets go of the pixels copied in a sprite (pixels were copied in a painting since).
+pub(crate) fn forget_copy(app: &mut FigApp) {
+    app.pixel.clipboard = None;
 }
 
 /// Which copy of layers the file's own clipboard holds (0: none). It counts up on every `edit.copy`

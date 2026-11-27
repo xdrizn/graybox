@@ -36,6 +36,21 @@ pub(super) fn read(app: &mut FigApp) -> Option<Outside> {
     Some(Outside { png: base64::engine::general_purpose::STANDARD.encode(png), ours })
 }
 
+/// The clipboard's picture as straight RGBA (its width, its height, its pixels), brought down to
+/// `most` pixels a side when it is larger (proportions kept); none when there is none or it can't
+/// be read. Paint mode pastes it into a painting (G18.7).
+pub(crate) fn clipboard_picture(app: &mut FigApp, most: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let img = fit(clipboard_image(app)?, most.max(1));
+    Some((img.width(), img.height(), img.into_raw()))
+}
+
+/// Straight RGBA pixels as the source PNG (base64) `pixel.paste` takes, brought down to what a
+/// sprite holds.
+pub(super) fn fitted(width: u32, height: u32, rgba: Vec<u8>) -> Option<String> {
+    let img = RgbaImage::from_raw(width, height, rgba).filter(|i| i.width() > 0 && i.height() > 0)?;
+    Some(base64::engine::general_purpose::STANDARD.encode(encode(&fit_to_sprite(img))?))
+}
+
 /// The clipboard's image: the PNG when the platform has one, else its raw pixels.
 fn clipboard_image(app: &mut FigApp) -> Option<RgbaImage> {
     let png = app.services.clipboard_get_png().filter(|png| png.len() <= crate::MAX_CLIPBOARD_PNG_BYTES);
@@ -62,13 +77,18 @@ fn decode(bytes: &[u8]) -> Option<RgbaImage> {
 
 /// The picture, brought down when a side is over [`Canvas::MAX_SIDE`] (proportions kept).
 fn fit_to_sprite(img: RgbaImage) -> RgbaImage {
+    fit(img, Canvas::MAX_SIDE)
+}
+
+/// The picture, brought down when a side is over `most` (proportions kept).
+fn fit(img: RgbaImage, most: u32) -> RgbaImage {
     let (w, h) = img.dimensions();
     let long = w.max(h);
-    if long <= Canvas::MAX_SIDE {
+    if long <= most {
         return img;
     }
     let scaled = |side: u32| {
-        let side = (u64::from(side) * u64::from(Canvas::MAX_SIDE) + u64::from(long) / 2) / u64::from(long);
+        let side = (u64::from(side) * u64::from(most) + u64::from(long) / 2) / u64::from(long);
         u32::try_from(side).unwrap_or(1).max(1)
     };
     image::imageops::resize(&img, scaled(w), scaled(h), image::imageops::FilterType::Triangle)
