@@ -24,6 +24,9 @@ use crate::{Result, Session, bad, spec};
 #[path = "paint_select.rs"]
 mod select;
 pub use select::{selection, selection_key};
+// (G18.8: the vector pencil)
+#[path = "paint_pencil.rs"]
+pub mod pencil;
 
 /// The size a paint layer is made with when none is given.
 const DEFAULT_SIDE: u32 = 1024;
@@ -67,6 +70,7 @@ fn with_rasterizer<T>(f: impl FnOnce(&mut dyn Rasterizer) -> T) -> Option<T> {
 pub fn specs() -> Vec<CommandSpec> {
     let mut all = own_specs();
     all.extend(select::specs());
+    all.extend(pencil::specs());
     all
 }
 

@@ -28,6 +28,8 @@ use crate::layers_drag_tests::Ui;
 
 #[path = "select_tests.rs"]
 mod select;
+#[path = "vector_tests.rs"]
+mod vector;
 
 /// What the stand-in renderer was asked, for the tests to look at and steer.
 #[derive(Default)]

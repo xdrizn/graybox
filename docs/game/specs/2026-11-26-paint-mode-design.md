@@ -176,6 +176,13 @@ making it when there is none yet: `{id, made}`. `paint.create` takes `index` (it
 parent's layers); `paint.get` says `lock: true` and `clip: true` when they are on. All are in the
 junk-parameter sweep.
 
+Added in G18.8: `paint.pencil {size?, color?, opacity?, close?, taper?}` (what the vector Pencil
+draws with: the line's width, 0.1 to 1000, which is its width at full pressure with a pen; a
+colour, or `null` for black, or white over something dark; an opacity of 0 to 1; whether a stroke
+that ends where it began closes; whether a line drawn without pressure thins out towards its
+ends). Not undoable; with nothing given it says what is set; the chip beside the switch follows
+it. In the junk-parameter sweep.
+
 Added in G18.7: `paint.select {id, kind, op?, from?, to?, points?, x?, y?, tolerance?, radius?}`
 (`kind`: `rect`, `ellipse`, `lasso`, `color`, `all`, `none`, `invert`, `feather`; `op`: `replace`,
 `add`, `subtract`, `intersect`), `paint.clear {id}` (clears what is selected, the whole painting
@@ -375,6 +382,72 @@ and sets brush, size and opacity on the tool in hand.
   is painted; in the browser build
   paintings are read-only, so there is no selection to make there.
 
+### The vector pencil (as built in G18.8)
+
+What was wrong before (looked at in the release app, written down before any change): no curve
+was fitted (every sample became a point joined by straight lines: 170 points for a slow curve, a
+14-sided polygon for the same curve drawn fast); the accuracy was in page units, not screen
+pixels; the line was always 2 wide in black or white; a pen's pressure showed only once the pen
+was lifted; a shape drawn back to its start stayed open.
+
+- **The fit** (`figcraft_paint::fit`, `crates/paint/src/fit.rs`, pure, built for wasm; our own
+  code after Schneider's published method, "An Algorithm for Automatically Fitting Digitized
+  Curves", Graphics Gems, 1990). The samples are cut at their corners, and each run between two
+  corners is covered with as few cubic curves as will do: each curve reaches as far along the
+  samples as one curve can while staying within the tolerance of them (least squares, the
+  samples' places on the curve corrected a few times), then the next begins. A hand's tremor
+  inside the tolerance leaves no point behind.
+  - Tolerance: 1.5 screen pixels at every zoom (`pencil::tolerance`).
+  - A corner is a turn of 50 degrees or more made at once: measured over a window of four
+    tolerances, and at least 0.7 of it over half that window (a curve turns half as much over
+    half the way). Each way is taken to the middle of several samples, so a mouse's whole
+    pixels do not make corners of a curve. Samples far apart (a fast hand) need a sharper turn,
+    up to 120 degrees: a hand slows down at a corner, so few samples in a turn mean a curve.
+    A sample much further off than the window is not looked at: a line that goes straight out
+    and straight back keeps the point it turned at.
+  - A run that stays within the tolerance of the straight way between its ends is one straight
+    line. Curves that meet inside a run share their tangent, taken from the parabola nearest
+    to the samples around the joint (least squares), not from two samples. At a corner and at
+    the stroke's two ends the curve's handle is free: it is found with the curve (four unknowns
+    instead of two), so the line does not hook where it starts or stops. A last piece much
+    shorter than the one before it is evened out with it.
+  - It is fed sample by sample (`Fitter`): the runs that end at a corner two windows behind
+    the pen, and of a long smooth run all but its last two curves, are settled and never change
+    again; the same samples always give the same pieces. The canvas draws the stroke in hand
+    from them, so the line does not change when the pen is lifted.
+- **Width by pressure**: the layer's own width profile (upstream's `widthProfile`, up to 64
+  points, drawn by the canvas and by every export as the outline of the stroke). The pencil's
+  Size is the line's width at full pressure; lighter is thinner, down to 0.08 of it. The
+  pressure goes through Paint's pressure curve (G18.4), is smoothed a little, and only the points
+  where the width changes its course are kept (`pencil::widths`). The stroke in hand is drawn
+  with that width (a soft-edged strip with round ends, `vector::ribbon`). A mouse draws a line
+  as wide all along; with **Taper** on, one that thins out towards its ends (the `taper` preset).
+- **Closing**: a stroke that ends within 8 screen pixels of its start (or three quarters of its
+  own width, when that is more), after going well away from it, becomes a closed shape: fitted
+  anew as a loop, smooth where it closes unless it arrives at an angle. A ring shows round the
+  start while letting go would close it. It has no fill (the Design panel gives one). A switch
+  in the chip turns it off.
+- **The chip** beside the Pixel / Vector switch (`game/paint/vector.rs`): the colour (Paint's
+  own, in Graybox's picker; half black, half white until one is chosen: the pencil then draws
+  black, or white over something dark, as it always did), Size, Opacity, Taper, Close shapes.
+  Kept in the preferences with the brushes' settings.
+- **What it leaves** is an ordinary vector layer named Vector: stroke colour with the opacity as
+  the paint's own, weight, round caps and joins, no fill. The Design panel edits all of it, and
+  its points with the vector editing tools. One undo step.
+- **Smoothing** Off, Smooth and String is G18.5's, shared with the brushes: the pointer is
+  steadied before the pencil gets it, and the fit works on the steadied samples.
+- Without the Paint panel's line (a command, a test, a headless tool) the Pencil keeps
+  its width of 2 and its black or white, and pressure widens it as it did (its width at medium
+  pressure, a tenth to twice it); the fit, the closing and the preview are the same.
+- A hairpin tighter than about 3 screen pixels comes out as a pointed corner.
+- With String, as in Pixel, the line stops a string's length behind the pointer: a shape drawn
+  that way does not close, and a tick shorter than the string draws nothing.
+- The Unity export renders a layer's sprite over the layer's box, so a wide stroke loses half
+  its width at the box's edges (any stroked line does; not fixed here, see STATUS "Next").
+- Not built: continuing a line from its end with the pencil (the Pen tool does it: with the
+  stroke selected, press on its end point). A stroke seen through (opacity under 100%) shows
+  darker in hand where it crosses itself; lifted, it is even.
+
 ### Stabilisation (as built in G18.5)
 
 - **`figcraft_paint::steady`** (pure, tested): `Steady` is `Off`, `Smooth(amount)` or
@@ -490,11 +563,12 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   before it is ready show as plain lines wherever their painting shows, in Design too, until
   they are painted; a save, an export or closing the file waits for them (30 s at the longest);
   each waits for its own file.
-- Left by G18.5: the pressure is not smoothed; the vector pencil's own fitting is G18.8's. (Done
+- Left by G18.5: the pressure is not smoothed; the vector pencil's own fitting is G18.8's (done:
+  see "The vector pencil"). (Done
   since: **J** goes round off, smooth and string; a smoothed stroke ends in steps that lean
   half way from the straight way towards the way the pointer went, `Steadier::finish`.)
 - Left by G18.4: no tilt and no WinTab (see "The pen"); the pressure curve has one handle; the
-  vector pencil does not go through the curve yet (G18.8).
+  vector pencil goes through the curve since G18.8.
 - Left by G18.3: a dual brush (a brush's second stroke) paints with its first part (none of the
   app's own brushes is dual; imported ones can be); brush files can't be dropped on the window;
   the list has no arrow keys; there is no brush editor (size and opacity are the tool's, the rest

@@ -315,6 +315,11 @@ impl Session {
         if points.len() < 2 {
             return Ok(());
         }
+        // Graybox: the Pencil's own stroke (few curves, corners kept, width by pressure; G18.8).
+        if self.tool.tool == ToolId::Pencil {
+            let auto = self.pencil_color_at(points.first().copied().unwrap_or_default())?;
+            return crate::cmd::paint_layer::pencil::finish(self, points, pressure, auto);
+        }
         // Smooth: fit a curve through the samples, kept from shooting past them where the stroke
         // turns back or runs nearly straight (#1741).
         let mut poly = figcraft_geom::BezPath::new();

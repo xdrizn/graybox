@@ -189,6 +189,12 @@ fn switch_now(app: &FigApp) -> (Rect, [Rect; 2]) {
     kind_cells(crate::toolbar::pill_rect(app.canvas.rect, width))
 }
 
+/// The switch's own box now.
+#[cfg(test)]
+pub(super) fn kind_switch_rect(app: &FigApp) -> Rect {
+    switch_now(app).0
+}
+
 #[cfg(test)]
 pub(super) fn kind_button(app: &FigApp, kind: Kind) -> egui::Pos2 {
     switch_now(app).1[usize::from(kind == Kind::Vector)].center()
@@ -310,6 +316,10 @@ pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
                 kind_switch(app, ui, bar);
                 if super::vector_active(app) {
                     super::steady::chip(app, ui, kind_cells(bar).0);
+                }
+                // (the switch may have been clicked: only while the pencil is still in hand)
+                if super::vector_active(app) {
+                    super::vector::chip(app, ui, kind_cells(bar).0);
                 }
             }
             return false;

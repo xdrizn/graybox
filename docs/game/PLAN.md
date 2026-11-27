@@ -277,7 +277,8 @@ in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engi
   shape), groups that do not mask.
 - [x] G18.7 Selection: rectangle, ellipse, freehand, automatic; add, subtract, invert, feather; move, scale,
   rotate; cut, copy, paste; painting only inside it.
-- [ ] G18.8 Vector brush: the vector pencil made good (from the owner's answer on what is bad).
+- [x] G18.8 Vector brush: the vector pencil made good: few clean curves, corners kept, width by pressure,
+  its size, colour and opacity in the Paint panel, shapes that close.
 - [ ] G18.9 Guide (`painting.md`) and wrap-up.
 
 ## Later

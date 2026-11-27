@@ -3,6 +3,65 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.8 (2026-11-27): the vector pencil made good. The owner had not said what was bad, so it was
+  looked at first in the release app and written down (the list is in the spec, "The vector
+  pencil"): every sample became a point joined by straight lines, the line was always 2 wide in
+  black or white, a pen's pressure showed only after the pen was lifted, a shape drawn back to
+  its start stayed open.
+  - **The line follows the hand and comes out as few points.** The samples are fitted with
+    curves (our own code, `figcraft_paint::fit`): as few as stay within 1.5 screen pixels of
+    what was drawn, at every zoom. Corners stay corners with straight sides; a shaky straight
+    line is one straight line; a curve drawn fast is round between its few samples.
+  - **Nothing jumps on release**: the stroke in hand is drawn from the same fit, in the line's
+    own width and colour, so what shows while drawing is what stays.
+  - **Pen pressure shapes the width**, thin to thick along the line, seen while drawing. It is
+    the layer's own width profile (upstream's `widthProfile`): still one editable path, kept
+    by save and reopen, drawn by the SVG, PDF and PNG exports and in the Unity export's sprite.
+    The pressure goes through Paint's pressure curve.
+  - **Size, colour and opacity** in a chip beside the Pixel / Vector switch, with two switches:
+    **Taper ends** (a line drawn with a mouse thins out towards its ends) and **Close shapes**
+    (a stroke that ends where it began becomes a closed shape; a ring shows round the start
+    while letting go would close it). Command: `paint.pencil`.
+  - **Smoothing** Off / Smooth / String is the same control as the brushes' (G18.5).
+  - What is left is an ordinary vector layer (stroke, no fill, round caps) that the Design
+    panel edits, points included. One undo step.
+  - **The same strokes before and after** (release app, 100% zoom, smoothing Off; samples →
+    points before → points now):
+
+    | Stroke | Samples | Before | Now |
+    |---|---|---|---|
+    | S curve drawn slowly, shaky | 169 | 170 | 4 |
+    | The same curve drawn fast | 14 | 14 (a polygon) | 4 (round) |
+    | Zigzag | 155 | 54 | 6 |
+    | Square, back to its start | 146 | 80, open | 4, closed |
+    | Straight line, trembling | 122 | 122 | 2 |
+    | Signature | 282 | 284 | 11 |
+    | Five short ticks | 27 | 6, 9, 9, 2, 11 | 2 each |
+    | Small regular wave | 201 | 252 | 62 (kept: it is bigger than the tolerance) |
+    | Circle, ending near its start | 144 | 144, open | 3, closed |
+    | Arc with a pen, light-heavy-light | 110 | 116 | 3, and 13 width points |
+
+    With **Smooth**: 4, 4, 7, 5 (closed), 2, 11, 2 each, 2 (the wave is smoothed away), 3
+    (closed), 3. With **String** (40 px): 3, 3, 6, 5, 2, 7; as in Pixel, the line stops a
+    string's length behind the pointer (so a shape does not close) and a tick shorter than the
+    string draws nothing.
+  - Code: `crates/paint/src/fit.rs` (the fit: 15 tests), engine `cmd/paint_pencil.rs`
+    (`paint.pencil`, the stroke made from the fit, the width profile, closing: 10 tests, and
+    upstream's own pencil tests pass unedited), app `game/paint/vector.rs` (chip, stroke in
+    hand: 4 UI tests).
+  - **Checked in the app** (release, scratch document, own settings folder; pointer strokes
+    and pen strokes through the control channel's `{touch}` event): the ten strokes above with
+    Off, Smooth and String; a pen stroke 14 wide in blue at 80% (134 samples → 3 points and 13
+    width points) looked at in hand and once lifted (the same), a signature with wavering
+    pressure (282 → 12 points, 47 width points), a tapered mouse line, a closed circle, a pen
+    stroke inside a frame; all five the same after save, restart and reopen; SVG, PDF and PNG
+    of the pen stroke; the Unity export of the frame.
+  - **Found, not fixed** (see "Next"): the Unity export crops every sprite to its layer's box,
+    so a wide stroke loses half its width at the box's edges. This is the export's way with any
+    stroked line (a Pen line too), not new with the pencil.
+  - Only the owner can check: how it feels with his One by Wacom (the tip under the pen, the
+    width against how hard he presses), since the pen strokes here were sent by the control
+    channel, not by a pen.
 - G18.7 (2026-11-26): Selection. A painting can be selected in part, and everything then works
   on that part only:
   - **Four selection tools** in Paint mode, sharing one button of the pill: rectangle (M),
@@ -1666,6 +1725,29 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.8 (2026-11-27), taken without the owner (what someone used to drawing in vector expects):
+  - **Variable width is upstream's own width profile**, not a new kind of layer: one editable
+    centre line with up to 64 width points. Save, the canvas and the exports already knew it.
+    In SVG and PDF it is written as the stroke's outline (those formats have no line of
+    changing width); the editable line stays in the Graybox file.
+  - **Size is the width at full pressure**, as with the Pixel brushes; the lightest touch is
+    0.08 of it. A mouse draws the full width all along.
+  - **The size starts at 2** (upstream's pencil width; its own preview test expects it).
+  - **The colour is Paint's own colour**; until one is chosen the pencil draws black, or white
+    over something dark, as it always did (the chip's swatch is then half black, half white).
+  - **Accuracy is 1.5 screen pixels at every zoom**: zoomed in, the pencil keeps finer detail.
+    A turn of 50 degrees or more made at once is a corner. A hairpin tighter than about 3
+    pixels comes out as a pointed corner.
+  - **Closing is on by default** (a switch turns it off): the end within 8 screen pixels of the
+    start, after going well away from it. A closed shape gets no fill; Design gives one.
+  - **Taper ends** is a switch for lines drawn without pressure (upstream's taper preset); with
+    a pen the pressure decides and the switch does nothing.
+  - **Continuing a line from its end with the pencil was not built.** The Pen tool already does
+    it (with the stroke selected, press on its end point); doing it with the pencil means
+    joining two fits and two width profiles, which is not cheap and safe enough for this step.
+  - **Marker and Highlighter keep upstream's stroke**; only the Pencil was changed.
+  - Without the Paint panel (a command, a test) the Pencil keeps its width of 2, its black or
+    white and upstream's pressure range; the fit, the closing and the preview are the same.
 - G18.7 (2026-11-26), taken without the owner (what someone used to painting apps expects):
   - **The selection is the layer's own and is saved with the file** (a grey picture kept with the
     layer); every change to it is one undo step, as in the painting apps. Leaving Paint mode
@@ -2291,6 +2373,18 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.8 Vector pencil: `crates/engine/src/canvas/tools.rs` `ToolState` (one field,
+  `graybox_pencil`: what `paint.pencil` set); `crates/engine/src/canvas/tools/pen.rs`
+  `pencil_finish` (after the two-points check: the Pencil's stroke is made by
+  `cmd::paint_layer::pencil::finish`; Marker and Highlighter go on as upstream);
+  `crates/ui-egui/src/canvas/overlays.rs` `pen_overlay` (the pencil's branch first asks
+  `game::paint::pencil_preview`, which draws the stroke in hand and says so);
+  `crates/ui-egui/src/canvas/input.rs` (the pressure kept for the tools goes through
+  `game::paint::pencil_pressure`); `crates/engine/src/tests.rs`
+  `every_command_survives_junk_params` (two junk rows for `paint.pencil`). Not upstream: the
+  command and the stroke are in our `cmd/paint_pencil.rs` (a `#[path]` module of
+  `cmd/paint_layer.rs`), the fit in `crates/paint/src/fit.rs`, the chip and the preview in
+  `game/paint/vector.rs`.
 - G18.7 Selection: `crates/ui-egui/src/icons.rs` / `icons/draw.rs` (six icons drawn in code:
   `SelectEllipse`, `SelectNew`, `SelectAll`, `Deselect`, `SelectInvert`, `Feather`);
   `crates/engine/src/tests.rs` `every_command_survives_junk_params` (two junk rows for
@@ -2728,6 +2822,11 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - Dev machine (Arch): the web target comes from `pacman -S rust-wasm` (no rustup).
 
 ## Next
+- G18.9: the full pass of Paint mode against the spec's decisions, then the guide.
+- Found in G18.8, not fixed: the Unity export (`crates/engine/src/unity_export.rs` `sprite`)
+  renders each sprite over its layer's box, so what a layer paints outside its box is cut: half
+  the width of a centred stroke, of any line. Growing the sprite changes `layout.json` and the
+  Live Link package's side (the `unity-livelink` agent's work).
 - G11 (third-person game; spec [`specs/2026-11-11-third-person-design.md`](specs/2026-11-11-third-person-design.md)).
   Milestone G11 is done (`PLAN.md`); the installed copy comes with the batch install. Left from
   G11.6: one real mouse 4/5 click in the browser, the string hand's dip mid-draw.

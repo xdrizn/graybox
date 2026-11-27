@@ -35,6 +35,7 @@ mod select;
 mod steady;
 #[cfg(test)]
 mod tests;
+mod vector;
 
 pub(crate) use board::{Board, Progress, Studio};
 pub(crate) use draw::draw;
@@ -373,6 +374,10 @@ pub struct Editor {
     pub(crate) place: inplace::Place,
     /// The selection tools, a piece that floats, and the pixels copied (G18.7).
     pub(crate) sel: select::State,
+    /// The vector pencil's size, opacity and closing (G18.8), and the line the pencil was last
+    /// given from them.
+    pub(crate) vector: vector::Set,
+    pub(crate) vector_given: Option<figcraft_engine::cmd::paint_layer::pencil::Pencil>,
 }
 
 impl Default for Editor {
@@ -409,6 +414,8 @@ impl Default for Editor {
             born: None,
             place: inplace::Place::default(),
             sel: select::State::default(),
+            vector: vector::Set::default(),
+            vector_given: None,
         }
     }
 }
@@ -837,6 +844,18 @@ pub(crate) fn steady_pencil(app: &mut FigApp, kind: figcraft_engine::tools::Poin
 /// (see [`steady::pencil_end`]): the canvas sends each to the pencil as a move, then the release.
 pub(crate) fn steady_pencil_end(app: &mut FigApp, kind: figcraft_engine::tools::PointerKind, pos: Pos2) -> Vec<Pos2> {
     steady::pencil_end(app, kind, pos)
+}
+
+/// The stroke the vector pencil has in hand, drawn as it will be when the pen is lifted (see
+/// [`vector::preview`]): where the canvas draws the pencil's preview. False: it draws its own.
+pub(crate) fn pencil_preview(app: &FigApp, painter: &egui::Painter, zoom: f64, auto: figcraft_color::Color) -> bool {
+    vector::preview(app, painter, zoom, auto)
+}
+
+/// The pen's pressure as the vector pencil is given it (through Paint's pressure curve): where the
+/// canvas reads the pen.
+pub(crate) fn pencil_pressure(app: &FigApp, force: Option<f32>) -> Option<f32> {
+    vector::pressure(app, force)
 }
 
 /// A pen or finger touch for the control channel's `ui.input`: the touch and the pointer events

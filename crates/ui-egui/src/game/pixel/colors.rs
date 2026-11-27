@@ -265,7 +265,8 @@ pub(crate) fn picker_paint(app: &FigApp, which: usize) -> Option<Paint> {
     let c = match which {
         0 | 1 if super::active(app) => *app.pixel.colors.get(which)?,
         SWAP => app.pixel.swap.as_ref()?.to,
-        PAINT if crate::game::paint::active(app) => {
+        // (the vector pencil draws in Paint's colour too: G18.8)
+        PAINT if crate::game::paint::active(app) || crate::game::paint::vector_active(app) => {
             let [r, g, b] = app.paint.color;
             [r, g, b, 255]
         }

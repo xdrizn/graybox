@@ -442,6 +442,10 @@ fn pen_overlay(app: &FigApp, painter: &egui::Painter, zoom: f64) {
             // white over a dark page or frame, as the stroke will be (#1741).
             let (default, weight) = figcraft_engine::tools::PENCIL_STROKE;
             let color = ov.pen_color.unwrap_or(default);
+            // Graybox: the stroke as it will be: fitted, in Paint's size and colour, as wide as the pen presses (G18.8).
+            if crate::game::paint::pencil_preview(app, painter, zoom, color) {
+                return;
+            }
             painter.add(Shape::line(pts, stroke(doc_c32(painter.ctx(), color), ((weight * zoom) as f32).max(1.0))));
         } else {
             for [x0, y0, x1, y1] in &ov.pen_handles {

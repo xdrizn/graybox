@@ -595,6 +595,8 @@ pub struct ToolState {
     pub labels: Vec<(NodeId, [Point; 4])>,
     /// The brush the Pencil draws with (`tool.pencilBrush`; `None`: a plain stroke).
     pub pencil_brush: Option<figcraft_doc::Brush>,
+    // Graybox: the Paint panel's size, colour and opacity for the Pencil (`paint.pencil`, G18.8).
+    pub graybox_pencil: Option<crate::cmd::paint_layer::pencil::Pencil>,
     /// The board tools' colours and choices.
     pub board: crate::board::BoardTool,
     /// The eyedropper samples for a colour picker (`edit.pickColor` with `apply: false`): the

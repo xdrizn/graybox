@@ -392,7 +392,8 @@ pub(super) fn input(app: &mut FigApp, ui: &mut Ui, resp: &egui::Response) -> boo
         })
     });
     if force.is_some() {
-        app.canvas.pressure = force;
+        // Graybox: the vector pencil feels the pen through Paint's pressure curve (G18.8).
+        app.canvas.pressure = crate::game::paint::pencil_pressure(app, force);
     }
     if let Some(k) = kind {
         let at = if matches!(k, PointerKind::Down) { press_pos.unwrap_or(pos) } else { pos };

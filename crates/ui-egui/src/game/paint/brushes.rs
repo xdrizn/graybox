@@ -75,7 +75,7 @@ pub(crate) struct Picker {
     housed: bool,
     /// What the preferences hold of the tools' brushes and the recent ones, and since when that is
     /// no longer what is set.
-    kept: Option<([Tip; 3], Vec<String>, f32, super::steady::Set)>,
+    kept: Option<Kept>,
     changed: Option<Instant>,
     /// The search field takes the keyboard on the next frame.
     focus: bool,
@@ -161,6 +161,9 @@ pub(crate) fn folder(app: &FigApp) -> Option<PathBuf> {
     Some(app.session.plugins.install_dir.as_ref()?.parent()?.join("Brushes"))
 }
 
+/// What the preferences keep: see [`now`].
+type Kept = ([Tip; 3], Vec<String>, f32, super::steady::Set, super::vector::Set);
+
 /// What the preferences hold of a tool: its brush, size and opacity.
 fn kept_tip(tip: &mut Tip, v: &Value) {
     if let Some(brush) = v.get("brush").and_then(Value::as_str).filter(|b| b.chars().count() <= 300) {
@@ -194,13 +197,16 @@ fn load(app: &mut FigApp) {
     if let Some(steady) = kept.get("steady") {
         app.paint.steady.set.take(steady);
     }
+    if let Some(vector) = kept.get("vector") {
+        app.paint.vector.take(vector);
+    }
     app.paint.picker.kept = Some(now(app));
 }
 
 /// What is kept, as it is now: each tool's brush, size and opacity, the brushes used last, the
-/// pen's pressure curve and how strokes are steadied.
-fn now(app: &FigApp) -> ([Tip; 3], Vec<String>, f32, super::steady::Set) {
-    (app.paint.tips.clone(), app.paint.picker.recent.clone(), app.paint.pen.curve.bend(), app.paint.steady.set)
+/// pen's pressure curve, how strokes are steadied and the vector pencil's line.
+fn now(app: &FigApp) -> Kept {
+    (app.paint.tips.clone(), app.paint.picker.recent.clone(), app.paint.pen.curve.bend(), app.paint.steady.set, app.paint.vector)
 }
 
 /// Writes each tool's brush, size and opacity and the brushes used last to the preferences, when
@@ -217,6 +223,7 @@ pub(crate) fn keep_now(app: &mut FigApp) {
     kept.insert("recent".to_string(), json!(now.1));
     kept.insert("pressure".to_string(), json!(now.2));
     kept.insert("steady".to_string(), now.3.kept());
+    kept.insert("vector".to_string(), now.4.kept());
     app.session.prefs_unsaved = true;
     app.paint.picker.kept = Some(now);
 }

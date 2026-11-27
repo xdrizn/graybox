@@ -10,6 +10,7 @@
 //! [`Patch`] of pixels it changed. Everything in this crate is pure and builds for the browser.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+pub mod fit;
 pub mod layer;
 pub mod pen;
 pub mod place;
