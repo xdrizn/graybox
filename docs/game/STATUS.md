@@ -3,7 +3,29 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
-- G18.6 leftovers (2026-11-26), asked by the orchestrator before G18.7, each its own commit:
+- G18.6 leftovers (2026-11-26), asked by the orchestrator before G18.7 (alpha lock and Clip in
+  the panel, the click, and the open painting's look: three commits):
+  - **An open painting shows with its own blend mode and opacity**, as the page will show it once
+    it is left (it showed as Normal). All 17 modes; the opacity as before, and now exact with
+    clipped layers too. Its own effects still wait until it is left (see Decisions).
+  - **The layers clipped to the open painting stay in sight** and follow its strokes: where a
+    stroke paints, the clipped layer shows at once; where the eraser clears, it goes (they were
+    hidden while the painting was open).
+    Both come from one thing, the open layer's picture being *dressed* on its way to the screen
+    (`game/paint/dress.rs`, new: `Dress::apply`, `riders_alone`, `mix`; `inplace.rs` `pictures`,
+    `own_blend`, `ready`; `draw.rs` `show`): each pixel takes its opacity, the colour its blend
+    mode makes of it and of the page behind it, and the clipped layers over that. The page behind
+    and the clipped layers are pictures made with the ones around the open layer (two more
+    renders when there are clipped layers), so a stroke frame only works on the pixels it
+    changed. 7 new tests (4 of the arithmetic, 3 comparing the screen with the real page for
+    six blend modes and opacities, alone and with a clipped layer, and after a new stroke).
+    **Checked in the app** (release): a painting that multiplies at 80% over a square and a disc,
+    with a painting clipped to it, looks the same open as in Design, and the same after a stroke
+    and after leaving. Cost: a 640×400 painting is dressed in 1.3 to 2.4 ms when opened and stroke
+    frames take 0.71 ms (95%: 1.17); a 2048×2048 one is read and dressed in 30 ms (9.4 + 20.1)
+    each time the pictures around it are made (opening it, a view change that settled, a change
+    to the document around it: not its own strokes) and its stroke frames take 1.98 ms (95%:
+    4.03). A plain painting (Normal, nothing clipped to it) costs what it did.
   - **Alpha lock and Clip are in the Design panel's Painting section**, beside Scale: the same
     two buttons the pill has while painting, there with the painting only selected (they run
     `paint.lock` and `paint.clip`, one undo step each, and don't open the painting).
@@ -1604,6 +1626,21 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.6 leftovers (2026-11-26):
+  - **The blend mode and the clipped layers are one commit**, not two as asked: both are the same
+    step (the open layer's picture dressed from the pictures around it), and one without the
+    other would have been a commit that draws the clipped layers wrongly over a blending layer.
+  - **The open painting's own effects are still not shown while it is open** (they come back as
+    it is left). They are not cheap: a blur or a shadow depends on the pixels around each pixel,
+    so every stroke frame would have to run the effect again over what the stroke changed grown
+    by the effect's radius, through the document's renderer (about 18 ns a pixel: 4.5 ms a frame
+    for a 500×500 region, plus reading the layer back from the GPU), where a stroke frame now
+    takes 1 to 2 ms. Possible later as "effects catch up when the pen lifts".
+  - **Where the open painting still falls back to Normal**: inside a parent that blends, is
+    faint, has effects or is a mask (the page behind it is then not what it blends with). And a
+    layer clipped to the open one shows as Normal while it is open, whatever its own blend mode.
+  - **A painting or a picture below a clipped layer counts over its whole box for clicks**, as
+    upstream's masks do; a shape counts by its outline.
 - G18 warm-up (2026-11-26):
   - **Saving waits, it doesn't go ahead without them.** The other way (save now, paint later)
     writes a file that lacks strokes the person saw, and leaves the file unsaved again a moment
@@ -1668,8 +1705,8 @@
   - **Coming from the vector pencil, the Pixel side paints inside nothing**: what is selected
     then is the line just drawn, not a layer chosen to paint in.
   - **While a painting is open it shows in its place**: clipped, behind what is in front of it,
-    through its parents' opacity. What waits until it is left: its own blend mode (it shows as
-    Normal), its own effects, and the layers clipped to it (hidden meanwhile). With the canvas in
+    through its parents' opacity. What waits until it is left: its own effects (its blend mode
+    and the layers clipped to it did too, until the leftovers above). With the canvas in
     outlines or pixel preview, or the layer hidden, it is drawn over everything as before, so it
     can always be painted on.
   - The two controls are **in the pill, after the pen's button**, lit while on, so the state of

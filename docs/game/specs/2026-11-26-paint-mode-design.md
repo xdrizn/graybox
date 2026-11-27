@@ -410,12 +410,15 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   - Enter on a selected paint layer outside Paint mode still starts upstream's vector edit (the
     double-click and the Paint button are the ways in). A layer with no fill can't be clicked on
     its clear parts from Design. The layer's name keeps the size it was made with.
-- Left by G18.6: while a layer is open it blends as Normal, shows without its own effects, and
-  the layers clipped to it are hidden (all three come back as it is left); entering Paint mode
-  inside a layer says nothing about it (the Layers panel shows the new painting and its arrow);
-  the Unity export of a clipped painting is not checked. (Done since: alpha lock and Clip are
-  in the Design panel's Painting section too, beside Scale; a click in Design on a clipped
-  layer's hidden part reaches what is behind it, the layer below counting by its shape.)
+- Left by G18.6: while a layer is open it shows without its own effects (they come back as it
+  is left: running them on every stroke frame costs several times the frame itself); inside a
+  parent that blends, is faint or has effects it blends as Normal while open; entering Paint
+  mode inside a layer says nothing about it (the Layers panel shows the new painting and its
+  arrow); the Unity export of a clipped painting is not checked. (Done since: alpha lock and
+  Clip are in the Design panel's Painting section too, beside Scale; a click in Design on a
+  clipped layer's hidden part reaches what is behind it, the layer below counting by its shape;
+  an open painting shows with its own blend mode and opacity, and the layers clipped to it stay
+  in sight and follow its strokes.)
 - The renderer's start (fixed after the G18.5 follow-up's check): it starts with the app, in the
   background, once the first frame is on screen (about 10 s on the owner's machine, nearly all of
   it Direct3D 12 compiling shaders; no pipeline cache exists on that backend). Strokes drawn

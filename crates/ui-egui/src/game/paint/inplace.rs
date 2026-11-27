@@ -11,6 +11,11 @@
 //!
 //! The pictures are made again when the view or the rest of the document changes, never for the
 //! strokes painted on the layer itself.
+//!
+//! A layer with a blend mode of its own, or with layers clipped to it, needs more than quads: its
+//! own picture is then given what the page gives it, pixel by pixel ([`super::dress`]), from what
+//! is behind it (the first of the two pictures) and from the clipped layers alone (two more
+//! drawings of the page, with them over the layer all black and all white).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +28,7 @@ use figcraft_paint::PaintLayer;
 use figcraft_render::{Options, View};
 use web_time::Instant;
 
+use super::dress::Dress;
 use crate::FigApp;
 use crate::theme::Tokens;
 
@@ -55,6 +61,9 @@ struct Patches {
     area: [f64; 4],
     under: TextureHandle,
     over: TextureHandle,
+    /// What the layer's own picture is given before it is drawn, and which making of the
+    /// pictures it is from.
+    dress: Option<(Dress, u64)>,
 }
 
 /// The open layer's place on the page: the pictures drawn under and over its own.
@@ -102,6 +111,32 @@ pub(super) fn keep_only(app: &mut FigApp, ids: [Option<NodeId>; 2]) {
     }
 }
 
+/// What layer `id`'s own picture is to be given now, and a number that changes when that does
+/// (none: its picture is drawn as it is).
+pub(super) fn dress(app: &FigApp, id: NodeId) -> Option<(&Dress, u64)> {
+    app.paint.place.patches.as_ref().filter(|p| p.id == id)?.dress.as_ref().map(|(dress, made)| (dress, *made))
+}
+
+/// Layer `id`'s own blend mode, when it has one that the pictures can show: not Normal, and
+/// blending with the page itself. Inside a layer that is drawn apart first (one with a blend
+/// mode, an opacity, effects or a mask of its own) it blends with that layer's contents only,
+/// which the pictures of the page don't tell: it is then shown as Normal, as before.
+fn own_blend(doc: &Document, id: NodeId) -> Option<BlendMode> {
+    let n = doc.node(id)?;
+    if matches!(n.blend, BlendMode::Normal | BlendMode::PassThrough) {
+        return None;
+    }
+    let mut at = n.parent;
+    while let Some(up) = at.and_then(|p| doc.node(p)).filter(|up| !up.is_page()) {
+        let plain = up.blend == BlendMode::PassThrough && up.opacity >= 1.0 && up.effects.is_empty() && !up.is_mask;
+        if !plain {
+            return None;
+        }
+        at = up.parent;
+    }
+    Some(n.blend)
+}
+
 /// The layers clipped to layer `id`: they show through its picture, which is the live one.
 fn riders(doc: &Document, id: NodeId) -> Vec<NodeId> {
     let Some(parent) = doc.node(id).and_then(|n| n.parent).and_then(|p| doc.node(p)) else { return vec![] };
@@ -110,10 +145,11 @@ fn riders(doc: &Document, id: NodeId) -> Vec<NodeId> {
 
 /// `doc` with layer `id`'s picture empty (`ink` none) or all of one colour, as the pictures of the
 /// page around it need it: without its effects, blending as Normal, flat, and without the layers
-/// clipped to it.
-fn variant(doc: &Document, id: NodeId, ink: Option<Color>) -> Option<Document> {
+/// clipped to it unless `clipped`; at full opacity when `whole` (its opacity is then worked into
+/// its own picture, see [`super::dress`]).
+fn variant(doc: &Document, id: NodeId, ink: Option<Color>, clipped: bool, whole: bool) -> Option<Document> {
     let mut d = doc.clone();
-    for rider in riders(doc, id) {
+    for rider in riders(doc, id).into_iter().filter(|_| !clipped) {
         if let Some(n) = d.node_mut(rider) {
             n.visible = false;
         }
@@ -122,6 +158,9 @@ fn variant(doc: &Document, id: NodeId, ink: Option<Color>) -> Option<Document> {
     PaintLayer::load(&n.plugin_data)?.cleared().save(&mut n.plugin_data);
     n.plugin_data.remove(figcraft_doc::tilt::KEY);
     n.effects.clear();
+    if whole {
+        n.opacity = 1.0;
+    }
     if n.blend != BlendMode::PassThrough {
         n.blend = BlendMode::Normal;
     }
@@ -157,16 +196,13 @@ pub(crate) fn compose(empty: &[u8], black: &[u8], white: &[u8]) -> Option<(Vec<u
     Some((under, over))
 }
 
+/// What [`pictures`] gives: the view, the bytes under and over, and the dress.
+pub(crate) type Pictures = (View, Vec<u8>, Vec<u8>, Option<Dress>);
+
 /// The two pictures for the part `want` of the screen (screen points), at `scale` device pixels a
-/// page unit: the view they show and their premultiplied RGBA bytes, under and over.
-pub(crate) fn pictures(
-    app: &FigApp,
-    ctx: &egui::Context,
-    id: NodeId,
-    scale: f64,
-    solo: Option<NodeId>,
-    want: Rect,
-) -> Option<(View, Vec<u8>, Vec<u8>)> {
+/// page unit: the view they show, their premultiplied RGBA bytes, under and over, and what the
+/// layer's own picture is to be given when that is more than nothing.
+pub(crate) fn pictures(app: &FigApp, ctx: &egui::Context, id: NodeId, scale: f64, solo: Option<NodeId>, want: Rect) -> Option<Pictures> {
     let ds = app.session.ds().ok()?;
     let ppp = ctx.pixels_per_point();
     let most = ctx.input(|i| i.max_texture_side).min(MOST) as f32;
@@ -183,16 +219,33 @@ pub(crate) fn pictures(
         _ => t.canvas,
     };
     let opts = Options { solo, lod: true, magnified_image_pixels: true, dots: crate::board_bar::dots(app, bg, &t), ..Default::default() };
-    let shot = |ink: Option<Color>| figcraft_render::render_view(&variant(&source, id, ink)?, ds.page, &view, &opts);
-    let (empty, black, white) = (shot(None)?, shot(Some(Color::BLACK))?, shot(Some(Color::WHITE))?);
+    // What the layer's own picture is given: the layers clipped to it, and its blend mode.
+    let blend = own_blend(&source, id);
+    let given = blend.is_some() || !riders(&source, id).is_empty();
+    let shot = |ink: Option<Color>, clipped: bool| figcraft_render::render_view(&variant(&source, id, ink, clipped, given)?, ds.page, &view, &opts);
+    let (empty, black, white) = (shot(None, false)?, shot(Some(Color::BLACK), false)?, shot(Some(Color::WHITE), false)?);
     let (mut under, mut over) = compose(empty.data(), black.data(), white.data())?;
+    let clipped = if riders(&source, id).is_empty() {
+        None
+    } else {
+        let (black_with, white_with) = (shot(Some(Color::BLACK), true)?, shot(Some(Color::WHITE), true)?);
+        super::dress::riders_alone(black.data(), white.data(), black_with.data(), white_with.data())
+    };
+    let shown = View { width: empty.width(), height: empty.height(), ..view };
+    let opacity = source.node(id).map_or(1.0, |n| if n.opacity.is_finite() { n.opacity.clamp(0.0, 1.0) } else { 1.0 });
+    let dress = given.then(|| Dress {
+        view: shown.clone(),
+        blend,
+        behind: if blend.is_some() { under.clone() } else { Vec::new() },
+        riders: clipped,
+        opacity,
+    });
     if !source.color_profile.is_srgb() {
         let to_screen = source.color_profile.conversion_to(ColorProfile::Srgb);
         to_screen.apply_pixels(&mut under);
         to_screen.apply_pixels(&mut over);
     }
-    let view = View { width: empty.width(), height: empty.height(), ..view };
-    Some((view, under, over))
+    Some((shown, under, over, dress))
 }
 
 /// What the pictures are made for now, the document's address and the view; none where the layer
@@ -234,14 +287,14 @@ fn patch(app: &FigApp, painter: &egui::Painter, id: NodeId, over: bool) -> bool 
     true
 }
 
-/// What is behind layer `id` in its box `q` on screen, drawn before the layer's own picture; the
-/// pictures are made first when they are not the ones for the page as it is. False when the layer
-/// has no such pictures: its own is then drawn over everything, with its opacity.
-pub(super) fn under(app: &mut FigApp, painter: &egui::Painter, id: NodeId, q: &[Pos2; 4]) -> bool {
-    let ctx = painter.ctx().clone();
+/// Makes the pictures around layer `id`, whose box on screen is `q`, when they are not the ones
+/// for the page as it is. Before the layer's own picture is brought up to date: that may be
+/// given what the pictures say ([`dress`]).
+pub(super) fn ready(app: &mut FigApp, ctx: &egui::Context, id: NodeId, q: &[Pos2; 4]) {
+    let ctx = ctx.clone();
     let Some((key, doc, view)) = wanted(app, &ctx, id) else {
         app.paint.place.patches = None;
-        return false;
+        return;
     };
     let now = Instant::now();
     if app.paint.place.seen.as_ref().is_none_or(|(seen, _)| *seen != view) {
@@ -251,7 +304,7 @@ pub(super) fn under(app: &mut FigApp, painter: &egui::Painter, id: NodeId, q: &[
     let whole = Rect::from_points(q);
     let shown = whole.intersect(app.canvas.rect);
     if !shown.is_positive() {
-        return false;
+        return;
     }
     // (the same page; at the same size and reaching all of the layer that shows)
     let state = app.paint.place.patches.as_ref().filter(|p| p.id == id).map(|p| {
@@ -268,14 +321,15 @@ pub(super) fn under(app: &mut FigApp, painter: &egui::Painter, id: NodeId, q: &[
     if make {
         let started = Instant::now();
         let want = whole.intersect(app.canvas.rect.expand(MARGIN));
-        let made = pictures(app, &ctx, id, f64::from_bits(key.scale), key.solo, want).and_then(|(view, under, over)| {
+        let count = u64::from(app.paint.place.made) + 1;
+        let made = pictures(app, &ctx, id, f64::from_bits(key.scale), key.solo, want).and_then(|(view, under, over, dress)| {
             let size = [view.width as usize, view.height as usize];
             let image = |bytes: &[u8]| (bytes.len() == size[0] * size[1] * 4).then(|| ColorImage::from_rgba_premultiplied(size, bytes));
             let (x, y) = view.origin;
             let area = [x, y, x + f64::from(view.width) / view.scale, y + f64::from(view.height) / view.scale];
             let under = ctx.load_texture("graybox-paint-under", image(&under)?, TextureOptions::LINEAR);
             let over = ctx.load_texture("graybox-paint-over", image(&over)?, TextureOptions::LINEAR);
-            Some(Patches { id, doc, key, area, under, over })
+            Some(Patches { id, doc, key, area, under, over, dress: dress.map(|d| (d, count)) })
         });
         let place = &mut app.paint.place;
         place.made += 1;
@@ -289,6 +343,11 @@ pub(super) fn under(app: &mut FigApp, painter: &egui::Painter, id: NodeId, q: &[
     } else if state != Some((true, true)) {
         ctx.request_repaint_after(STILL);
     }
+}
+
+/// What is behind layer `id`, drawn before the layer's own picture. False when the layer has no
+/// such pictures ([`ready`] makes them): its own is then drawn over everything, with its opacity.
+pub(super) fn under(app: &FigApp, painter: &egui::Painter, id: NodeId) -> bool {
     patch(app, painter, id, false)
 }
 

@@ -1999,14 +1999,18 @@ fn painting_in_a_disc() -> (Ui, Fake, NodeId, NodeId) {
 }
 
 /// What the screen shows at the open layer's pixel (`x`, `y`) of a layer at the page's corner and
-/// at 100%: the picture over the layer's own, the layer's own, the picture under it.
+/// at 100%: the picture over the layer's own, the layer's own (given its blend mode and the
+/// layers clipped to it, as it is on its way to the screen), the picture under it.
 fn placed(u: &mut Ui, id: NodeId, x: u32, y: u32) -> ([u8; 3], figcraft_render::View) {
     let (zoom, layer) = (u.app.session.ds().unwrap().view.zoom, super::layer_of(&u.app, id).unwrap());
     assert_eq!(zoom, 1.0);
     let want = egui::Rect::from_min_max(at(u, 0.0, 0.0), at(u, f64::from(layer.width), f64::from(layer.height)));
     let scale = zoom * f64::from(u.ctx.pixels_per_point());
-    let (view, under, over) = super::inplace::pictures(&u.app, &u.ctx, id, scale, None, want).unwrap();
-    let own = shown(u, x, y);
+    let (view, under, over, dress) = super::inplace::pictures(&u.app, &u.ctx, id, scale, None, want).unwrap();
+    let mut own = shown(u, x, y);
+    if let Some(dress) = dress {
+        dress.apply(Rect::new(x, y, 1, 1), &mut own, super::to_page(&u.app, id, &layer).unwrap());
+    }
     let i =
         (((f64::from(y) + 0.5 - view.origin.1) * scale) as usize * view.width as usize + ((f64::from(x) + 0.5 - view.origin.0) * scale) as usize) * 4;
     let (cover, own_cover) = (u32::from(over[i + 3]), u32::from(own[3]));
@@ -2047,6 +2051,137 @@ fn the_open_painting_shows_clipped_and_behind_what_is_in_front_as_the_page_will_
     assert!(near(corner, [0xf5, 0xf5, 0xf5]), "{corner:?}");
     assert!(near(placed(&mut u, id, 18, 10).0, [0x1b, 0x1d, 0x29]));
     assert!(!near(drawn(&u, &view, 47, 10), [0x1b, 0x1d, 0x29]), "the square is in front of the line");
+}
+
+/// A grey square and, over half of it, a painting painted red on its left half; the painting
+/// open. The page is light.
+fn painting_over_a_square() -> (Ui, Fake, NodeId, NodeId) {
+    let mut s = Session::new();
+    s.execute("page.setBackground", &json!({"color": "#f5f5f5"})).unwrap();
+    let square = s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 40, "height": 60})).unwrap()["id"].as_u64().unwrap();
+    s.execute("node.set", &json!({"id": square, "props": {"fill": "#808080"}})).unwrap();
+    let id = NodeId(s.execute("paint.create", &json!({"x": 0, "y": 0, "width": 80, "height": 60})).unwrap()["id"].as_u64().unwrap());
+    use base64::Engine;
+    let red = base64::engine::general_purpose::STANDARD.encode([200, 40, 40, 255].repeat(60 * 40));
+    s.execute("paint.put", &json!({"id": id.0, "x": 10, "y": 10, "width": 60, "height": 40, "pixels": red})).unwrap();
+    s.execute("view.zoom100", &json!({})).unwrap();
+    let (mut u, fake) = app_on(s);
+    open(&mut u, id);
+    frames(&mut u, 3);
+    (u, fake, id, NodeId(square))
+}
+
+/// Waits until the pictures around the open layer were made at least `times` times.
+fn pictures_made(u: &mut Ui, times: u32) {
+    for _ in 0..400 {
+        if u.app.paint.place.made >= times {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frames(u, 1);
+    }
+    panic!("the pictures around the open layer were made {} times, not {times}", u.app.paint.place.made);
+}
+
+#[test]
+fn the_open_painting_shows_with_its_own_blend_mode_and_opacity_as_the_page_will_show_it() {
+    let (mut u, _fake, id, _square) = painting_over_a_square();
+    let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
+    // (red over the square; red over the page; the bare square; the bare page)
+    let spots = [(20, 30), (60, 30), (5, 5), (75, 55)];
+    for (blend, opacity) in [("multiply", 1.0), ("screen", 1.0), ("overlay", 0.6), ("difference", 1.0), ("luminosity", 0.5), ("normal", 0.4)] {
+        u.app.session.execute("node.set", &json!({"id": id.0, "props": {"blendMode": blend, "opacity": opacity}})).unwrap();
+        frames(&mut u, 2);
+        for (x, y) in spots {
+            let (seen, view) = placed(&mut u, id, x, y);
+            let page = drawn(&u, &view, x, y);
+            assert!(near(seen, page), "{blend} at {opacity}, at ({x}, {y}): the screen shows {seen:?} and the page {page:?}");
+        }
+    }
+    // Multiplied, the red over the grey square is darker than the red itself: not Normal.
+    u.app.session.execute("node.set", &json!({"id": id.0, "props": {"blendMode": "multiply", "opacity": 1.0}})).unwrap();
+    frames(&mut u, 2);
+    let over_square = placed(&mut u, id, 20, 30).0;
+    assert!(over_square[0] < 120 && over_square[0] > 80, "{over_square:?}");
+}
+
+#[test]
+fn the_open_paintings_picture_is_brought_up_again_when_what_the_page_gives_it_changes() {
+    let (mut u, _fake, id, square) = painting_over_a_square();
+    pictures_made(&mut u, 1);
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.open.as_ref().unwrap().dressed, 0, "a plain painting's picture is its own pixels");
+    u.app.session.execute("node.set", &json!({"id": id.0, "props": {"blendMode": "multiply"}})).unwrap();
+    let made = u.app.paint.place.made;
+    pictures_made(&mut u, made + 1);
+    frames(&mut u, 2);
+    let first = u.app.paint.open.as_ref().unwrap().dressed;
+    assert_eq!(first, u64::from(u.app.paint.place.made), "given the blend mode from the pictures just made");
+    // A stroke changes nothing around the layer: the same pictures dress what it paints.
+    let (a, b) = (at(&u, 12.0, 20.0), at(&u, 60.0, 20.0));
+    stroke(&mut u, a, b);
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.open.as_ref().unwrap().dressed, first);
+    // What is behind it changes: new pictures, and the picture is given them.
+    u.app.session.execute("node.set", &json!({"id": square.0, "props": {"fill": "#303030"}})).unwrap();
+    pictures_made(&mut u, first as u32 + 1);
+    frames(&mut u, 2);
+    assert!(u.app.paint.open.as_ref().unwrap().dressed > first);
+    // Normal again: its own pixels again.
+    u.app.session.execute("node.set", &json!({"id": id.0, "props": {"blendMode": "normal"}})).unwrap();
+    let made = u.app.paint.place.made;
+    pictures_made(&mut u, made + 1);
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.open.as_ref().unwrap().dressed, 0);
+}
+
+#[test]
+fn the_layers_clipped_to_the_open_painting_stay_in_sight_and_follow_its_strokes() {
+    let (mut u, _fake, id, _square) = painting_over_a_square();
+    // A second painting over it, all green, clipped to it.
+    let rider = u.app.session.execute("paint.create", &json!({"x": 0, "y": 0, "width": 80, "height": 60})).unwrap()["id"].as_u64().unwrap();
+    use base64::Engine;
+    let green = base64::engine::general_purpose::STANDARD.encode([30, 160, 60, 255].repeat(80 * 30));
+    u.app.session.execute("paint.put", &json!({"id": rider, "x": 0, "y": 0, "width": 80, "height": 30, "pixels": green})).unwrap();
+    u.app.session.execute("paint.clip", &json!({"id": rider, "on": true})).unwrap();
+    u.app.session.execute("select.set", &json!({"ids": [id.0]})).unwrap();
+    frames(&mut u, 3);
+    assert_eq!(u.app.paint.mode, Mode::Edit(id), "the painting below is still the one open");
+    let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
+    // (green on the red; the red below the green's edge; clear: the square, the page)
+    for (x, y) in [(20, 20), (60, 20), (20, 40), (5, 5), (75, 5)] {
+        let (seen, view) = placed(&mut u, id, x, y);
+        let page = drawn(&u, &view, x, y);
+        assert!(near(seen, page), "at ({x}, {y}) the screen shows {seen:?} and the page {page:?}");
+    }
+    assert!(near(placed(&mut u, id, 20, 20).0, [30, 160, 60]), "the clipped painting shows on the open one");
+    assert!(near(placed(&mut u, id, 75, 5).0, [0xf5, 0xf5, 0xf5]), "and not where the open one is clear");
+    // Multiplying, the open painting darkens what is behind it; the clipped one over it does not.
+    u.app.session.execute("node.set", &json!({"id": id.0, "props": {"blendMode": "multiply"}})).unwrap();
+    frames(&mut u, 2);
+    for (x, y) in [(20, 20), (60, 20), (20, 40), (60, 40), (5, 5)] {
+        let (seen, view) = placed(&mut u, id, x, y);
+        let page = drawn(&u, &view, x, y);
+        assert!(near(seen, page), "multiplying, at ({x}, {y}) the screen shows {seen:?} and the page {page:?}");
+    }
+    assert!(near(placed(&mut u, id, 20, 20).0, [30, 160, 60]), "the clipped painting is not multiplied with the square");
+    // At half opacity too, alone and multiplying: the clipped one shows half through it.
+    for blend in ["multiply", "normal"] {
+        u.app.session.execute("node.set", &json!({"id": id.0, "props": {"blendMode": blend, "opacity": 0.5}})).unwrap();
+        frames(&mut u, 2);
+        for (x, y) in [(20, 20), (60, 20), (20, 40), (60, 40), (5, 5)] {
+            let (seen, view) = placed(&mut u, id, x, y);
+            let page = drawn(&u, &view, x, y);
+            assert!(near(seen, page), "{blend} at half opacity, at ({x}, {y}) the screen shows {seen:?} and the page {page:?}");
+        }
+    }
+    u.app.session.execute("node.set", &json!({"id": id.0, "props": {"blendMode": "normal", "opacity": 1.0}})).unwrap();
+    frames(&mut u, 2);
+    // A stroke on the open painting, through its clear corner: the clipped one shows there at once.
+    u.app.run("paint.brush", json!({"color": "#1b1d29", "size": 6}));
+    let (a, b) = (at(&u, 72.0, 5.0), at(&u, 78.0, 5.0));
+    stroke(&mut u, a, b);
+    assert!(near(placed(&mut u, id, 75, 5).0, [30, 160, 60]), "where it was just painted, the clipped painting shows");
 }
 
 #[test]

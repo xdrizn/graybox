@@ -24,6 +24,7 @@ use crate::FigApp;
 mod board;
 mod brushes;
 mod draw;
+mod dress;
 mod inplace;
 mod input;
 mod layers;
@@ -204,6 +205,9 @@ pub(crate) struct Open {
     pub(crate) nearest: bool,
     /// The part of the texture that is out of date.
     pub(crate) stale: Option<Rect>,
+    /// Which making of the pictures around the layer its texture was last given the blend mode
+    /// and the clipped layers from ([`inplace::dress`]); 0: it shows the layer's own pixels.
+    pub(crate) dressed: u64,
 }
 
 /// The stroke under the pointer.
@@ -917,7 +921,7 @@ fn make_open(app: &mut FigApp, id: NodeId) -> Option<Open> {
         return None;
     };
     match app.paint.studio.open(&pixels) {
-        Ok(board) => Some(Open { id, board, synced, seen, texture: None, nearest: false, stale: None }),
+        Ok(board) => Some(Open { id, board, synced, seen, texture: None, nearest: false, stale: None, dressed: 0 }),
         Err(why) => {
             app.toast(format!("This painting can't be painted here: {why}"));
             None

@@ -9,6 +9,7 @@ use figcraft_geom::{Affine, Point};
 use figcraft_paint::PaintLayer;
 use web_time::Instant;
 
+use super::dress::Dress;
 use super::{Job, Mode, Open, Progress, Tool, layer_of, leave, settle, sync, to_page, union, zoom_of};
 use crate::FigApp;
 use crate::theme::Tokens;
@@ -102,7 +103,11 @@ fn lingering(app: &mut FigApp, painter: &egui::Painter) {
 
 /// Brings `open`'s picture up to what its board shows: the whole of it the first time (or when it
 /// changes between smooth and hard pixels), else the part that changed.
-fn show(ctx: &egui::Context, open: &mut Open, nearest: bool) -> Result<(), String> {
+///
+/// With `dress` (what the page gives the layer: its blend mode, the layers clipped to it; the
+/// number of its making; the layer's pixels to the page) the picture is given that on its way,
+/// and brought up whole again whenever the making changes.
+fn show(ctx: &egui::Context, open: &mut Open, nearest: bool, dress: Option<(&Dress, u64, Affine)>) -> Result<(), String> {
     if let Some(owed) = open.board.settle() {
         open.stale = union(open.stale, owed);
         ctx.request_repaint();
@@ -113,22 +118,43 @@ fn show(ctx: &egui::Context, open: &mut Open, nearest: bool) -> Result<(), Strin
         (bytes.len() == size[0] * size[1] * 4).then(|| ColorImage::from_rgba_premultiplied(size, bytes))
     };
     let odd = || "the renderer gave back a picture of another size".to_string();
-    if open.texture.is_none() || open.nearest != nearest {
+    let making = dress.map_or(0, |(_, made, _)| made);
+    let dressed = |at: figcraft_paint::Rect, mut bytes: Vec<u8>| {
+        if let Some((dress, _, to_page)) = dress {
+            dress.apply(at, &mut bytes, to_page);
+        }
+        bytes
+    };
+    if open.texture.is_none() || open.nearest != nearest || open.dressed != making {
         let whole = open.synced.bounds();
         let most = ctx.input(|i| i.max_texture_side);
         if whole.width as usize > most || whole.height as usize > most {
             return Err(format!("it is larger than this GPU shows ({most} pixels a side)"));
         }
+        let started = Instant::now();
         let (at, bytes) = open.board.shown(whole)?;
+        let read = started.elapsed().as_secs_f32() * 1000.0;
+        let bytes = dressed(at, bytes);
+        if dress.is_some() {
+            let all = started.elapsed().as_secs_f32() * 1000.0;
+            log::info!(
+                "paint: the open layer's picture ({}×{}) read in {read:.1} ms and given what the page gives it in {:.1} ms",
+                at.width,
+                at.height,
+                all - read
+            );
+        }
         let image = image(at, &bytes).filter(|_| at == whole).ok_or_else(odd)?;
         match &mut open.texture {
             Some(t) => t.set(image, options),
             None => open.texture = Some(ctx.load_texture("graybox-paint-layer", image, options)),
         }
         open.nearest = nearest;
+        open.dressed = making;
         open.stale = None;
     } else if let Some(stale) = open.stale.take() {
         let (at, bytes) = open.board.shown(stale)?;
+        let bytes = dressed(at, bytes);
         if !at.is_empty()
             && let Some(t) = &mut open.texture
         {
@@ -206,10 +232,17 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
     let Some(layer) = layer_of(app, id) else { return };
     let Some(xf) = to_page(app, id, &layer) else { return };
     let zoom = zoom_of(app, xf);
+    // Drawn in its place once the canvas's own picture has let the layer go (it would show twice).
+    let q = corners(app, xf, &layer);
+    let hidden = app.paint.hidden.id == Some(id) && app.paint.hidden.since.is_some_and(|since| app.paint.caught_up(since));
+    if hidden && app.paint.open.as_ref().is_some_and(|o| o.id == id) {
+        super::inplace::ready(app, &ctx, id, &q);
+    }
     // The picture, brought up to date.
     if let Some(mut open) = app.paint.open.take_if(|o| o.id == id) {
         let started = Instant::now();
-        match show(&ctx, &mut open, zoom * ctx.pixels_per_point() >= PIXELS_SHOWN_FROM) {
+        let dress = super::inplace::dress(app, id).filter(|_| hidden).map(|(dress, made)| (dress, made, xf));
+        match show(&ctx, &mut open, zoom * ctx.pixels_per_point() >= PIXELS_SHOWN_FROM, dress) {
             Ok(()) => app.paint.open = Some(open),
             // A lost device: the layer is opened again on a new one.
             Err(_) if open.board.lost() => app.paint.studio.wake(),
@@ -225,14 +258,11 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
             *last += started.elapsed().as_secs_f32() * 1000.0;
         }
     }
-    let q = corners(app, xf, &layer);
     if let Some(tex) = app.paint.open.as_ref().and_then(|o| o.texture.as_ref()).map(egui::TextureHandle::id) {
-        // Drawn once the canvas's own picture has let the layer go (it would show twice): what is
-        // behind it in its box, its own picture, then what hides it and what is in front. Where
-        // that can't be drawn, its picture is over everything, with the layer's opacity.
-        let hidden = app.paint.hidden.id == Some(id) && app.paint.hidden.since.is_some_and(|since| app.paint.caught_up(since));
+        // What is behind it in its box, its own picture, then what hides it and what is in front.
+        // Where that can't be drawn, its picture is over everything, with the layer's opacity.
         if hidden {
-            let placed = super::inplace::under(app, painter, id, &q);
+            let placed = super::inplace::under(app, painter, id);
             painter.add(quad(tex, q, if placed { Color32::WHITE } else { tint(app, id) }));
             super::inplace::over(app, painter, id);
         } else {
