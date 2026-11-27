@@ -108,7 +108,7 @@ const SWATCH: f32 = 20.0;
 const SIZE_W: f32 = 84.0;
 const OPACITY_W: f32 = 100.0;
 const CELL: f32 = 24.0;
-const CHIP_W: f32 = 8.0 + SWATCH + 8.0 + SIZE_W + 2.0 + OPACITY_W + 4.0 + 2.0 * CELL + 2.0 + 6.0;
+pub(super) const CHIP_W: f32 = 8.0 + SWATCH + 8.0 + SIZE_W + 2.0 + OPACITY_W + 4.0 + 2.0 * CELL + 2.0 + 6.0;
 
 /// Where the chip is: right of the Pixel / Vector switch at `switch`.
 fn chip_rect(switch: Rect) -> Rect {
@@ -140,7 +140,7 @@ pub(crate) fn close_at(switch: Rect) -> Pos2 {
 /// One of the chip's two switches at `r`: lit while `on`. The colour to draw its sign in, and
 /// whether it was clicked.
 fn toggle(ui: &mut Ui, t: &Tokens, r: Rect, name: &str, on: bool, tip: &str) -> (Color32, bool) {
-    let resp = ui.interact(r, ui.scope_id().with(("paint_vector", name)), Sense::click()).on_hover_text(tip);
+    let resp = super::panel::tip_over(ui.interact(r, ui.scope_id().with(("paint_vector", name)), Sense::click()), tip);
     crate::a11y::toggle(&resp, name, on);
     if on {
         ui.painter().rect_filled(r, CornerRadius::same(5), t.accent);
@@ -166,7 +166,7 @@ pub(super) fn chip(app: &mut FigApp, ui: &mut Ui, switch: Rect) {
     // The colour: the brushes' own, in Graybox's picker.
     let auto = chosen(app).is_none();
     let tip = if auto { "Line colour: black, or white over something dark, until one is chosen" } else { "Line colour" };
-    let resp = ui.interact(swatch, ui.scope_id().with("paint_vector_color"), Sense::click()).on_hover_text(tip);
+    let resp = super::panel::tip_over(ui.interact(swatch, ui.scope_id().with("paint_vector_color"), Sense::click()), tip);
     crate::a11y::named_button(&resp, COLOUR);
     match chosen(app) {
         Some([red, green, blue]) => {

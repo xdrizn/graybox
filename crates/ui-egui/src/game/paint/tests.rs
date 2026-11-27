@@ -2406,3 +2406,74 @@ fn the_vector_pencils_smoothed_stroke_ends_round_the_turn_too() {
     }
     assert!(nearest * zoom > 4.0, "the line passes {} screen points from the straight way's middle", nearest * zoom);
 }
+
+/// A 1280-point window with both panels open leaves a canvas too narrow for the pill in one row
+/// (it ran under the Design panel, and Done, the clipping mask, the alpha lock and the pen could
+/// not be reached). There it is two rows, every control on the canvas and working.
+#[test]
+fn the_pill_is_two_rows_on_a_narrow_canvas() {
+    let (mut u, _, id) = painting(64, 64);
+    // (a window wide enough: one row, the options beside the tools)
+    open(&mut u, id);
+    assert_eq!(panel::pen_button(&u.app).y, panel::tool_button(&u.app, Tool::Brush).y);
+    key(&mut u, Key::Escape);
+    frames(&mut u, 2);
+    u.screen = egui::vec2(1280.0, 800.0);
+    frames(&mut u, 3);
+    open(&mut u, id);
+    let canvas = u.app.canvas.rect;
+    assert!(canvas.width() < 860.0, "the canvas is narrow: {}", canvas.width());
+    let [lock, clip] = panel::layer_buttons(&u.app);
+    let places = [
+        ("brush tool", panel::tool_button(&u.app, Tool::Brush)),
+        ("move tool", panel::tool_button(&u.app, Tool::Move)),
+        ("colour", panel::swatch_button(&u.app)),
+        ("brush list", panel::brush_button(&u.app)),
+        ("pen", panel::pen_button(&u.app)),
+        ("alpha lock", lock),
+        ("clip", clip),
+        ("done", panel::done_at(&u.app)),
+        ("smoothing", panel::steady_chip(&u.app)),
+        ("vector side", panel::kind_button(&u.app, Kind::Vector)),
+    ];
+    for (name, p) in places {
+        assert!(canvas.shrink(20.0).contains(p), "{name} is on the canvas: {p:?} in {canvas:?}");
+    }
+    // the options are in a row of their own, over the tools
+    assert!(panel::pen_button(&u.app).y < panel::tool_button(&u.app, Tool::Brush).y - 40.0);
+    assert!(panel::kind_button(&u.app, Kind::Vector).y < panel::pen_button(&u.app).y - 30.0, "the switch is over both rows");
+    // and each is clicked where it is
+    let pen = panel::pen_button(&u.app);
+    click(&mut u, pen);
+    assert!(u.app.paint.pen.open, "the pen's readout opens");
+    key(&mut u, Key::Escape);
+    click(&mut u, lock);
+    assert!(super::locked(&u.app, id), "the alpha lock is switched on");
+    let (eraser, done) = (panel::tool_button(&u.app, Tool::Eraser), panel::done_at(&u.app));
+    click(&mut u, eraser);
+    assert_eq!(u.app.paint.tool, Tool::Eraser);
+    click(&mut u, done);
+    frames(&mut u, 2);
+    assert_eq!(u.app.paint.mode, Mode::Off, "Done leaves");
+}
+
+/// The Pixel / Vector switch stays over the pill's middle while the chip at its right has room,
+/// and moves left just as far as that chip needs on a canvas too narrow for it.
+#[test]
+fn the_switch_makes_room_for_the_chip_at_its_right() {
+    use crate::layers_drag_tests::Ui;
+    let mut u = Ui::new(Session::new());
+    u.app.run("tool.set", json!({"tool": "pencil"}));
+    frames(&mut u, 3);
+    let middle = u.app.canvas.rect.center().x;
+    assert!((panel::kind_switch_rect(&u.app).center().x - middle).abs() < 0.5, "over the middle on a wide canvas");
+    u.screen = egui::vec2(1150.0, 720.0);
+    frames(&mut u, 3);
+    let canvas = u.app.canvas.rect;
+    let switch = panel::kind_switch_rect(&u.app);
+    assert!(switch.center().x < canvas.center().x - 10.0, "it moved left: {switch:?} on {canvas:?}");
+    // the pencil's chip, right of it, ends on the canvas, clear of the help button's corner
+    assert!(switch.max.x + 8.0 + super::vector::CHIP_W <= canvas.max.x - 40.0);
+    // and the smoothing chip, left of it, starts on the canvas
+    assert!(panel::steady_chip(&u.app).x - 62.0 >= canvas.min.x + 8.0);
+}

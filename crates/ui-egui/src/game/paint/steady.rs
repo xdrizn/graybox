@@ -19,7 +19,7 @@ pub(crate) const LENGTH: &str = "String length";
 /// What the chip says when the pointer rests on it.
 pub(crate) const TIP: &str = "Steadies the line: smoothed, or pulled on a string\nJ changes it: off, smooth, string";
 
-const CHIP_W: f32 = 124.0;
+pub(super) const CHIP_W: f32 = 124.0;
 const CHIP_H: f32 = 30.0;
 const WIDTH: f32 = 264.0;
 const HEIGHT: f32 = 158.0;
@@ -330,7 +330,7 @@ pub(crate) fn chip(app: &mut FigApp, ui: &mut Ui, switch: Rect) {
     let t = Tokens::get(&ctx);
     let r = chip_cell(switch);
     let set = app.paint.steady.set;
-    let resp = ui.interact(r, ui.scope_id().with("paint_steady_chip"), Sense::click()).on_hover_text(TIP);
+    let resp = super::panel::tip_over(ui.interact(r, ui.scope_id().with("paint_steady_chip"), Sense::click()), TIP);
     crate::a11y::menu_button(&resp, BUTTON, app.paint.steady.open);
     ui.painter().rect_filled(r.expand(2.0).translate(vec2(0.0, 1.0)), CornerRadius::same(11), Color32::from_black_alpha(18));
     ui.painter().rect_filled(r, CornerRadius::same(9), t.panel);

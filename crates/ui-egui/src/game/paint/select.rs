@@ -675,7 +675,7 @@ fn unopened(app: &mut FigApp, id: NodeId) {
 /// A small button of the selection's own: `icon`, lit while `on`; true when it was clicked.
 #[allow(clippy::too_many_arguments)]
 fn cell(ui: &mut Ui, t: &Tokens, r: Rect, icon: Icon, on: bool, enabled: bool, name: &str, tip: &str) -> bool {
-    let resp = ui.interact(r, ui.scope_id().with(("paint_select", name)), Sense::click()).on_hover_text(tip);
+    let resp = super::panel::tip_over(ui.interact(r, ui.scope_id().with(("paint_select", name)), Sense::click()), tip);
     crate::a11y::toggle(&resp, name, on);
     let bg = if on {
         t.accent
@@ -752,7 +752,7 @@ pub(super) fn move_options(app: &mut FigApp, ui: &mut Ui, x: f32, cy: f32, t: &T
 const CHIP_H: f32 = 30.0;
 const CHIP_CELL: f32 = 24.0;
 const CHIP_FIELD: f32 = 96.0;
-const CHIP_W: f32 = 6.0 + 3.0 * (CHIP_CELL + 2.0) + 7.0 + CHIP_FIELD + 2.0 + CHIP_CELL + 6.0;
+pub(super) const CHIP_W: f32 = 6.0 + 3.0 * (CHIP_CELL + 2.0) + 7.0 + CHIP_FIELD + 2.0 + CHIP_CELL + 6.0;
 
 /// Where the chip is: right of the Pixel / Vector switch at `switch`.
 fn chip_rect(switch: Rect) -> Rect {
