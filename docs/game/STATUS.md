@@ -3,6 +3,53 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.9 (2026-11-27): the full pass of Paint, its fixes, and the guide
+  [`painting.md`](painting.md) (pt-BR summary first). **G18 is complete.**
+  - **The pass**: every Paint tool, chip, panel, shortcut and command run in the release app on
+    a scratch document (separate settings folder, window kept minimised), against the spec's
+    P1 to P6 and each G18.0 to G18.8 line of the plan. Covered: settings kept between runs;
+    undo and redo for every tool and across leaving and re-entering a painting; Esc and Enter
+    at every stage; Paint · Pixel · Design changed under a stroke and under a floating piece;
+    save, close, reopen; a 4096 × 4096 painting; resize by handles; painting inside a shape,
+    then moving and resizing the shape; clipped layers and alpha lock; the selection with each
+    tool; the floating piece and undo; import of `.brush`, `.brushset`, `.abr` and of a file
+    that is none; SVG, PDF and PNG export; strokes drawn before the renderer is ready; the
+    browser build (built, and opened in a browser pane: paintings show, painting is refused
+    with its sentence, no console error).
+  - **Found and fixed** (each with its tests):
+    - The bar was cut off under the Design panel on any canvas narrower than 868 points (a
+      1280-point window, or the interface scaled up). It is now two rows there: tools, colour
+      and Done below, the tool's options above. The new-painting bar drops its hint line first,
+      and the Pixel / Vector switch moves left to keep the chip at its right on the canvas.
+    - A chip's tooltip opened over the bar's buttons under it; it opens over the chip now.
+      The bar had two dividers side by side before Done, and Done ran into the bar's padding.
+    - **A shape painted inside (P3) left its painting behind when moved.** The painting now
+      goes with its shape when the shape is moved (drag, arrows, X and Y), turned, flipped, put
+      in a frame or grouped. While the shape is selected, a press on its painting drags the two.
+    - Undo did nothing useful for strokes drawn in the app's first seconds (they wait for the
+      renderer and are not yet document steps: Ctrl+Z undid the step *before* them). Ctrl+Z now
+      takes the last waiting stroke back and Ctrl+Shift+Z / Ctrl+Y brings it back; undo and
+      redo run from a menu or a command wait for the renderer first, as a save does.
+    - A save or an export with a piece in hand (Move) wrote the paint where it was lifted,
+      not where it had been carried (it landed only when strokes still waited for the
+      renderer). They place it first now, as one undo step.
+  - **Checked and found right**: every setting meant to be kept is kept between runs (each
+    tool's brush, size and opacity, Recent, the pressure curve, smoothing, the pencil's size,
+    opacity, Taper ends and Close shapes); the pencil's default size is 2; one undo step a
+    tool; the same pixels after save and reopen; tooltips name their shortcuts; both themes
+    read well (colours are the theme's tokens); Paint's strings are plain English literals, as
+    the rest of the game interface (nothing to move to translations).
+  - **Measured on 4096 × 4096** (RTX 4070, release): strokes fluid; fill about 0.9 s; automatic
+    selection about 1.4 s; placing a moved piece about 1.5 s; undo 0.3 to 0.7 s. A save made
+    while strokes still waited for the renderer waited 7.6 s and kept them all.
+  - **Does not match what was written, said plainly**: the plan's G18.4 line and the owner's
+    P4 said "pressure and tilt"; tilt is not read (the windowing library gives none, and his
+    One by Wacom has none). The plan's line now says so.
+  - **Limits and what is left out are in one list**: the spec, "Limits and what is left out".
+  - **Only the owner can check** (his One by Wacom, his brush files): pressure arriving with
+    Windows Ink on, the readout's words with it off, the feel of the pressure curve and of
+    Smooth and String under a real pen, the vector pencil's width by pressure, his own
+    `.brush` / `.brushset` / `.abr` files, and the bar on his own window sizes.
 - G18.8 (2026-11-27): the vector pencil made good. The owner had not said what was bad, so it was
   looked at first in the release app and written down (the list is in the spec, "The vector
   pencil"): every sample became a point joined by straight lines, the line was always 2 wide in
@@ -1725,6 +1772,29 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.9 (2026-11-27), taken without the owner (what a Procreate or Photoshop user expects):
+  - **A painted shape and its painting move as one, and are still two layers.** The painting
+    follows a change of the shape's place, angle or parent; it does **not** follow a change of
+    size (P3: the shape shows more or less of the paint), nor duplicate, delete, cut or reorder
+    (select both, or group them: a group and a frame carry what they hold).
+  - **A click on a painted shape picks the painting** (the layer on top), and dragging it moves
+    the paint inside the shape, as a clipped layer does in Photoshop. With the shape selected
+    (from the Layers panel), a press on the painting drags the shape, and the painting with it.
+  - **On a narrow canvas the bar is two rows**, not a scrolling or shrunken one: every button
+    keeps its size and place in its row. Under about 460 points of canvas the rows are cut, as
+    upstream's toolbar is.
+  - **Undo of a stroke still waiting for the renderer** takes it off the waiting list; redo puts
+    it back until a new stroke is drawn or the renderer is ready. The document's own redo, when
+    there is one, goes first.
+  - **Saving places the piece in hand** (rather than refusing, or saving without it): what is
+    seen is what is written; it is one undo step and Ctrl+Z puts it back.
+  - **The colour picker stays where upstream opens every picker** (beside the Design panel),
+    though it covers the right end of the bar while open: moving it would be a change to
+    upstream's picker for all of the app.
+  - **The translucent pencil line darker at its crossings while drawn** was left: not small and
+    not safe (the stroke in hand would have to be drawn as one flat shape through a layer of
+    its own). **Continuing a line with the pencil** stays out; the guide sends to the Pen.
+  - **Paint's strings stay English literals**, like the game interface's others.
 - G18.8 (2026-11-27), taken without the owner (what someone used to drawing in vector expects):
   - **Variable width is upstream's own width profile**, not a new kind of layer: one editable
     centre line with up to 64 width points. Save, the canvas and the exports already knew it.
@@ -2373,6 +2443,13 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.9 A painted shape moves with its painting: `crates/engine/src/derived.rs` `normalize`
+  (right after its early return: `cmd::paint_layer::follow(doc, before, &mut touched)`);
+  `crates/engine/src/canvas/tools/drag.rs` `move_down` (after `target` is found:
+  `cmd::paint_layer::base_when_selected`, a press on a painting clipped to a selected layer is
+  a press on that layer). Not upstream: both functions are in our `cmd/paint_layer.rs`; the
+  two-row bar, the tips, the undo of waiting strokes and the save that places the piece are in
+  `crates/ui-egui/src/game/paint/` (`before_run` was already called by the "G18 warm-up" hooks below).
 - G18.8 Vector pencil: `crates/engine/src/canvas/tools.rs` `ToolState` (one field,
   `graybox_pencil`: what `paint.pencil` set); `crates/engine/src/canvas/tools/pen.rs`
   `pencil_finish` (after the two-points check: the Pencil's stroke is made by
@@ -2822,7 +2899,12 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - Dev machine (Arch): the web target comes from `pacman -S rust-wasm` (no rustup).
 
 ## Next
-- G18.9: the full pass of Paint mode against the spec's decisions, then the guide.
+- G18 (Painting) is complete. For the owner, with his One by Wacom and his own brush files: the
+  checklist at the end of the G18.9 entry above ("Only the owner can check"); what does not work
+  or was left out is one list in the spec
+  ([`specs/2026-11-26-paint-mode-design.md`](specs/2026-11-26-paint-mode-design.md), "Limits and
+  what is left out"). Not built, should he ask: a painting that also follows its shape's
+  duplicate and delete; a colour picker beside the bar; painting in the browser.
 - Found in G18.8, not fixed: the Unity export (`crates/engine/src/unity_export.rs` `sprite`)
   renders each sprite over its layer's box, so what a layer paints outside its box is cut: half
   the width of a centred stroke, of any line. Growing the sprite changes `layout.json` and the

@@ -533,7 +533,111 @@ stretched to the box (bilinear; squares from 2× as images do).
 Decoded tiles and whole pictures are cached, so after a stroke only the changed tiles are decoded.
 Everything that draws through `figcraft-render` shows paint layers: canvas, Prototype, Play, PNG.
 
+### The full pass (G18.9)
+
+Every tool, chip, panel, shortcut and command was run in the release app on a scratch document,
+against P1 to P6 above and each G18.0 to G18.8 line of the plan, the awkward paths included. What
+it changed:
+
+- **The bar fits a narrow canvas** (`panel.rs` `edit_rows`). The one-row bar is 852 points wide;
+  on a canvas with less room (a 1280-point window with both side panels, or a larger interface
+  scale) it is two rows: the tools, the colour and Done below, the tool's options above, the
+  chips over those. The new-painting bar drops its hint line first. The Pixel / Vector switch
+  moves left when the chip at its right would leave the canvas (`kind_cells`).
+- **A chip's tip opens over the chip** (`panel::tip_over`), not over the bar under it.
+- **A painting clipped to a layer goes with it** (`cmd::paint_layer::follow`, called by
+  `derived::normalize`, so every command and every gesture preview gets it). When a layer's
+  transform or parent changes and its size does not, the paintings clipped to it (as they were
+  before the edit, and that the edit did not move themselves) get the same change: a move, a
+  turn, a flip, into a frame or a group (right over the layer, in order). A change of size is
+  not followed (P3: the shape shows more or less of the paint). Duplicate, delete, cut and
+  reorder of the layer do not take the painting: both are selected, or grouped.
+- **A press on a painted shape** (`paint_layer::base_when_selected`, in the Move tool's
+  `move_down`): the painting is the layer on top, so a press picks it and a drag moves the paint
+  inside the shape, as in Procreate and Photoshop; while the *shape* is selected, a press on
+  its painting is a press on the shape, so the two are dragged as one.
+- **Undo reaches the strokes still waiting for the renderer** (`game::paint::undo_waiting`,
+  `redo_waiting`): in the first seconds after the app starts, Ctrl+Z takes back the last stroke
+  drawn (it was not yet a step of the document) and Ctrl+Shift+Z or Ctrl+Y brings it back,
+  until a new stroke is drawn or the renderer is ready. `edit.undo` and `edit.redo` run any
+  other way (menu, command) wait for the renderer first, as a save does.
+- **A save, an export or closing the file places the piece in hand** (`before_run` →
+  `float::land`), so the file has what the screen shows.
+
+Checked and found right: the settings kept between runs (each tool's brush, size and opacity,
+Recent, the pressure curve, the smoothing, the pencil's size, opacity, Taper ends and Close
+shapes); one undo step for every tool, across leaving and coming back; Esc and Enter at each
+stage; Paint · Pixel · Design changed under a stroke and under a floating piece; save, close and
+reopen (the same pixels); a 4096 × 4096 painting; resizing by the handles; alpha lock and Clip;
+the selection with each tool; import of `.brush`, `.brushset` and `.abr` and a file that is none;
+PNG, SVG and PDF export; strokes drawn before the renderer is ready; the browser build (built
+and opened: it shows the paintings and says painting is the desktop app's).
+
+Strings: Paint's labels and tips are plain English literals, as all of Graybox's game interface
+is (only upstream's own Done button goes through its translations).
+
+### Limits and what is left out (one list, as of G18.9)
+
+**Size and speed**
+- A painting is at most 4096 × 4096 pixels; a larger layer gets fewer pixels, each larger.
+- On 4096 × 4096 (RTX 4070, release build): strokes stay fluid; a fill about 0.9 s, an
+  automatic selection about 1.4 s, placing a moved piece about 1.5 s, an undo 0.3 to 0.7 s.
+- The renderer needs about 10 s after the app starts (Direct3D 12 compiling shaders). Strokes
+  drawn before show as plain lines and are painted in order once it is ready; a save, an export
+  or closing wait for them (30 s at the longest); the automatic selection refuses meanwhile.
+- Zoomed far out, the open painting has no smaller copies (mips): fine lines shimmer.
+
+**While a painting is open**
+- It shows without its own effects (they come back as it is left); inside a parent that blends,
+  is faint or has effects it blends as Normal; a blend mode on a layer in front of it is
+  approximated where it overlaps the paint.
+- A floating piece shows as Normal at the layer's opacity until it lands. A feathered selection
+  moved leaves a faint ring where it was.
+- A mouse stroke's start changes from a round end to a taper as the button is let go.
+
+**The pen**
+- No tilt (the windowing library's touches have none) and no tablet speaking WinTab only
+  (Windows Ink off in the driver): the pen is then a mouse. The pressure curve has one handle.
+  The pressure itself is not smoothed.
+
+**Brushes**
+- No brush editor: size and opacity are the tool's, the rest is the brush's.
+- A dual brush paints with its first part. An image a brush file only names (not carries) is
+  replaced by a plain round tip, and the import says how many.
+- Brush files can't be dropped on the window; the list has no arrow keys; importing the same
+  file twice gives a second copy; imported files are held in memory whole.
+
+**Layers and shapes**
+- A painted shape takes its painting along when moved, turned, put in a frame or grouped; not
+  when duplicated, deleted, cut or reordered. Resizing the shape never stretches the paint (P3).
+- Enter on a selected painting outside Paint mode starts upstream's vector edit (double-click
+  and the Paint button are the ways in). A painting with no fill can't be clicked on its clear
+  parts from Design. Its name keeps the size it was made with. A corner radius given to a
+  painting by command still clips it, though no panel offers one.
+- The Unity export of a clipped painting is not checked.
+
+**The vector pencil**
+- A hairpin tighter than about 3 screen pixels becomes a corner. With String the line stops a
+  string's length behind the pointer (so a shape drawn that way does not close).
+- A translucent line looks darker where it crosses itself while it is drawn; lifted, it is even.
+  (Looked at in G18.9: making the stroke in hand one flat shape is not a small change.)
+- Continuing a line from its end is the Pen tool's, not the pencil's.
+- The Unity export crops any stroked line to its layer's box (older than G18; STATUS "Next").
+
+**The interface**
+- The colour picker opens where upstream puts every picker, beside the Design panel, and covers
+  the right end of the bar while it is open.
+- On a canvas narrower than about 460 points even the two-row bar is cut at the canvas's edge,
+  as upstream's own toolbar is.
+- Paint's labels are English only.
+
+**Not in the first version** (the owner's "later"): a brush editor, adjustments (hue, curves,
+blurs), distort / warp / liquify, symmetry and drawing guides, PSD export, painting in the
+browser (paintings are read-only there), Affinity brush files.
+
 ### Open for the next milestones
+
+(The milestones' own notes, kept as they were written. What stands today is the list above.)
 
 - Done in G18.1: SVG and PDF export get the layer as one picture (`paint_layer::flattened`); the
   clipboard between files, library publishing and the unused-image sweep count the tiles

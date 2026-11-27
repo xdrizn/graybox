@@ -264,6 +264,7 @@ panels (a health bar with its left side nearer), still editable.
 ### G18 — Painting (owner's request, 2026-11-26)
 Spec: [`specs/2026-11-26-paint-mode-design.md`](specs/2026-11-26-paint-mode-design.md). Digital painting
 in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engine (MIT OR Apache-2.0).
+User guide: [`painting.md`](painting.md).
 - [x] G18.0 Spike and architecture: the ProCraft engine brought in, one real brush stroke painted into a
   paint layer in the app, saved, reopened, undone; the architecture written into the spec.
 - [x] G18.1 Paint layer: created with a size, double-click to paint, Esc to leave, in the file, undo per
@@ -271,7 +272,8 @@ in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engi
 - [x] G18.2 Paint mode: Draw becomes Paint with a Pixel / Vector switch; brush, eraser, smudge, fill,
   eyedropper; size and opacity; Graybox's colour picker.
 - [x] G18.3 Brushes: the library with the stock sets and previews; import of Procreate and Photoshop brushes.
-- [x] G18.4 Pen: pressure and tilt, a pressure curve, a live readout (the owner's One by Wacom).
+- [x] G18.4 Pen: pressure, a pressure curve, a live readout (the owner's One by Wacom). Tilt is not read
+  (his tablet has none; see the spec, "The pen").
 - [x] G18.5 Stabilisation: smoothing, and the pulled-string mode, for pixel and vector strokes.
 - [x] G18.6 Layers: blend mode, opacity, alpha lock, clipping by the parent (painting inside a selected
   shape), groups that do not mask.
@@ -279,7 +281,10 @@ in the Procreate tradition, on a paint layer of the canvas, with ProCraft's engi
   rotate; cut, copy, paste; painting only inside it.
 - [x] G18.8 Vector brush: the vector pencil made good: few clean curves, corners kept, width by pressure,
   its size, colour and opacity in the Paint panel, shapes that close.
-- [ ] G18.9 Guide (`painting.md`) and wrap-up.
+- [x] G18.9 Guide ([`painting.md`](painting.md)) and wrap-up: the full pass of Paint in the release app,
+  its fixes (the bar in two rows on a narrow canvas, a painted shape moved with its painting, undo of
+  strokes still waiting, a save that places the piece in hand), limits in one list (the spec, "Limits
+  and what is left out").
 
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
