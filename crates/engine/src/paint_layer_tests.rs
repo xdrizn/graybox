@@ -829,8 +829,14 @@ fn a_painting_clipped_to_the_layer_below_shows_only_where_that_layer_does() {
     ex(&mut s, "paint.clip", json!({"id": top, "on": true}));
     let at = page_shot(&s, 300, 300);
     assert_eq!((at(150, 120), at(150, 180), at(60, 180)), ([255, 0, 0, 255], [0, 255, 0, 255], page));
-    // the disc moved: more of one side shows, less of the other
+    // the disc moved: its paintings go with it and show the same part of themselves (G18.9)
     ex(&mut s, "node.set", json!({"id": disc, "props": {"x": 60.0}}));
+    let at = page_shot(&s, 300, 300);
+    assert_eq!((at(30, 120), at(110, 120), at(110, 180)), (page, [255, 0, 0, 255], [0, 255, 0, 255]));
+    // a painting moved under its disc: more of one side shows, less of the other
+    for moved in [id, top] {
+        ex(&mut s, "node.set", json!({"id": moved, "props": {"x": 50.0}}));
+    }
     let at = page_shot(&s, 300, 300);
     assert_eq!((at(70, 120), at(190, 120)), ([255, 0, 0, 255], page));
     // the vector exports carry what shows of it
@@ -954,4 +960,93 @@ fn a_group_a_large_layer_and_an_auto_layout_take_a_painting_inside_too() {
     ex(&mut s, "select.set", json!({"ids": [a, b]}));
     assert!(refused(&mut s, "paint.inside", json!({})).contains("select one layer"));
     assert!(s.execute("paint.inside", &json!({"id": 999_999})).is_err());
+}
+
+/// A painting made inside a shape is a layer of its own over it, clipped to it. It goes with the
+/// shape when the shape is moved (by a command or dragged), turned, or put in a frame; a shape
+/// made larger only shows more of it; and both dragged together each go once. (It stayed behind:
+/// the shape moved away and its painting was left clipped to nothing.)
+#[test]
+fn a_painting_inside_a_shape_goes_with_it() {
+    let mut s = Session::new();
+    let disc = ex(&mut s, "shape.ellipse", json!({"x": 100, "y": 100, "width": 80, "height": 60}))["id"].as_u64().unwrap();
+    let other = ex(&mut s, "shape.rectangle", json!({"x": 600, "y": 100, "width": 40, "height": 40}))["id"].as_u64().unwrap();
+    let p = ex(&mut s, "paint.inside", json!({"id": disc, "select": false}))["id"].as_u64().unwrap();
+    let at = |s: &Session, id: u64| {
+        let b = s.doc().unwrap().world_bounds(NodeId(id)).unwrap();
+        (b.x0.round(), b.y0.round(), b.width().round(), b.height().round())
+    };
+    assert_eq!(at(&s, p), (100.0, 100.0, 80.0, 60.0));
+    // moved by a command: one undo step for both
+    ex(&mut s, "node.set", json!({"id": disc, "props": {"x": 300, "y": 150}}));
+    assert_eq!((at(&s, disc), at(&s, p)), ((300.0, 150.0, 80.0, 60.0), (300.0, 150.0, 80.0, 60.0)));
+    assert!(s.undo().unwrap());
+    assert_eq!((at(&s, disc), at(&s, p)), ((100.0, 100.0, 80.0, 60.0), (100.0, 100.0, 80.0, 60.0)));
+    // dragged on the canvas, with the shape selected (the press lands on the painting over it and
+    // is the shape's): it follows while the drag goes on, and where it ends
+    ex(&mut s, "select.set", json!({"ids": [disc]}));
+    use crate::{PointerEvent, PointerKind};
+    let ev = |kind, x: f64, y: f64| PointerEvent::at(kind, x, y, 1.0);
+    s.pointer(&ev(PointerKind::Down, 140.0, 130.0)).unwrap();
+    s.pointer(&ev(PointerKind::Move, 170.0, 150.0)).unwrap();
+    assert_eq!(at(&s, p), at(&s, disc), "while it is dragged");
+    s.pointer(&ev(PointerKind::Move, 190.0, 170.0)).unwrap();
+    s.pointer(&ev(PointerKind::Up, 190.0, 170.0)).unwrap();
+    assert_eq!((at(&s, disc), at(&s, p)), ((150.0, 140.0, 80.0, 60.0), (150.0, 140.0, 80.0, 60.0)));
+    // the layer beside it is where it was, and the painting is still right over the shape
+    assert_eq!(at(&s, other), (600.0, 100.0, 40.0, 40.0));
+    {
+        use figcraft_doc::paint_tiles::{Clip, clip};
+        let doc = s.doc().unwrap();
+        assert_eq!(clip(doc, doc.node(NodeId(p)).unwrap()), Clip::By(NodeId(disc)));
+    }
+    // turned: the painting turns about the same point
+    ex(&mut s, "transform.rotate", json!({"ids": [disc], "degrees": 90}));
+    {
+        let doc = s.doc().unwrap();
+        let (a, b) = (doc.node(NodeId(disc)).unwrap().transform.as_coeffs(), doc.node(NodeId(p)).unwrap().transform.as_coeffs());
+        assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6), "{a:?} {b:?}");
+        assert!(a[1].abs() > 0.9, "the shape is turned: {a:?}");
+    }
+    assert!(s.undo().unwrap());
+    // made larger: the painting stays, the shape shows more of it
+    ex(&mut s, "node.set", json!({"id": disc, "props": {"x": 130, "y": 140, "width": 200, "height": 100}}));
+    assert_eq!((at(&s, disc), at(&s, p)), ((130.0, 140.0, 200.0, 100.0), (150.0, 140.0, 80.0, 60.0)));
+    assert!(s.undo().unwrap());
+    // both selected and moved: each goes once
+    ex(&mut s, "node.set", json!({"ids": [disc, p], "props": {"x": 400, "y": 300}}));
+    assert_eq!((at(&s, disc), at(&s, p)), ((400.0, 300.0, 80.0, 60.0), (400.0, 300.0, 80.0, 60.0)));
+    // put in a frame: the painting goes in with it, right over it, where it was on the page
+    let frame = ex(&mut s, "node.create", json!({"type": "frame", "x": 350, "y": 250, "width": 400, "height": 300}))["id"].as_u64().unwrap();
+    let held = ex(&mut s, "shape.rectangle", json!({"parent": frame, "x": 10, "y": 10, "width": 20, "height": 20}))["id"].as_u64().unwrap();
+    ex(&mut s, "node.reparent", json!({"ids": [disc], "parent": frame}));
+    {
+        use figcraft_doc::paint_tiles::{Clip, clip};
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.node(NodeId(frame)).unwrap().children, vec![NodeId(held), NodeId(disc), NodeId(p)]);
+        assert_eq!(clip(doc, doc.node(NodeId(p)).unwrap()), Clip::By(NodeId(disc)));
+    }
+    assert_eq!((at(&s, disc), at(&s, p)), ((400.0, 300.0, 80.0, 60.0), (400.0, 300.0, 80.0, 60.0)));
+    // and moved inside the frame, it still follows
+    ex(&mut s, "node.set", json!({"id": disc, "props": {"x": 100, "y": 20}}));
+    assert_eq!((at(&s, disc), at(&s, p)), ((450.0, 270.0, 80.0, 60.0), (450.0, 270.0, 80.0, 60.0)));
+    // with the shape not selected, a press on the painting picks the painting, and it is dragged
+    // alone inside the shape
+    ex(&mut s, "select.none", json!({}));
+    s.pointer(&ev(PointerKind::Down, 480.0, 300.0)).unwrap();
+    s.pointer(&ev(PointerKind::Move, 490.0, 310.0)).unwrap();
+    s.pointer(&ev(PointerKind::Up, 490.0, 310.0)).unwrap();
+    assert_eq!(s.selection(), vec![NodeId(p)]);
+    assert_eq!((at(&s, disc), at(&s, p)), ((450.0, 270.0, 80.0, 60.0), (460.0, 280.0, 80.0, 60.0)));
+    assert!(s.undo().unwrap());
+    // grouped: the painting goes into the group with it, right over it, where it was
+    let lone = ex(&mut s, "shape.rectangle", json!({"x": 900, "y": 500, "width": 50, "height": 40}))["id"].as_u64().unwrap();
+    let q = ex(&mut s, "paint.inside", json!({"id": lone, "select": false}))["id"].as_u64().unwrap();
+    let group = ex(&mut s, "object.group", json!({"ids": [lone]}))["id"].as_u64().unwrap();
+    assert_eq!(s.doc().unwrap().node(NodeId(group)).unwrap().children, vec![NodeId(lone), NodeId(q)]);
+    assert_eq!((at(&s, lone), at(&s, q), at(&s, group)), ((900.0, 500.0, 50.0, 40.0), (900.0, 500.0, 50.0, 40.0), (900.0, 500.0, 50.0, 40.0)));
+    // a layer with nothing clipped to it moves as ever, and nothing else does
+    let steps = s.undo_labels(100).len();
+    ex(&mut s, "node.set", json!({"id": other, "props": {"x": 610}}));
+    assert_eq!((at(&s, other), at(&s, p), s.undo_labels(100).len()), ((610.0, 100.0, 40.0, 40.0), (450.0, 270.0, 80.0, 60.0), steps + 1));
 }

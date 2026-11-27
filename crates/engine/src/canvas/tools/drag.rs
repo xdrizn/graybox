@@ -102,6 +102,9 @@ impl Session {
                     }
                 })
         });
+        // Graybox: a press on a painting clipped to a selected layer is a press on that layer, so
+        // the two are dragged as one (G18.9).
+        let target = target.map(|t| crate::cmd::paint_layer::base_when_selected(&doc, t, &sel));
         // A press inside the selection's box that reaches nothing above it (an unfilled shape's
         // inside, the frame or canvas behind it, or a layer stacked below the selected layer the
         // press is in) drags the selection. In a gap between selected layers, what's there is hit.

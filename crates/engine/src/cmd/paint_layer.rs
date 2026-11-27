@@ -7,7 +7,7 @@
 //! the engine crate knows nothing of. Without one (the browser, a headless tool) `paint.stroke`
 //! says so; `paint.put` and everything else still work.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use base64::Engine as _;
@@ -307,6 +307,103 @@ fn resize(cmd: &str, doc: &mut Document, id: NodeId, paint: &PaintLayer, left: i
     // (its selection stays where it was on the painting)
     select::resized(doc, id, paint, left, top, width, height);
     Ok(next)
+}
+
+/// The paintings clipped to each child of `parent`: for a layer, those over it up to the next
+/// layer that isn't clipped itself (as [`figcraft_doc::paint_tiles::clip`] has it).
+fn clipped_to(doc: &Document, parent: NodeId) -> BTreeMap<NodeId, Vec<NodeId>> {
+    let mut out: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    let Some(p) = doc.node(parent) else { return out };
+    let mut below = None;
+    for id in p.paint_order() {
+        match doc.node(id) {
+            Some(n) if layer::is_clipped(&n.plugin_data) => {
+                if let Some(base) = below {
+                    out.entry(base).or_default().push(id);
+                }
+            }
+            Some(_) => below = Some(id),
+            None => {}
+        }
+    }
+    out
+}
+
+/// The layer a press that reached `hit` is for. A painting clipped to a layer that is selected
+/// (the painting itself is not) gives that layer: its painting covers it, and the press is meant
+/// to drag the layer, which the painting then follows ([`follow`]). Anything else is itself: with
+/// its layer not selected, a painting is picked and dragged alone, inside what it is clipped to.
+pub(crate) fn base_when_selected(doc: &Document, hit: NodeId, sel: &[NodeId]) -> NodeId {
+    if sel.contains(&hit) {
+        return hit;
+    }
+    match doc.node(hit).map(|n| figcraft_doc::paint_tiles::clip(doc, n)) {
+        Some(figcraft_doc::paint_tiles::Clip::By(base)) if sel.contains(&base) => base,
+        _ => hit,
+    }
+}
+
+/// A painting made inside a layer that isn't a frame or a group (G18.6) is a layer of its own
+/// right over it, clipped to it. When an edit moves or turns that layer, or puts it in another
+/// parent, the paintings clipped to it go with it: they stay where they were over the layer
+/// (G18.9). A layer made larger or smaller is not followed (it then shows more or less of the
+/// painting, as `paint.inside` says), and neither is a painting the same edit moved itself (both
+/// dragged together: each already went). Called as an edit is settled, before its layout
+/// ([`crate::derived::normalize`]); what it moves is added to `touched`.
+pub(crate) fn follow(doc: &mut Document, before: &Document, touched: &mut BTreeSet<NodeId>) {
+    // (the clipped paintings of a parent, as they were: found once a parent, and only for one
+    // with a child that moved)
+    let mut riders: BTreeMap<NodeId, BTreeMap<NodeId, Vec<NodeId>>> = BTreeMap::new();
+    let bases: Vec<NodeId> = touched.iter().copied().collect();
+    for base in bases {
+        let (Some(now), Some(was)) = (doc.node(base), before.node(base)) else { continue };
+        let reparented = now.parent != was.parent;
+        if !(reparented || now.transform != was.transform) || layer::is_clipped(&was.plugin_data) {
+            continue;
+        }
+        let (Some(old_parent), Some(new_parent)) = (was.parent, now.parent) else { continue };
+        let Some(mine) = riders.entry(old_parent).or_insert_with(|| clipped_to(before, old_parent)).get(&base).cloned() else { continue };
+        let carried = now.width == was.width && now.height == was.height;
+        let (base_was, base_now) = (was.transform, now.transform);
+        let (from, to) = (before.world_transform(base), doc.world_transform(base));
+        let stacked = doc.node(new_parent).is_some_and(|p| p.layout.as_ref().is_none_or(|l| !l.reverse_z));
+        for (i, id) in mine.into_iter().enumerate() {
+            let (Some(n), Some(b)) = (doc.node(id), before.node(id)) else { continue };
+            if n.transform != b.transform || n.parent != b.parent {
+                continue;
+            }
+            let (rode, world) = (b.transform, before.world_transform(id));
+            if reparented {
+                // (it keeps its place on the page; a parent that can't take it leaves it where it is)
+                let at = doc.index_in_parent(base).filter(|_| stacked).map(|at| at + 1 + i);
+                if doc.reparent(id, new_parent, at).is_err() {
+                    continue;
+                }
+            }
+            if !carried {
+                continue;
+            }
+            // In the same parent the layer's own change is the painting's (a move is then exact);
+            // in another, the change on the page.
+            let local = if reparented {
+                if from.determinant().abs() < 1e-12 {
+                    continue;
+                }
+                doc.world_transform(new_parent).inverse() * to * from.inverse() * world
+            } else {
+                if base_was.determinant().abs() < 1e-12 {
+                    continue;
+                }
+                base_now * base_was.inverse() * rode
+            };
+            if local.as_coeffs().iter().all(|c| c.is_finite())
+                && let Some(n) = doc.node_mut(id)
+            {
+                n.transform = local;
+            }
+        }
+    }
+    touched.extend(doc.take_dirty());
 }
 
 /// A paint layer whose box was made bigger or smaller gains or loses pixels there: its painting is

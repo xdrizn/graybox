@@ -38,6 +38,8 @@ pub fn normalize(doc: &mut Document, before: &Document) {
     if touched.is_empty() && doc.variables == before.variables && doc.styles == before.styles {
         return;
     }
+    // Graybox: a painting clipped to a layer goes with it when the layer moves (G18.9).
+    cmd::paint_layer::follow(doc, before, &mut touched);
     let revalued = doc.variables != before.variables;
     // Extended collections follow edits of the collections they extend in this file.
     if revalued {
