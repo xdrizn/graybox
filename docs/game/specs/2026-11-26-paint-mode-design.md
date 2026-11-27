@@ -416,8 +416,13 @@ Everything that draws through `figcraft-render` shows paint layers: canvas, Prot
   control (the pill has them while painting, the Actions palette any time); entering Paint mode
   inside a layer says nothing about it (the Layers panel shows the new painting and its arrow);
   the Unity export of a clipped painting is not checked.
-- Left by G18.5: the pressure is not smoothed; a smoothed stroke's last step to the pointer is
-  straight; no key; the vector pencil's own fitting is G18.8's.
+- Seen in the check of the G18.5 follow-up, not fixed yet: strokes drawn before the brush renderer is
+  ready (about 10 s after the first Paint of a run on the owner's machine) show as plain lines only
+  while their painting is open. Left before the renderer is ready, the painting looks empty until
+  they are painted. Nothing is lost, but for those seconds it looks as if it were.
+- Left by G18.5: the pressure is not smoothed; the vector pencil's own fitting is G18.8's. (Done
+  since: **J** goes round off, smooth and string; a smoothed stroke ends in steps that lean
+  half way from the straight way towards the way the pointer went, `Steadier::finish`.)
 - Left by G18.4: no tilt and no WinTab (see "The pen"); the pressure curve has one handle; the
   vector pencil does not go through the curve yet (G18.8).
 - Left by G18.3: a dual brush (a brush's second stroke) paints with its first part (none of the

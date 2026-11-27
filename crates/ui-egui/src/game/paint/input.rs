@@ -216,14 +216,14 @@ fn follow(app: &mut FigApp, pos: Pos2, time_ms: f64) -> Pos2 {
 }
 
 /// The pointer is let go at screen point `pos` (none: where it was last seen): the brush follows
-/// it there, a smoothed one then reaches it, and the stroke ends.
+/// it there, a smoothed one then reaches it along the way the pointer went, and the stroke ends.
 fn lift(app: &mut FigApp, inverse: figcraft_geom::Affine, pos: Option<Pos2>, time_ms: f64, from: From) {
     let Some(pos) = pos.or_else(|| app.paint.drawing.as_ref().map(|d| d.pointer)) else { return };
     let brush = follow(app, pos, time_ms);
     sample(app, inverse, brush, time_ms, from);
-    let end = app.paint.drawing.as_mut().and_then(|d| d.steady.finish([pos.x, pos.y]));
-    if let Some([x, y]) = end {
-        sample(app, inverse, Pos2::new(x, y), time_ms, from);
+    let end = app.paint.drawing.as_mut().map(|d| d.steady.finish([pos.x, pos.y])).unwrap_or_default();
+    for ([x, y], at_ms) in end {
+        sample(app, inverse, Pos2::new(x, y), at_ms, from);
     }
     finish(app);
 }
@@ -361,6 +361,13 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     let Event::Key { key, pressed: true, repeat, modifiers, .. } = ev else { return false };
     // Esc with the smoothing settings open closes them only (with the vector pencil too).
     if *key == Key::Escape && super::steady::close_if_open(app) {
+        return true;
+    }
+    // J changes how strokes are steadied: off, smoothed, on a string (with the vector pencil too).
+    if *key == Key::J && modifiers.is_none() && (app.paint.mode != Mode::Off || super::vector_active(app)) {
+        if !*repeat {
+            super::steady::next_way(app);
+        }
         return true;
     }
     if app.paint.mode == Mode::Off {

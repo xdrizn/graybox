@@ -728,6 +728,12 @@ pub(crate) fn steady_pencil(app: &mut FigApp, kind: figcraft_engine::tools::Poin
     steady::pencil(app, kind, pos)
 }
 
+/// The points the vector pencil's smoothed stroke still passes as the pointer is let go at `pos`
+/// (see [`steady::pencil_end`]): the canvas sends each to the pencil as a move, then the release.
+pub(crate) fn steady_pencil_end(app: &mut FigApp, kind: figcraft_engine::tools::PointerKind, pos: Pos2) -> Vec<Pos2> {
+    steady::pencil_end(app, kind, pos)
+}
+
 /// A pen or finger touch for the control channel's `ui.input`: the touch and the pointer events
 /// a window makes of it, as they come from a tablet. Whether `e` was one.
 pub(crate) fn control_touch(e: &serde_json::Value, events: &mut Vec<egui::Event>) -> Result<bool, String> {

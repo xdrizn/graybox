@@ -1680,7 +1680,7 @@ fn the_vector_pencil_is_steadied_as_a_painted_stroke_is() {
     u.frame(vec![Event::PointerMoved(a)]);
     press(&mut u, a, true);
     u.frame(vec![Event::PointerMoved(a + (b - a) * 0.5)]);
-    let (steadier, pointer) = u.app.paint.steady.pencil.expect("the pencil's stroke is steadied");
+    let (steadier, pointer) = u.app.paint.steady.pencil.clone().expect("the pencil's stroke is steadied");
     assert_eq!(pointer, a + (b - a) * 0.5);
     assert!((steadier.brush()[0] - (pointer.x - 30.0)).abs() < 0.01);
     u.frame(vec![Event::PointerMoved(b)]);
@@ -1995,4 +1995,126 @@ fn an_import_whose_brushes_only_name_an_image_says_a_plain_tip_stands_in() {
     assert_eq!(said(&mut u), "1 brush imported as \"Inks\". It uses an image that came with the other app: a plain tip stands in");
     fake.0.borrow_mut().imported.push(done(3, 0));
     assert_eq!(said(&mut u), "3 brushes imported as \"Inks\"");
+}
+
+#[test]
+fn j_changes_how_strokes_are_steadied_on_a_painting_and_with_the_vector_pencil() {
+    let (mut u, _, id) = painting(64, 64);
+    open(&mut u, id);
+    assert_eq!(u.app.paint.steady.set.way, Way::Off);
+    for way in [Way::Smooth, Way::String, Way::Off, Way::Smooth] {
+        key(&mut u, Key::J);
+        assert_eq!(u.app.paint.steady.set.way, way);
+    }
+    // each way keeps its own number
+    assert_eq!((u.app.paint.steady.set.amount, u.app.paint.steady.set.length), (0.5, 40.0));
+    // with Ctrl held it is not Paint mode's key
+    let held = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+    u.frame(vec![Event::Key { key: Key::J, physical_key: None, pressed: true, repeat: false, modifiers: held }]);
+    u.frame(vec![Event::Key { key: Key::J, physical_key: None, pressed: false, repeat: false, modifiers: held }]);
+    assert_eq!(u.app.paint.steady.set.way, Way::Smooth);
+    // the chip's tip says the key
+    assert!(steady::TIP.contains("J changes it"), "{}", steady::TIP);
+    // the vector pencil, on the other side of the switch
+    key(&mut u, Key::Escape);
+    frames(&mut u, 2);
+    assert_eq!(u.app.session.prefs.plugin_settings["graybox.paint"]["steady"]["mode"].as_str(), Some("smooth"), "kept as the chip's choice is");
+    super::vector(&mut u.app);
+    frames(&mut u, 2);
+    assert_eq!(u.app.session.tool.tool, figcraft_engine::ToolId::Pencil);
+    key(&mut u, Key::J);
+    assert_eq!(u.app.paint.steady.set.way, Way::String);
+    // and with the Move tool in hand J is not taken
+    u.app.run("tool.set", json!({"tool": "move"}));
+    frames(&mut u, 2);
+    key(&mut u, Key::J);
+    assert_eq!(u.app.paint.steady.set.way, Way::String);
+}
+
+#[test]
+fn a_smoothed_stroke_let_go_in_a_turn_ends_round_the_turn() {
+    let (mut u, fake, id) = painting(300, 300);
+    open(&mut u, id);
+    u.app.run("paint.steady", json!({"mode": "smooth", "amount": 1}));
+    frames(&mut u, 2);
+    // right for 200, then down for 200, 20 a frame
+    let steps = undo_steps(&u);
+    let from = at(&u, 40.0, 40.0);
+    u.frame(vec![Event::PointerMoved(from)]);
+    press(&mut u, from, true);
+    for i in 1..=10 {
+        u.frame(vec![Event::PointerMoved(at(&u, 40.0 + 20.0 * f64::from(i), 40.0))]);
+    }
+    for i in 1..=10 {
+        u.frame(vec![Event::PointerMoved(at(&u, 240.0, 40.0 + 20.0 * f64::from(i)))]);
+    }
+    let before = path(&fake);
+    let behind = before.last().copied().unwrap();
+    assert!(behind[0] < 230.0 && behind[1] < 200.0, "the brush is still in the turn: {behind:?}");
+    let end = at(&u, 240.0, 240.0);
+    press(&mut u, end, false);
+    u.frame(vec![]);
+    assert!(u.app.paint.drawing.is_none());
+    let whole = path(&fake);
+    let ending = &whole[before.len()..];
+    assert!(ending.len() >= 6, "it ends in steps: {ending:?}");
+    let last = whole.last().copied().unwrap();
+    assert!((last[0] - 240.0).abs() < 0.01 && (last[1] - 240.0).abs() < 0.01, "at the pointer: {last:?}");
+    // The steps swing out towards the corner the pointer turned at, (240, 40): right of the
+    // straight way from where the brush was to where the pointer is.
+    let (dx, dy) = (240.0 - behind[0], 240.0 - behind[1]);
+    let right_of = |p: [f32; 2]| (dy * (p[0] - behind[0]) - dx * (p[1] - behind[1])) / dx.hypot(dy);
+    let most = ending.iter().map(|p| right_of(*p)).fold(0.0, f32::max);
+    assert!(most > 5.0, "{most} off the straight way at the most: {ending:?}");
+    assert!(ending.iter().all(|p| right_of(*p) > -0.5), "never on the other side: {ending:?}");
+    // one stroke, one undo step
+    assert_eq!(undo_steps(&u), steps + 1);
+}
+
+#[test]
+fn the_vector_pencils_smoothed_stroke_ends_round_the_turn_too() {
+    let mut u = Ui::new(Session::new());
+    u.app.paint.studio = Box::new(Fake::default());
+    frames(&mut u, 2);
+    super::vector(&mut u.app);
+    frames(&mut u, 2);
+    let c = u.app.canvas.rect.center();
+    let corner = |dx: f32, dy: f32| c + egui::vec2(dx - 100.0, dy - 100.0);
+    u.app.run("paint.steady", json!({"mode": "smooth", "amount": 1}));
+    frames(&mut u, 2);
+    // right for 200, then down for 200, 20 a frame
+    u.frame(vec![Event::PointerMoved(corner(0.0, 0.0))]);
+    press(&mut u, corner(0.0, 0.0), true);
+    for i in 1..=10 {
+        u.frame(vec![Event::PointerMoved(corner(20.0 * i as f32, 0.0))]);
+    }
+    for i in 1..=10 {
+        u.frame(vec![Event::PointerMoved(corner(200.0, 20.0 * i as f32))]);
+    }
+    let behind = u.app.paint.steady.pencil.as_ref().map(|(s, _)| s.brush()).expect("the pencil's stroke is steadied");
+    let end = corner(200.0, 200.0);
+    assert!(end.x - behind[0] > 10.0 && end.y - behind[1] > 40.0, "the brush is still in the turn: {behind:?}");
+    press(&mut u, end, false);
+    u.frame(vec![]);
+    assert!(u.app.paint.steady.pencil.is_none());
+    let zoom = u.app.session.ds().unwrap().view.zoom;
+    let doc = u.app.session.doc().unwrap();
+    let drawn = doc.nodes().filter(|n| matches!(n.kind, figcraft_doc::NodeKind::Vector { .. })).last().expect("the pencil drew a vector");
+    // the stroke reaches the pointer: as wide and as tall as the hand went (200 screen points)
+    assert!((drawn.width * zoom - 200.0).abs() < 2.0 && (drawn.height * zoom - 200.0).abs() < 2.0, "{} x {}", drawn.width, drawn.height);
+    // And it does not cut straight across from where the brush was to the pointer: the middle of
+    // that straight way is off the line drawn (a straight ending passes under 2 points from it,
+    // the pencil's own fitting; the ending leans half way to where less smoothing would go).
+    let figcraft_doc::NodeKind::Vector { network } = &drawn.kind else { panic!("a vector") };
+    let middle = u.app.to_page(Pos2::new((behind[0] + end.x) / 2.0, (behind[1] + end.y) / 2.0));
+    let mut nearest = f64::MAX;
+    for i in 0..network.segments.len() {
+        let cubic = network.cubic(i).unwrap();
+        for step in 0..=40 {
+            use figcraft_geom::kurbo::ParamCurve;
+            let p = drawn.transform * cubic.eval(f64::from(step) / 40.0);
+            nearest = nearest.min((p.x - middle.x).hypot(p.y - middle.y));
+        }
+    }
+    assert!(nearest * zoom > 4.0, "the line passes {} screen points from the straight way's middle", nearest * zoom);
 }

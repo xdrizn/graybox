@@ -3,6 +3,23 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.5 follow-up (2026-11-26): two things G18.5 left.
+  - **J changes how strokes are steadied**: off, smooth, string, and round again, on a painting
+    and with the vector pencil. The chip's tip says so. It runs `paint.steady`, so each way keeps
+    its own number and the choice is kept as the chip's is.
+  - **A smoothed stroke ends leaning towards the way the pointer went.** Let go in a turn, it
+    used to cut straight across to the pointer; now the brush reaches it in steps that lean from
+    the straight way towards where the brush would be with less and less smoothing, so the
+    stroke ends round the turn, with no corner where the ending starts. The steps take as long
+    as the brush was behind (the brush engine sees the brush go on at the speed it had). The same
+    for the vector pencil (the canvas sends the steps as moves before the release).
+    `crates/paint/src/steady.rs` (`Steadier::finish` now gives the steps, from the pointer's last
+    256 moves), `game/paint/steady.rs` (`next_way`, `pencil_end`), 3 new tests in the steadier's
+    and 3 in Paint mode's.
+  - **Checked in the app** (release build, scratch file, scratch `APPDATA`): a sharp turn drawn
+    fast at 100%, 60% and 35% smoothing and an arc, each ending at the pointer in one calm
+    sweep; five ways of ending painted side by side to choose (see Decisions); J going round
+    the chip's three ways; the sample brush that only names its images imported with its notice.
 - G18.3 follow-up (2026-11-26): an imported brush whose file only names an image (one that came
   with the app that made the file) now draws with a **plain tip of ProCraft's own**: the round
   tip, or the soft round when the name says soft; no grain. Before, it drew with a picture shaped
@@ -1614,8 +1631,20 @@
     low half of the slider is gentle.
   - **The string's length is in screen points** (2 to 200, 40 to start): what is drawn on screen
     is what is set, at any zoom.
-  - **How a stroke ends**: smoothed, at the pointer (the brush goes there); on a string, where
-    the brush is (the string is not reeled in).
+  - **How a stroke ends**: smoothed, at the pointer (the brush goes there, along the way the
+    pointer went: see the follow-up in Done); on a string, where the brush is (the string is
+    not reeled in).
+  - **The ending leans half way** (follow-up). A smoothed brush always heads straight for the
+    pointer, so the straight way is the only ending with no turn in it; an ending that comes in
+    exactly as the pointer did has to turn twice, and painted side by side (straight, the
+    pointer's way with a corner where it starts, blended all the way, blended quickly, half
+    way) the full blend wavered at strong smoothing, which is the opposite of what smoothing is
+    for. Half way (`END_LEAN` in `steady.rs`) stays one calm sweep and still ends round the
+    turn. At the smoothing people draw with (the brush a few pixels behind) the five look the
+    same.
+  - **J is the key** (follow-up): it is free in Paint mode (B, E, S, G, I are its tools) and in
+    the app's own keys, which the vector pencil's side keeps (Shift+S, the mnemonic, is the
+    Section tool there). No letter says "smoothing" that is free on both sides.
   - **The chip is beside the Pixel / Vector switch**, not in the pill: the app's own pill (shown
     with the vector pencil) is upstream's, and one place for both sides is easier to find again.
   - The settings panel **stays open while drawing**, like the pen's readout; the brush list, the
@@ -2092,7 +2121,8 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - G18.5 Stabilisation: `crates/ui-egui/src/app/commands.rs` UI request (`"paint.steady"` →
   `game::paint::steady_request`); `crates/ui-egui/src/canvas/input.rs` `send` (every pointer
   event to the tools goes through `game::paint::steady_pencil`, which gives the pencil's stroke
-  the steadied point and anything else its own).
+  the steadied point and anything else its own; before a release it first sends the moves
+  `game::paint::steady_pencil_end` gives, a smoothed stroke's last steps to the pointer).
 - G18.4 Pen: `crates/ui-egui/src/app/commands.rs` UI request (`"paint.pen"` →
   `game::paint::pen_request`); `crates/ui-egui/src/control.rs` `ui_input` (a `{touch}` event →
   `game::paint::control_touch`, which makes the touch and the pointer events a window makes of

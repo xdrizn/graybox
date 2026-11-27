@@ -16,6 +16,9 @@ pub(crate) const BUTTON: &str = "Smoothing";
 pub(crate) const AMOUNT: &str = "Smoothing amount";
 pub(crate) const LENGTH: &str = "String length";
 
+/// What the chip says when the pointer rests on it.
+pub(crate) const TIP: &str = "Steadies the line: smoothed, or pulled on a string\nJ changes it: off, smooth, string";
+
 const CHIP_W: f32 = 124.0;
 const CHIP_H: f32 = 30.0;
 const WIDTH: f32 = 264.0;
@@ -150,6 +153,15 @@ pub(crate) fn request(app: &mut FigApp, data: &serde_json::Value) {
     app.paint.steady.set.take(data);
 }
 
+/// The next way of the three, for the J key: chosen as the panel's buttons choose it (each way
+/// keeps its own number).
+pub(crate) fn next_way(app: &mut FigApp) {
+    let now = Way::ALL.iter().position(|w| *w == app.paint.steady.set.way).unwrap_or(0);
+    if let Some(next) = Way::ALL.get((now + 1) % Way::ALL.len()) {
+        app.run("paint.steady", serde_json::json!({"mode": next.name()}));
+    }
+}
+
 /// Closes the panel if it is open, for Esc; whether it was (or has just closed for this Esc).
 pub(crate) fn close_if_open(app: &mut FigApp) -> bool {
     let took = std::mem::take(&mut app.paint.steady.took_esc);
@@ -190,6 +202,22 @@ pub(crate) fn pencil(app: &mut FigApp, kind: PointerKind, pos: Pos2) -> Pos2 {
             pos
         }
     }
+}
+
+/// The vector pencil's pointer is let go at screen point `pos` (event `kind` is the release) with
+/// a smoothed stroke: the points the pencil still passes on its way there, the pointer's own left
+/// out (the release itself goes there). Nothing for any other event or stroke.
+pub(crate) fn pencil_end(app: &mut FigApp, kind: PointerKind, pos: Pos2) -> Vec<Pos2> {
+    let smoothed = app.paint.steady.pencil.as_ref().is_some_and(|(s, _)| matches!(s.how(), Steady::Smooth(_)));
+    if kind != PointerKind::Up || !smoothed || !pos.is_finite() {
+        return Vec::new();
+    }
+    let time_ms = app.paint.steady.clock_ms;
+    let Some((mut steadier, _)) = app.paint.steady.pencil.take() else { return Vec::new() };
+    steadier.follow([pos.x, pos.y], time_ms);
+    let mut way: Vec<Pos2> = steadier.finish([pos.x, pos.y]).into_iter().map(|(b, _)| pos2(b[0], b[1])).collect();
+    way.pop();
+    way
 }
 
 /// The string on screen: from the brush at `brush` to the pointer at `pointer`. A string that is
@@ -302,8 +330,7 @@ pub(crate) fn chip(app: &mut FigApp, ui: &mut Ui, switch: Rect) {
     let t = Tokens::get(&ctx);
     let r = chip_cell(switch);
     let set = app.paint.steady.set;
-    let tip = "Steadies the line: smoothed, or pulled on a string";
-    let resp = ui.interact(r, ui.scope_id().with("paint_steady_chip"), Sense::click()).on_hover_text(tip);
+    let resp = ui.interact(r, ui.scope_id().with("paint_steady_chip"), Sense::click()).on_hover_text(TIP);
     crate::a11y::menu_button(&resp, BUTTON, app.paint.steady.open);
     ui.painter().rect_filled(r.expand(2.0).translate(vec2(0.0, 1.0)), CornerRadius::same(11), Color32::from_black_alpha(18));
     ui.painter().rect_filled(r, CornerRadius::same(9), t.panel);
