@@ -330,6 +330,8 @@ fn samples_for_trying_the_importer_in_the_app() {
     std::fs::write(dir.join("Sample Inks.brushset"), example_set("Sample Inks", &["Fine Liner", "Bold Marker", "Dry Ink"])).unwrap();
     std::fs::write(dir.join("Sample Chalk.brush"), brush_file("Soft Chalk", 0.3)).unwrap();
     std::fs::write(dir.join("Sample Leaves.abr"), abr_file(2, &["Oak", "Birch"], 48)).unwrap();
+    // (one that only names its shape and grain, as a file of another app may: a plain tip stands in)
+    std::fs::write(dir.join("Sample Named.brush"), naming_file("Named Chalk", "made-up-chalk.png", "made-up-paper.jpg", None)).unwrap();
     std::fs::write(dir.join("Not Brushes.abr"), b"some notes").unwrap();
 }
 
