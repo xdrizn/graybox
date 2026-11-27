@@ -1659,9 +1659,17 @@
     own `docs/stock-brushes.md`, `NOTICE` and `ATTRIBUTION.md` describe as variants of another
     app's default brushes, their settings "modelled on that type" and then moved by 1% to 3%.
     This repository's asset rule forbids a preset library taken from another product, lookalikes
-    included, and says that unclear provenance means "don't add it". So it stays out **until the
-    owner says otherwise** (asked through the orchestrator on 2026-11-26, no answer yet). It is
-    data only: adding it later changes no code here but `Library::stock`.
+    included, and says that unclear provenance means "don't add it". **It stays out.** The owner
+    saw the question twice on 2026-11-26 and did not say yes, which is taken as no: nothing of
+    `stock_brushes.rs` or `stock_library.rs` is in the build or in this repository. Should he
+    ever say yes in his own words, the path is: (1) copy ProCraft's
+    `crates/core/src/stock_brushes.rs` (the settings) and `stock_library.rs` (what makes the
+    sets from them) into `crates/paint-gpu/src/procraft/`, as the two reader files were, each
+    with its header and a line in `NOTICE`; (2) have `Library::stock` put those sets before
+    ProCraft's own (`stock_library::shipped()` gives both, in its shelf order); (3) those
+    brushes are drawn with the measured stand-ins (`Texture::Drawn`), so that needs his yes to
+    the decision above on stand-ins as well; (4) a paragraph here and in the spec. No other
+    code changes: the brush list, the keys and the previews take whatever the library holds.
   - **Imported brushes are the person's own data**: kept as the files they were in
     `<settings>/Brushes`, read again at each start. Nothing imported is written into a document
     (a painting stores pixels), so a file painted with an imported brush opens anywhere.

@@ -79,7 +79,8 @@ app, saved, reopened, a third painted and undone. The later milestones build on 
   (204 brushes) with no further code: that is the library Graybox ships. ProCraft's 394-brush
   "stock" library (data in `procraft-core`, `stock_brushes.rs`) is **not** brought in: its own
   documents call it variants of another app's default brushes, which this repository's asset rule
-  does not allow without the owner's word (see STATUS, Decisions, G18.3).
+  does not allow without the owner's word. He was asked twice and did not say yes, so it is out
+  (STATUS, Decisions, G18.3, has the path to bring it in should he ever say yes).
 
 ### The GPU: a device of its own
 
