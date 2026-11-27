@@ -64,7 +64,8 @@ pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos:
                 _ => {}
             }
             if resp.hovered() {
-                let size = app.paint.tip().map_or(0.0, |t| t.size);
+                // (Size is the brush's width on the page: G18.11)
+                let size = super::resolution::brush_in(app, id);
                 let across = layer_of(app, id).and_then(|l| to_page(app, id, &l)).map_or(0.0, |xf| zoom_of(app, xf) * size);
                 let circle = tool.strokes() && across >= CURSOR_FROM;
                 let icon = pointer.unwrap_or(if circle { egui::CursorIcon::None } else { egui::CursorIcon::Crosshair });
@@ -107,8 +108,8 @@ fn under(app: &FigApp, id: NodeId, pos: Pos2) -> bool {
     p.x >= 0.0 && p.y >= 0.0 && p.x <= n.width && p.y <= n.height
 }
 
-/// No painting yet: a click makes one of the New painting size there, a drag one of the dragged
-/// size (a pixel a page unit).
+/// No painting yet: a click makes one of the New painting size there (that many pixels), a drag
+/// one of the dragged size, at the resolution new paintings get (G18.11).
 fn new_painting(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos2) -> bool {
     let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
     let page = app.to_page(pos);
@@ -125,20 +126,37 @@ fn new_painting(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos: Pos
         } else {
             app.paint.dragging_new = None;
             let (w, h) = ((from.x - page.x).abs().round(), (from.y - page.y).abs().round());
-            let [nw, nh] = app.paint.new_size.map(f64::from);
-            // A click (no real drag) makes one of the New painting size, its middle there.
-            let (x, y, w, h) =
-                if w < 4.0 || h < 4.0 { (page.x - nw / 2.0, page.y - nh / 2.0, nw, nh) } else { (from.x.min(page.x), from.y.min(page.y), w, h) };
-            create(app, x, y, w, h);
+            if w < 4.0 || h < 4.0 {
+                // A click (no real drag) makes one of the New painting size, its middle there.
+                create_sized(app, page);
+            } else {
+                // A drag: as large on the page as dragged, with the pixels its resolution gives.
+                let density = super::resolution::fresh_for(app, w, h);
+                create(app, from.x.min(page.x), from.y.min(page.y), (w * density).round(), (h * density).round(), 1.0 / density);
+            }
         }
     }
     resp.hovered() || app.paint.dragging_new.is_some()
 }
 
-/// A new paint layer of `w` × `h` pixels with its top left at page point (`x`, `y`), opened at once.
-pub(super) fn create(app: &mut FigApp, x: f64, y: f64, w: f64, h: f64) {
+/// A painting of the New painting size (that many pixels) with its middle at page point `mid`,
+/// opened at once: a pixel a page unit, or as many as were chosen for new paintings (it is then
+/// that much smaller on the page).
+pub(super) fn create_sized(app: &mut FigApp, mid: figcraft_geom::Point) {
+    let [w, h] = app.paint.new_size.map(f64::from);
+    let scale = app.paint.resolution.fresh.map_or(1.0, |d| 1.0 / d);
+    create(app, mid.x - w * scale / 2.0, mid.y - h * scale / 2.0, w, h, scale);
+}
+
+/// A new paint layer of `w` × `h` pixels, each `scale` page units, with its top left at page point
+/// (`x`, `y`), opened at once.
+pub(super) fn create(app: &mut FigApp, x: f64, y: f64, w: f64, h: f64, scale: f64) {
     let most = f64::from(figcraft_paint::raster::MAX_SIDE);
-    let made = app.run("paint.create", json!({"x": x.round(), "y": y.round(), "width": w.clamp(1.0, most), "height": h.clamp(1.0, most)}));
+    let scale = if scale.is_finite() { scale.clamp(figcraft_paint::layer::MIN_SCALE, figcraft_paint::layer::MAX_SCALE) } else { 1.0 };
+    let (w, h) = (w.clamp(1.0, most), h.clamp(1.0, most));
+    let made = app.run("paint.create", json!({"x": x.round(), "y": y.round(), "width": w, "height": h, "scale": scale}));
+    // (its size on the page, for the view)
+    let (w, h) = (w * scale, h * scale);
     if let Some(id) = made.as_ref().and_then(|r| figcraft_engine::params::id(r, "id")) {
         enter(app, id);
         // A painting larger than the view is shown whole, as a new canvas is in a painting app.
@@ -171,6 +189,8 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
                     && let Some(mut stroke) = app.paint.new_stroke()
                 {
                     // A press that brings pressure is a pen's: the brush answers to it.
+                    // (Size is the brush's width on the page; the stroke's is in the layer's pixels)
+                    stroke.size = super::resolution::brush_pixels(stroke.size, layer_of(app, id).map_or(1.0, |l| l.scale()));
                     stroke.pen = matches!(from, From::Touch(Some(_)));
                     stroke.lock = super::locked(app, id);
                     let touch = matches!(from, From::Touch(_));
@@ -411,6 +431,10 @@ pub(crate) fn key(app: &mut FigApp, ev: &Event) -> bool {
     let Event::Key { key, pressed: true, repeat, modifiers, .. } = ev else { return false };
     // Esc with the smoothing settings open closes them only (with the vector pencil too).
     if *key == Key::Escape && super::steady::close_if_open(app) {
+        return true;
+    }
+    // And with the resolution settings open, those.
+    if *key == Key::Escape && super::resolution::close_if_open(app) {
         return true;
     }
     // J changes how strokes are steadied: off, smoothed, on a string (with the vector pencil too).

@@ -141,7 +141,11 @@ pub(super) fn inside_selected(app: &mut FigApp) -> Option<(NodeId, bool)> {
     if thin || app.session.active_read_only().is_some() {
         return None;
     }
-    let made = app.run("paint.inside", json!({}))?;
+    // The resolution chosen for new paintings, as far as one this large can have it; with none
+    // chosen the engine gives enough for the zoom the page is shown at (G18.11).
+    let area = app.session.doc().ok().and_then(|d| d.node(*id)).map(|n| figcraft_geom::transform_rect_bbox(n.transform, n.local_rect()));
+    let density = area.filter(|_| app.paint.resolution.fresh.is_some()).map(|a| super::resolution::fresh_for(app, a.width(), a.height()));
+    let made = app.run("paint.inside", json!({"density": density}))?;
     let id = figcraft_engine::params::id_of(made.get("id")?)?;
     Some((id, made.get("made").and_then(serde_json::Value::as_bool).unwrap_or(false)))
 }

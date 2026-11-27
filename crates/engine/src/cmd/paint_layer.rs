@@ -30,6 +30,9 @@ pub mod pencil;
 // (G18.10: the pencil drawing inside a layer)
 #[path = "paint_inside.rs"]
 pub mod inside;
+// (G18.11: a painting's resolution)
+#[path = "paint_resolution.rs"]
+pub mod resolution;
 
 /// The size a paint layer is made with when none is given.
 const DEFAULT_SIDE: u32 = 1024;
@@ -89,9 +92,16 @@ fn own_specs() -> Vec<CommandSpec> {
         spec!(
             "paint.inside",
             "Paint inside the layer",
-            "{id? (default the one selected layer), select? (default true)}  a painting to paint inside that layer. In a frame, a group or a section: a new painting on top of what it holds, as large as it (a frame clips it as it clips anything else; a group doesn't). For any other layer (a shape, text, a picture, another painting): a new painting right above it, as large as its box and clipped to it (paint.clip), so the layer keeps its look and the paint shows only on it. A painting that is there already is given instead of a new one → {id, made (false: it was there)}",
+            "{id? (default the one selected layer), select? (default true), density? (pixels a page unit, 1/64–64; default enough to be sharp at the zoom the page is shown at, at least 2, one of 1, 2, 4 and 8, as far as a painting's 4096 pixels a side allow)}  a painting to paint inside that layer. In a frame, a group or a section: a new painting on top of what it holds, as large as it (a frame clips it as it clips anything else; a group doesn't). For any other layer (a shape, text, a picture, another painting): a new painting right above it, as large as its box and clipped to it (paint.clip), so the layer keeps its look and the paint shows only on it. A painting that is there already is given instead of a new one → {id, made (false: it was there)}",
             true,
             inside
+        ),
+        spec!(
+            "paint.resolution",
+            "Painting resolution",
+            "{id? (a paint layer; default the selected one), density (pixels a page unit, 1/64–64: 1, 2, 4, 8 or any number)}  how finely the painting is painted. It stays where it is and as large as it is on the page; the paint that is there is made once more on the new pixels (averaged on fewer, a smooth curve on more) and its selection follows. Refused, with the most it can have, when a side would pass 4096 pixels. One undo step → {id, density, width, height (its pixels now), changed}",
+            true,
+            resolution::resolution
         ),
         spec!(
             "paint.stroke",
@@ -152,7 +162,7 @@ fn own_specs() -> Vec<CommandSpec> {
         spec!(
             "paint.brush",
             "Set the brush",
-            "{tool? (brush|eraser|smudge|fill|eyedropper, or a selection tool: marquee|ellipse|lasso|wand, or move: Paint mode's tool), brush? (its name in the brush library; \"\": the default one), size? (its width in the painting's pixels, 1–1000), opacity? (0–1) (brush, size and opacity are the tool's own: the brush, the eraser and the smudge each keep theirs), color?, tolerance? (0–1: how unlike the colour clicked the fill's area may be), eraser? (true: the same as tool eraser; false: tool brush)}  what Paint mode paints with next; only what is given changes → what was set",
+            "{tool? (brush|eraser|smudge|fill|eyedropper, or a selection tool: marquee|ellipse|lasso|wand, or move: Paint mode's tool), brush? (its name in the brush library; \"\": the default one), size? (its width on the page, 1–1000: the same at any resolution of the painting), opacity? (0–1) (brush, size and opacity are the tool's own: the brush, the eraser and the smudge each keep theirs), color?, tolerance? (0–1: how unlike the colour clicked the fill's area may be), eraser? (true: the same as tool eraser; false: tool brush)}  what Paint mode paints with next; only what is given changes → what was set",
             false,
             brush
         ),
@@ -526,6 +536,8 @@ fn inside(s: &mut Session, p: &Value) -> Result<Value> {
         },
     };
     let select = boolean(p, "select").unwrap_or(true);
+    let asked = resolution::asked(cmd, p)?;
+    let zoom = s.ds()?.view.zoom;
     let doc = s.doc()?;
     let n = doc.get(target)?;
     let parent = n.parent.filter(|_| !n.is_page()).ok_or_else(|| bad(cmd, "a page isn't painted inside: paint.create makes a painting on it"))?;
@@ -559,10 +571,17 @@ fn inside(s: &mut Session, p: &Value) -> Result<Value> {
     if !(area.x0.is_finite() && area.y0.is_finite() && area.width().is_finite() && area.height().is_finite()) {
         return Err(bad(cmd, "this layer has no box to paint in"));
     }
-    // As many pixels as page units, or fewer for a layer larger than a painting can be.
+    // Enough pixels to be sharp at the zoom it is made at, or as many as asked for (G18.11);
+    // fewer than page units only for a layer larger than a painting can be.
     let most = f64::from(raster::MAX_SIDE);
-    let across = area.width().max(area.height()).max(1.0);
-    let scale = if across > most { (across / most).min(layer::MAX_SCALE) } else { 1.0 };
+    let density = match asked {
+        Some(d) if resolution::sized(area.width(), area.height(), d).is_none() => {
+            return Err(resolution::too_many(cmd, area.width(), area.height(), d));
+        }
+        Some(d) => d,
+        None => resolution::fitting(zoom, area.width(), area.height()),
+    };
+    let scale = (1.0 / density).clamp(layer::MIN_SCALE, layer::MAX_SCALE);
     let pixels = |units: f64| ((units / scale) - 1e-6).ceil().clamp(1.0, most);
     let mut params = json!({"width": pixels(area.width()), "height": pixels(area.height()), "scale": scale, "parent": holder.0, "select": select});
     if let (Some(index), Some(o)) = (index, params.as_object_mut()) {

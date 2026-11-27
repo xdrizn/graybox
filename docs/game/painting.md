@@ -10,6 +10,13 @@ Graybox pinta com pincéis direto no canvas, ao lado dos frames e da UI de jogo.
   abre. Duplo clique numa pintura também abre. **Esc**, **Enter** ou **Done** saem.
 - **Pintar dentro de uma forma**: selecione um retângulo, elipse, texto, frame ou grupo e clique em
   Paint. A pintura nasce dentro dele, já recortada pelo contorno.
+- **Qualidade (Resolution)**: a etiqueta **Resolution** em cima do seletor Pixel / Vector mostra
+  quantos pixels a pintura tem por unidade da página ("Resolution 2×  240 × 80 px"). Clique nela e
+  escolha **1×, 2×, 4×, 8×** ou digite um valor: a pintura fica no mesmo lugar e do mesmo tamanho, só
+  ganha (ou perde) pixels, e a tinta que já existe é redesenhada uma vez. Ctrl+Z desfaz. O mesmo
+  controle fica no painel Design, seção Painting. Uma pintura nova dentro de uma forma já nasce
+  nítida (o bastante para o zoom em que você está, no mínimo 2×). O **Size** do pincel é a largura
+  dele na página: não muda quando você troca a resolução.
 - **Ferramentas** (teclas): pincel **B**, borracha **E**, esfumar **S**, balde **G**, conta-gotas
   **I** (ou segure **Alt**), seleção **M** / **Q** / **W**, mover **V**. Tamanho **[** e **]**,
   opacidade **1** a **9** e **0**, suavização **J**.
@@ -57,6 +64,36 @@ the tools. Nothing is hidden.
 **Resizing a painting** by its handles adds or crops canvas; the paint is never stretched and stays
 where it is on the page. **Scale** in the Painting section makes the whole painting larger or
 smaller on the page and keeps every pixel.
+
+### Resolution: how sharp a painting is
+
+A painting is as large on the page as its box. Its **resolution** says how finely that is painted:
+the pixels it has for each page unit. A 120 × 40 button painted at 1× has 120 × 40 pixels, which
+looks blocky as soon as you zoom in, play at a larger size or export at 2×; at 4× it has 480 × 160.
+
+- **The tag over the Pixel / Vector switch** says it: "Resolution 2×  240 × 80 px". Click it for
+  **1×, 2×, 4×, 8×** and a number of your own (drag it, or click and type). The same choice is in
+  the Design panel's Painting section, under Scale, for the selected painting.
+- **Changing it keeps the painting where it is and as large as it is.** The paint that is there is
+  drawn once more on the new pixels (averaged when there are fewer, joined by a smooth curve when
+  there are more). One undo step. Going up does not bring back detail that was never painted: it
+  gives the *next* strokes more pixels.
+- **A painting is at most 4096 pixels a side**, so a step that would pass that is greyed, with the
+  reason in its tip (8× is not offered for a painting 600 wide).
+- **A new painting starts sharp.** Made inside a layer or dragged out on the page, it gets enough
+  pixels for the zoom you are painting at, never fewer than 2 a page unit, one of 1, 2, 4 and 8, as
+  far as 4096 pixels allow ("Auto"). With no painting yet, the tag sets what the next ones get
+  instead (Auto or a fixed resolution; it is remembered). A painting made by its size (**Create**,
+  or a click) has exactly those pixels: at Auto a pixel a page unit, at a fixed resolution that
+  much smaller on the page.
+- **The brush's Size is its width on the page** (what it spans at 100 % zoom), at any resolution:
+  a 12 brush is as wide on a 4× painting as on a 1× one. The feather radius is measured the same
+  way.
+- Scale and Resolution are two views of one number. **Scale** keeps the pixels and changes the
+  size on the page; **Resolution** keeps the size on the page and changes the pixels. (A painting
+  at 4× reads Scale 25 %: each pixel is a quarter of a page unit.)
+- **Exports and Unity**: a PNG export at 2× or 4× uses the pixels the painting has. A screen sent
+  to Unity gets each painting as a sprite with every pixel it has, over the same rect.
 
 ### Painting inside a shape
 
@@ -242,13 +279,17 @@ not take its lines along (select both, or group them).
 ## What is remembered
 
 Between runs of the app: each tool's brush, size and opacity, the recent brushes, the pressure
-curve, the smoothing way and amount, and the pencil's size, opacity, Taper ends and Close shapes.
+curve, the smoothing way and amount, the pencil's size, opacity, Taper ends and Close shapes, and
+the resolution new paintings get (Auto, or the one chosen).
 Not remembered: the colour, the tolerances, the feather radius and the tool in hand.
 
 ## Limits
 
 - A painting is at most 4096 × 4096 pixels. A larger layer gets fewer pixels, each covering more of
-  the page.
+  the page. That also caps the resolution: a painting 1000 units wide can have 4×, not 8×.
+- A higher resolution makes what is painted *next* sharper; paint made at a lower one is smoothed,
+  not redrawn from the strokes.
+- Changing the resolution of a 4096 pixel painting takes about a second.
 - On a 4096 × 4096 painting, strokes stay fluid; a fill takes about a second, an automatic
   selection about a second and a half, placing a moved piece about a second and a half, an undo
   about half a second (measured on a desktop GPU).
@@ -286,5 +327,8 @@ vector pencil works there too.
 Everything above is a command: `paint.create`, `paint.inside`, `paint.mode`, `paint.stroke`,
 `paint.fill`, `paint.brush`, `paint.brushes`, `paint.brush.import`, `paint.pen`, `paint.steady`,
 `paint.lock`, `paint.clip`, `paint.select`, `paint.clear`, `paint.transform`, `paint.paste`,
-`paint.canvas`, `paint.scale`, `paint.pencil`, `paint.put`, `paint.brush.remove`, `paint.get`. `figcraft-cli commands` lists their
-parameters.
+`paint.canvas`, `paint.scale`, `paint.resolution`, `paint.pencil`, `paint.put`, `paint.brush.remove`, `paint.get`. `figcraft-cli commands` lists their
+parameters. `paint.resolution {id, density}` sets the pixels a page unit has; `paint.inside` takes
+`density` too. `paint.stroke` and `paint.fill` are in the painting's own pixels (a script that
+paints a 4× painting gives sizes and points four times as large); `paint.brush {size}` is Paint
+mode's Size, on the page.

@@ -31,6 +31,7 @@ mod input;
 mod layers;
 mod panel;
 mod pen;
+mod resolution;
 mod select;
 mod steady;
 #[cfg(test)]
@@ -386,6 +387,8 @@ pub struct Editor {
     /// The painting made (or found) inside a layer as Paint mode was entered, and that layer: the
     /// Vector side draws inside the same one.
     pub(crate) inside_of: Option<(NodeId, NodeId)>,
+    /// The resolution new paintings get, and the panel that sets it (G18.11).
+    pub(crate) resolution: resolution::State,
 }
 
 impl Default for Editor {
@@ -427,6 +430,7 @@ impl Default for Editor {
             vector_given: None,
             vector_aimed: None,
             inside_of: None,
+            resolution: resolution::State::default(),
         }
     }
 }
@@ -798,6 +802,7 @@ pub(crate) fn leave(app: &mut FigApp) {
     app.paint.picker.open = false;
     app.paint.pen.open = false;
     app.paint.steady.open = false;
+    app.paint.resolution.open = false;
     brushes::keep_now(app);
     app.paint.mode = Mode::Off;
     app.paint.dragging_new = None;
@@ -1005,8 +1010,9 @@ pub(crate) fn waits(app: &FigApp) -> bool {
 }
 
 /// The commands that write the file out, or let it go: they wait for the strokes still to be
-/// painted (see [`before_run`]).
-const WRITES: [&str; 4] = ["file.save", "file.export", "file.close", "game.unity.export"];
+/// painted (see [`before_run`]). So does the one that makes a painting anew at another resolution
+/// (G18.11): the strokes and the piece in hand are on the pixels it has now.
+const WRITES: [&str; 5] = ["file.save", "file.export", "file.close", "game.unity.export", "paint.resolution"];
 /// Undo and redo wait for them too, when they are not Paint mode's own keys (a menu, another
 /// mode): the steps they walk through then have every stroke.
 const STEPS: [&str; 2] = ["edit.undo", "edit.redo"];

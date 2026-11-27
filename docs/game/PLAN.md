@@ -289,6 +289,11 @@ User guide: [`painting.md`](painting.md).
   applied", left out of G18.6): with a layer selected, the pencil's lines are born inside it and show
   only where it does, while drawn and after; the bar says "Inside (name)"; Pixel and Vector share the
   layer.
+- [x] G18.11 A painting's resolution: how many pixels it has for a page unit (1×, 2×, 4×, 8× or a
+  number), set in the Paint bar ("Resolution", over the Pixel / Vector switch) and in the Design
+  panel. The painting stays where it is and as large as it is; its paint is drawn once more on the
+  new pixels, one undo step. A painting made inside a layer starts sharp (enough for the zoom, at
+  least 2×), and the brush's Size is its width on the page at any resolution.
 
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,

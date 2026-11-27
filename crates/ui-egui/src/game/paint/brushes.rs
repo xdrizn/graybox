@@ -162,7 +162,7 @@ pub(crate) fn folder(app: &FigApp) -> Option<PathBuf> {
 }
 
 /// What the preferences keep: see [`now`].
-type Kept = ([Tip; 3], Vec<String>, f32, super::steady::Set, super::vector::Set);
+type Kept = ([Tip; 3], Vec<String>, f32, super::steady::Set, super::vector::Set, Option<f64>);
 
 /// What the preferences hold of a tool: its brush, size and opacity.
 fn kept_tip(tip: &mut Tip, v: &Value) {
@@ -200,13 +200,23 @@ fn load(app: &mut FigApp) {
     if let Some(vector) = kept.get("vector") {
         app.paint.vector.take(vector);
     }
+    if let Some(resolution) = kept.get("resolution") {
+        app.paint.resolution.take(resolution);
+    }
     app.paint.picker.kept = Some(now(app));
 }
 
 /// What is kept, as it is now: each tool's brush, size and opacity, the brushes used last, the
 /// pen's pressure curve, how strokes are steadied and the vector pencil's line.
 fn now(app: &FigApp) -> Kept {
-    (app.paint.tips.clone(), app.paint.picker.recent.clone(), app.paint.pen.curve.bend(), app.paint.steady.set, app.paint.vector)
+    (
+        app.paint.tips.clone(),
+        app.paint.picker.recent.clone(),
+        app.paint.pen.curve.bend(),
+        app.paint.steady.set,
+        app.paint.vector,
+        app.paint.resolution.fresh,
+    )
 }
 
 /// Writes each tool's brush, size and opacity and the brushes used last to the preferences, when
@@ -224,6 +234,7 @@ pub(crate) fn keep_now(app: &mut FigApp) {
     kept.insert("pressure".to_string(), json!(now.2));
     kept.insert("steady".to_string(), now.3.kept());
     kept.insert("vector".to_string(), now.4.kept());
+    kept.insert("resolution".to_string(), app.paint.resolution.kept());
     app.session.prefs_unsaved = true;
     app.paint.picker.kept = Some(now);
 }

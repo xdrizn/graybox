@@ -1,7 +1,7 @@
 //! Graybox: export screens for Unity. Each frame sent there gets a folder (named after it) in the
 //! chosen Unity export folder with `layout.json` and `sprites/*.png`:
 //!
-//! - a layer that paints (a fill, a stroke, an image, a shape) becomes a sprite of its own look,
+//! - a layer that paints (a fill, a stroke, an image, a shape, a painting) becomes a sprite of its own look,
 //!   without the layers inside it, which follow as its children;
 //! - a 9-sliced layer becomes one sprite at its base size, its layers included, with its cuts as the
 //!   sprite's border (left, bottom, right, top, as Unity takes it);
@@ -81,9 +81,29 @@ fn v_anchor(c: VConstraint) -> &'static str {
     }
 }
 
-/// Whether `n` paints something of its own (not counting its layers).
-fn paints(n: &Node) -> bool {
-    n.fills.iter().any(|p| p.visible) || n.has_visible_stroke() || n.effects.iter().any(|e| e.visible)
+/// Whether `n` paints something of its own (not counting its layers). A painting (G18) has no fill:
+/// its pixels are its look.
+fn paints(doc: &Document, n: &Node) -> bool {
+    n.fills.iter().any(|p| p.visible)
+        || n.has_visible_stroke()
+        || n.effects.iter().any(|e| e.visible)
+        || figcraft_render::paint_layer::source(doc, n).is_some()
+}
+
+/// How many pixels a page unit the sprite of `n` gets, over page box `b`: the export's, or for a
+/// painting finer than that its own resolution, so it reaches Unity with every pixel it has (G18.11).
+/// Never more than a painting may have a side. The layout stays in page units: Unity stretches the
+/// sprite over the layer's rect.
+fn sprite_scale(doc: &Document, n: &Node, b: Rect, scale: f64) -> f64 {
+    let Some(layer) = figcraft_render::paint_layer::source(doc, n).and_then(|src| figcraft_paint::PaintLayer::load(&src.plugin_data)) else {
+        return scale;
+    };
+    let own = 1.0 / layer.scale();
+    let side = b.width().max(b.height());
+    if !own.is_finite() || !side.is_finite() || side <= 0.0 || own <= scale {
+        return scale;
+    }
+    own.min(f64::from(figcraft_paint::raster::MAX_SIDE) / side).max(scale)
 }
 
 /// A sprite of `id` (only its own look unless `with_layers`), over page box `b`, written as
@@ -205,8 +225,8 @@ fn node_json(
             } else {
                 let whole = matches!(n.kind, NodeKind::BooleanOp { .. } | NodeKind::Vector { .. }) || n.children.is_empty();
                 // Its own look (or a whole vector or boolean group, drawn as one).
-                let wants = paints(n) || (whole && !n.children.is_empty() && !is_root);
-                if wants && let Some(file) = sprite(doc, n.id, b, whole, sprites, scale)? {
+                let wants = paints(doc, n) || (whole && !n.children.is_empty() && !is_root);
+                if wants && let Some(file) = sprite(doc, n.id, b, whole, sprites, sprite_scale(doc, n, b, scale))? {
                     *written += 1;
                     v["sprite"] = json!(file);
                 }

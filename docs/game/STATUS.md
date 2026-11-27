@@ -3,6 +3,43 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G18.11 (2026-11-27): a painting's resolution. The owner, after painting inside small shapes:
+  "o pixel fica com qualidade muito baixa dependendo da forma, permita que eu ajuste isso". A
+  painting made inside a layer got as many pixels as the layer has page units, so a 120 × 40
+  button got 120 × 40 pixels.
+  - **What he does**: a tag over the Pixel / Vector switch says "Resolution 2×  240 × 80 px". A
+    click opens 1×, 2×, 4×, 8× and a number of his own; the same choice is in the Design panel's
+    Painting section, under Scale. The painting stays where it is and as large as it is on the
+    page; the paint that is there is drawn once more on the new pixels; Ctrl+Z takes it back. A
+    step that would pass 4096 pixels a side is greyed, with the reason in its tip and in the panel.
+  - **A new painting starts sharp**: inside a layer or dragged out on the page it gets enough
+    pixels for the zoom he paints at, at least 2 a page unit (see Decisions). With no painting
+    yet, the same tag sets what new paintings get (Auto, or a fixed resolution; remembered).
+  - **The brush's Size is its width on the page**, so a 12 brush is as wide on a 4× painting as
+    on a 1× one (see Decisions). The feather radius follows.
+  - **Downstream**: resolution is the other way round of the scale a painting has had since
+    G18.1, which the renderer, the exports and the browser build already draw by. No file format
+    change.
+  - **Found and fixed, Unity**: a painting went to Unity with no sprite at all (a painting has no
+    fill, and the export only made a sprite of a layer with a fill, a stroke or an effect; so
+    since G18.1). It now gets one, and when the painting is finer than the export's scale the
+    sprite has every pixel of it (a 100 × 32 button painted at 4× goes as 400 × 128; the layout
+    stays in page units and Unity stretches the sprite over the rect). A 9-sliced painting still
+    goes at the export's scale (its border is counted in those pixels).
+  - `paint.resolution {id?, density}`; `paint.inside {density?}`. The resampler is
+    `crates/paint/src/resample.rs`; the command and the default `cmd/paint_resolution.rs`; the
+    tag, the panel and the Design row `crates/ui-egui/src/game/paint/resolution.rs`.
+  - **Checked** in the release app on a scratch document (own APPDATA, minimised): two 100 × 32
+    round buttons painted with the same marks at 1× and at 4×, side by side at 800 % (the 1× one
+    blocky, the 4× one sharp, the 3 and 5 brushes as wide on both); by itself a painting inside
+    the button got 200 × 64 at 100 % zoom and 800 × 256 at 800 %; the tag and its panel with a
+    painting open and with none (Auto); the 1× painting made 4× (smooth, same place) and one undo
+    back; 8× on a 600 wide painting refused with the reason; on the 4× painting a fill, a
+    marquee, the piece in hand moved and placed, a stroke clipped by the round corner, a wider
+    box (480 × 128, same resolution); PNG at 1×, 2×, 4× (400 × 128, sharp), SVG and PDF; Unity
+    (sprites 100 × 32 and 400 × 128, which is how the missing sprite was found); save, reopen,
+    paint again. Not checked again: the browser build's read-only view (same renderer; the wasm
+    gate builds it).
 - G18.10 (2026-11-27): drawing in vector inside a shape. The owner found it after installing
   G18.9: "nao funciona desenhar em vetor dentro de uma forma?". His P3 asked for drawing inside
   shapes with the mask applied "in vector or pixel", and G18.6 built the Pixel half only (the
@@ -1799,6 +1836,31 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G18.11 (2026-11-27), taken without the owner (he asked to be able to adjust the quality; the
+  rest was left to us):
+  - **The name is Resolution**, shown as "2×" with the pixels it comes to. Not "Quality": beside
+    Scale and "480 × 160 px" Resolution reads as what it is, and Quality suggests compression.
+  - **The default for a new painting inside a layer or dragged on the page ("Auto")**: the first of
+    1×, 2×, 4×, 8× that is at least the zoom the page is shown at, never under 2×, and no more than
+    a painting's 4096 pixels a side allow (a layer too large even for 1× gets as many as it can,
+    as before). Why: 2× is sharp on a HiDPI screen and in a 2× export, which is where game UI art
+    is looked at; the zoom says how closely he is about to paint (a button painted at 800 % gets
+    8×, 960 × 320 pixels); steps keep the number readable and the pixels whole multiples of the
+    box; and it costs little (a 1920 × 1080 frame at 2× is 3840 × 2160 pixels, about 33 MB while
+    open, with only painted tiles stored). Existing paintings are not touched.
+  - **A painting made by its size (Create, a click with W × H) keeps exactly those pixels**: a
+    pixel a page unit at Auto, as before (it is a canvas); with a fixed resolution chosen it is
+    that much smaller on the page.
+  - **The brush's Size is in page units** (its width on the page at 100 % zoom), not in the
+    painting's pixels. Why: the number in the bar must mean the same on every painting, and a 12
+    brush must not look a quarter as wide after a painting goes from 1× to 4×. It changes what Size
+    means on a painting whose Scale is not 100 % (there it was pixels; rare). The scripting command
+    `paint.stroke` stays in the painting's own pixels, as `paint.put` and `paint.fill` are.
+  - **Raising the resolution smooths, it does not redraw**: the paint is resampled once
+    (Catmull-Rom up, area average down); the strokes are not replayed, since a painting does not
+    keep them. Said in the guide.
+  - **The untouched painting made on entering Paint mode is made again** at the resolution chosen,
+    not resampled: one undo step still, and leaving without a stroke still takes it away.
 - G18.10 (2026-11-27), taken without the owner (Affinity Designer's draw-inside was his reference):
   - **A line drawn inside a shape carries the same mark as a clipped painting**
     (`graybox.paint.clip`), on an ordinary vector layer right above the shape; not a Figma-style
@@ -2491,6 +2553,11 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G18.11 A painting's resolution: `crates/engine/src/tests.rs`
+  `every_command_survives_junk_params` (two junk rows for `density`). Nothing else upstream: the
+  command and the default are in our `cmd/paint_resolution.rs` (a `#[path]` module of
+  `cmd/paint_layer.rs`), the resampler in our `crates/paint`, the interface in our
+  `game/paint/resolution.rs`.
 - G18.10 Vector lines inside a shape: `crates/engine/src/canvas/tools.rs` `ToolState` (one field,
   `graybox_inside`: the layer `paint.pencil {inside}` named); `crates/engine/src/cmd/file.rs`
   `export_file` (the G18.1 hook now calls `paint_layer::flattened_for(doc, ids)` and exports the

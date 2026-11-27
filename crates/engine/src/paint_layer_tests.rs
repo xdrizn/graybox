@@ -17,6 +17,9 @@ mod pencil;
 // (G18.10: the pencil drawing inside a layer)
 #[path = "paint_inside_tests.rs"]
 mod inside;
+// (G18.11: a painting's resolution)
+#[path = "paint_resolution_tests.rs"]
+mod resolution;
 #[path = "paint_select_tests.rs"]
 mod select;
 use crate::cmd::file::{file_bytes, load_bytes};
@@ -880,7 +883,8 @@ fn a_painting_is_made_inside_the_layer_asked_for() {
     let frame = ex(&mut s, "node.create", json!({"type": "frame", "x": 100, "y": 50, "width": 300, "height": 200}))["id"].as_u64().unwrap();
     let held = ex(&mut s, "shape.rectangle", json!({"parent": frame, "x": 10, "y": 10, "width": 20, "height": 20}))["id"].as_u64().unwrap();
     ex(&mut s, "select.set", json!({"ids": [frame]}));
-    let made = ex(&mut s, "paint.inside", json!({}));
+    // (a pixel a page unit here: the resolution a new one gets by itself is G18.11's)
+    let made = ex(&mut s, "paint.inside", json!({"density": 1}));
     assert_eq!(made["made"], json!(true));
     let p = made["id"].as_u64().unwrap();
     {
@@ -901,7 +905,7 @@ fn a_painting_is_made_inside_the_layer_asked_for() {
         ex(&mut s, "shape.ellipse", json!({"x": 500, "y": 60, "width": 120, "height": 80, "props": {"fill": "#0000ff"}}))["id"].as_u64().unwrap();
     let over = ex(&mut s, "shape.rectangle", json!({"x": 0, "y": 400, "width": 10, "height": 10}))["id"].as_u64().unwrap();
     let before = s.doc().unwrap().node(NodeId(disc)).unwrap().clone();
-    let made = ex(&mut s, "paint.inside", json!({"id": disc}));
+    let made = ex(&mut s, "paint.inside", json!({"id": disc, "density": 1}));
     let q = made["id"].as_u64().unwrap();
     {
         let doc = s.doc().unwrap();

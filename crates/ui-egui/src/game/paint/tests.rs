@@ -26,6 +26,9 @@ use super::steady::{self, Way};
 use super::{Board, Kind, Mode, Progress, Studio, Tool, brushes, layers, panel};
 use crate::layers_drag_tests::Ui;
 
+// (G18.11: a painting's resolution)
+#[path = "resolution_tests.rs"]
+mod resolution;
 #[path = "select_tests.rs"]
 mod select;
 #[path = "vector_tests.rs"]
@@ -409,6 +412,18 @@ fn button(u: &mut Ui, label: &str) -> Pos2 {
     let out = u.frame_output(vec![]);
     let nodes = out.platform_output.accesskit_update.expect("an AccessKit update").nodes;
     let n = nodes.iter().map(|(_, n)| n).find(|n| n.role() == egui::accesskit::Role::Button && n.label() == Some(label)).expect(label);
+    let b = n.bounds().expect("bounds");
+    egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+}
+
+/// The middle of whatever is called `label` (a button that is on or off, a field), found as a
+/// screen reader finds it.
+fn toggle(u: &mut Ui, label: &str) -> Pos2 {
+    u.ctx.enable_accesskit();
+    u.frame(vec![]);
+    let out = u.frame_output(vec![]);
+    let nodes = out.platform_output.accesskit_update.expect("an AccessKit update").nodes;
+    let n = nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some(label)).expect(label);
     let b = n.bounds().expect("bounds");
     egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
 }
@@ -1945,7 +1960,8 @@ fn paint_mode_entered_with_a_shape_selected_paints_inside_it() {
         assert_eq!(layers::clipped_to(doc, id), Some(disc), "it is clipped to the disc");
         assert_eq!(doc.world_bounds(id).unwrap(), doc.world_bounds(disc).unwrap(), "as large as the disc's box");
     }
-    assert_eq!(fake.0.borrow().opened, vec![(80, 60)]);
+    // (two pixels a page unit at this zoom: G18.11)
+    assert_eq!(fake.0.borrow().opened, vec![(160, 120)]);
     assert_eq!(undo_steps(&u), before + 1);
     // Left as it was made, it is taken away again.
     key(&mut u, Key::Escape);
@@ -1962,7 +1978,7 @@ fn paint_mode_entered_with_a_shape_selected_paints_inside_it() {
     stroke(&mut u, a, b);
     key(&mut u, Key::Escape);
     assert!(super::is_paint_layer(&u.app, id));
-    assert_ne!(stored(&u, id, 40, 30), [0; 4]);
+    assert_ne!(stored(&u, id, 80, 60), [0; 4]);
     // The disc selected again: its painting opens, no other is made.
     u.app.run("select.set", json!({"ids": [disc.0]}));
     frames(&mut u, 2);
@@ -2033,7 +2049,8 @@ fn painting_in_a_disc() -> (Ui, Fake, NodeId, NodeId) {
     s.execute("page.setBackground", &json!({"color": "#f5f5f5"})).unwrap();
     let disc = s.execute("shape.ellipse", &json!({"x": 0, "y": 0, "width": 80, "height": 60})).unwrap()["id"].as_u64().unwrap();
     s.execute("node.set", &json!({"id": disc, "props": {"fill": "#30a060"}})).unwrap();
-    let id = NodeId(s.execute("paint.inside", &json!({"id": disc})).unwrap()["id"].as_u64().unwrap());
+    // (a pixel a page unit: what follows looks at the screen pixel by pixel)
+    let id = NodeId(s.execute("paint.inside", &json!({"id": disc, "density": 1})).unwrap()["id"].as_u64().unwrap());
     let front = s.execute("shape.rectangle", &json!({"x": 30, "y": 0, "width": 20, "height": 20})).unwrap()["id"].as_u64().unwrap();
     s.execute("node.set", &json!({"id": front, "props": {"fill": "#2040c0", "opacity": 0.5}})).unwrap();
     s.execute("view.zoom100", &json!({})).unwrap();

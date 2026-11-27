@@ -304,7 +304,7 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
         notice(app, painter, "Preparing the brushes… you can draw already: the strokes are painted in a moment", &t);
     }
     // The brush under the pointer; or, steadied, where it is, with its string to the pointer.
-    let across = zoom * app.paint.tip().map_or(0.0, |t| t.size);
+    let across = zoom * super::resolution::brush_in(app, id);
     let steadied = app.paint.drawing.as_ref().filter(|d| d.steady.how() != figcraft_paint::steady::Steady::Off).map(|d| {
         let [x, y] = d.steady.brush();
         (pos2(x, y), d.pointer, d.steady.how())
@@ -342,6 +342,9 @@ fn draw_new(app: &FigApp, painter: &egui::Painter) {
     let r = Rect::from_two_pos(app.to_screen(x0, y0), app.to_screen(x0 + w, y0 + h));
     painter.rect_filled(r, 0.0, t.accent.gamma_multiply(0.08));
     painter.rect_stroke(r, 0.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
-    let label = format!("{}×{}", w as i64, h as i64);
+    // (the pixels it will have at the resolution new paintings get: G18.11)
+    let density = super::resolution::fresh_for(app, w, h);
+    let said = figcraft_engine::cmd::paint_layer::resolution::said(density);
+    let label = format!("{:.0} × {:.0} px  ·  {said}", (w * density).round(), (h * density).round());
     painter.text(pos2(r.center().x, r.max.y + 12.0), Align2::CENTER_CENTER, label, crate::theme::semibold(11.0), t.accent);
 }

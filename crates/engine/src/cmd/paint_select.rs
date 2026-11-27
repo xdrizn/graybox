@@ -96,6 +96,14 @@ pub(super) fn resized(doc: &mut Document, id: NodeId, was: &PaintLayer, left: i6
     }
 }
 
+/// Makes `mask` layer `id`'s selection after its painting was made once more on other pixels
+/// ([`super::resolution`]); one that can't be kept is let go.
+pub(super) fn put(cmd: &str, doc: &mut Document, id: NodeId, mask: Option<&Mask>) {
+    if keep(cmd, doc, id, mask).is_err() {
+        let _ = keep(cmd, doc, id, None);
+    }
+}
+
 /// What a tool made of `pixels` (`patch`), kept to layer `id`'s selection. None when nothing of it
 /// is left.
 pub(super) fn confined(doc: &Document, id: NodeId, pixels: &Raster, patch: Patch) -> Option<Patch> {

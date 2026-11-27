@@ -366,10 +366,13 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
         }
         super::layers::in_panel(app, ui, *id, &t);
     });
+    // How finely it is painted: 1×, 2×, 4×, 8× or a number of one's own (G18.11).
+    super::resolution::in_panel(app, ui, *id, &paint, (n.width, n.height), col, &t);
     widgets::note(ui, &format!("{} × {} pixels", paint.width, paint.height), t.text_secondary);
     widgets::note(
         ui,
-        "Resizing the layer adds or crops canvas. Scale makes the whole painting larger or smaller and keeps every pixel.",
+        "Resizing the layer adds or crops canvas. Scale makes the whole painting larger or smaller and keeps every pixel. \
+         Resolution keeps its size and paints it on more pixels, or fewer.",
         t.text_tertiary,
     );
     true
@@ -409,6 +412,10 @@ pub(crate) fn toolbar(app: &mut FigApp, ui: &mut Ui) -> bool {
         super::steady::chip(app, ui, switch_cells(app, pill).0);
         // And the selection's own buttons, on its other side.
         super::select::chip(app, ui, switch_cells(app, pill).0, id);
+    }
+    // Over the switch: the painting's resolution, or the one new paintings get (G18.11).
+    if app.paint.mode != Mode::Off {
+        super::resolution::tag(app, ui, switch_cells(app, pill).0);
     }
     true
 }
@@ -527,7 +534,17 @@ fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {
         match f {
             Field::Size => {
                 let mut v = app.paint.tip().map_or(1.0, |tip| f64::from(tip.size));
-                field(ui, x, cy, f.width(), &mut v, 1.0..=f64::from(MAX_BRUSH), "Size", "", "Its width, in the painting's pixels  ·  [ and ]");
+                field(
+                    ui,
+                    x,
+                    cy,
+                    f.width(),
+                    &mut v,
+                    1.0..=f64::from(MAX_BRUSH),
+                    "Size",
+                    "",
+                    "Its width on the page, whatever the painting's resolution  ·  [ and ]",
+                );
                 if let Some(tip) = app.paint.tip_mut() {
                     tip.size = v as f32;
                 }
@@ -670,8 +687,7 @@ fn new_pill(app: &mut FigApp, ui: &mut Ui) -> Rect {
 
 /// A painting of the New painting size in the middle of the view, opened at once.
 pub(crate) fn create_in_view(app: &mut FigApp) {
-    let [w, h] = app.paint.new_size.map(f64::from);
     let c = app.canvas.rect.center();
     let mid = app.to_page(c);
-    super::input::create(app, mid.x - w / 2.0, mid.y - h / 2.0, w, h);
+    super::input::create_sized(app, mid);
 }

@@ -188,6 +188,11 @@ Added in G18.10: `paint.pencil {inside?}` (the layer the Pencil's lines are born
 gone). Naming only the layer leaves the pencil's line as it was. `paint.clip` takes any layer now,
 not only a painting (the selected painting, else the one layer selected, when no `id` is given).
 
+Added in G18.11: `paint.resolution {id?, density}` (undoable; the pixels a page unit has, 1/64 to
+64; → `{id, density, width, height, changed}`), and `density?` on `paint.inside` (default: the rule
+in "Resolution" below). Both in the junk-parameter sweep. `paint.brush {size}` is the brush's
+width on the page.
+
 Added in G18.7: `paint.select {id, kind, op?, from?, to?, points?, x?, y?, tolerance?, radius?}`
 (`kind`: `rect`, `ellipse`, `lasso`, `color`, `all`, `none`, `invert`, `feather`; `op`: `replace`,
 `add`, `subtract`, `intersect`), `paint.clear {id}` (clears what is selected, the whole painting
@@ -514,6 +519,78 @@ the page, whatever was selected. This is the Vector half.
   and the Layers arrow); a `.fig` export keeps the lines without their clipping; in SVG and PDF
   each run of lines carries one copy of its shape as the mask.
 
+### Resolution (G18.11)
+
+The owner, after painting inside small shapes: "o pixel fica com qualidade muito baixa dependendo da
+forma, permita que eu ajuste isso". A painting made inside a layer got as many pixels as the layer
+has page units, so a 120 × 40 button got 120 × 40 pixels: blocky zoomed in, played larger or
+exported at 2×.
+
+- **What it is.** A painting's resolution is the pixels it has for a page unit ("2×"). It is the
+  other way round of `PaintLayer::scale` (page units a pixel takes), which is what the file has
+  kept since G18.1, so nothing changes in the file format and every painting already has one. The
+  renderer, the exports and the browser build draw a painting by its scale and needed no change.
+- **Unity** (`crates/engine/src/unity_export.rs`): a painting had no sprite at all (no fill, no
+  stroke, no effect: the export took it for a layer with no look, since G18.1). It now counts as a
+  layer that paints, and its sprite is rendered at the painting's own resolution when that is
+  finer than the export's scale, within 4096 a side (`sprite_scale`); the layout stays in page
+  units, and Unity's Image stretches a simple sprite over its rect. A clipped painting goes as
+  what shows of it. A 9-sliced painting keeps the export's scale: its border is in those pixels
+  and the package sets pixels per unit from the layout's scale.
+- **Changing it** (`paint.resolution {id?, density}`): the layer's box is left alone; the pixels
+  are `round(box / scale)` exactly as `settle` counts them, so the edit that follows adds or crops
+  nothing. The paint is read whole, made once more on the new pixels (`figcraft_paint::resample`)
+  and stored as new tiles; the old tiles and the old selection's picture are let go; the selection
+  is carried the same way; alpha lock and clip are plugin-data keys of their own and stay. One
+  undo step. No change (the same density) is no step. Refused inside an instance, and when a side
+  would pass 4096 pixels, with the size it would have and the most that painting can have.
+- **The resampler** (`crates/paint/src/resample.rs`, pure, builds for the browser): premultiplied;
+  with fewer pixels each new one is the area average of the old ones it covers (a flat colour stays
+  flat, whole-pixel blocks stay sharp, nothing shimmers); with more, Catmull-Rom between the old
+  ones (a soft edge stays soft, a sharp one keeps its place with one soft pixel either side). Old
+  pixels past the picture's side count as the last one when enlarging (an edge stays as opaque as
+  it was) and as nothing when shrinking. Each row is clamped before rows are mixed, so the curve's
+  two dips never multiply into a speck at a corner. Colour is clamped to alpha. Work is done row by
+  row for each new pixel (no second copy of the picture), on the threads `place::rows` uses.
+- **The default for a new painting** (`resolution::fitting(zoom, width, height)`): the first of
+  1, 2, 4, 8 that is at least the zoom the page is shown at, never under 2, and no more than the
+  largest of them that keeps the longer side within 4096 pixels. A layer too large for 1× gets as
+  many as it can (as before). Why: 2 keeps a painting sharp on a HiDPI screen and in a 2× export,
+  which is where game UI art is looked at; the zoom is the best sign of how closely he is about to
+  paint; steps keep the numbers readable ("2×", not "2.37×") and a painting's pixels whole
+  multiples of its box; the cap is the renderer's. Memory: a 1920 × 1080 frame at 2× is 3840 × 2160
+  pixels, about 33 MB while it is open, and only painted tiles are stored. `paint.inside` uses it
+  when no `density` is given (the session's view zoom), and takes `density`.
+- **What new paintings get** is a setting of Paint mode (`resolution.new` in `graybox.paint`
+  preferences): Auto (the rule above), or a fixed number. It applies to a painting dragged out on
+  the page and to one made inside a layer. A painting made by its size (Create, a click) keeps
+  exactly those pixels: a pixel a page unit at Auto (a canvas, as before), and at a fixed resolution
+  that much smaller on the page.
+- **The interface.** A tag over the Pixel / Vector switch ("Resolution 2×  240 × 80 px"; with no
+  painting yet "Resolution Auto  2× at this zoom") opens a panel: the steps (Auto first, for new
+  paintings), a number of one's own (taken when the drag or the typing ends, so the paint is made
+  anew once), the pixels it comes to, and a line of what happens. Steps that would pass 4096 pixels
+  are greyed, with the reason in their tip and in the panel. The Design panel's Painting section
+  has a Resolution field and the four steps under Scale. Named **Resolution**, not Quality:
+  beside "Scale" and "480 × 160 px" it reads as what it is, and "Quality" suggests compression.
+- **The painting made on entering Paint mode** and still untouched is made again at the resolution
+  chosen (its making is undone and `paint.inside {density}` run), so it is still one undo step and
+  still taken away when Paint mode is left without a stroke.
+- **Size is on the page.** The brush's Size is its width on the page (what it spans at 100 % zoom);
+  the stroke the renderer gets has `size / scale` pixels. Why: a 12 brush on a button must not look
+  a quarter as wide after the button's painting goes from 1× to 4×, and the number in the bar must
+  not depend on a property of the layer. The cursor ring, the waiting stroke's line and the
+  feather radius follow. `paint.stroke` (the scripting command) stays in the painting's own pixels;
+  `paint.brush {size}` is the bar's Size.
+- **Before it runs**, `paint.resolution` waits for strokes still to be painted and places a piece
+  in hand (it joins the list of commands `before_run` holds), since both are on the old pixels. The
+  open board cannot follow a painting of another size and is opened again, as after a resize.
+- Limits: going up does not bring back detail (the strokes are not replayed); the selection gets a
+  soft pixel at its edge when enlarged; a painting larger than the GPU's largest texture is not
+  opened for painting (older than this: "it is larger than this GPU shows"), which 8× can reach on
+  an old GPU; Size tops out at 4096 of the painting's pixels, so on an 8× painting a brush wider
+  than 512 is 512 wide.
+
 ### Stabilisation (as built in G18.5)
 
 - **`figcraft_paint::steady`** (pure, tested): `Steady` is `Off`, `Smooth(amount)` or
@@ -680,7 +757,8 @@ is (only upstream's own Done button goes through its translations).
   and the Paint button are the ways in). A painting with no fill can't be clicked on its clear
   parts from Design. Its name keeps the size it was made with. A corner radius given to a
   painting by command still clips it, though no panel offers one.
-- The Unity export of a clipped painting is not checked.
+- The Unity export of a clipped painting: checked in G18.11 (its sprite is what shows of it); a
+  9-sliced painting goes at the export's scale, not its own resolution.
 
 **The vector pencil**
 - A hairpin tighter than about 3 screen pixels becomes a corner. With String the line stops a
@@ -691,6 +769,8 @@ is (only upstream's own Done button goes through its translations).
 - The Unity export crops any stroked line to its layer's box (older than G18; STATUS "Next").
 - Lines drawn inside a shape (G18.10): see that section's limits (no fill, no lines; duplicate,
   delete and reorder leave them; `.fig` keeps them unclipped).
+- Resolution (G18.11): see that section's limits (more pixels do not bring back detail; 4096 a
+  side caps it; Size tops out at 4096 of the painting's pixels).
 
 **The interface**
 - The colour picker opens where upstream puts every picker, beside the Design panel, and covers

@@ -15,6 +15,7 @@ pub mod layer;
 pub mod pen;
 pub mod place;
 pub mod raster;
+pub mod resample;
 pub mod select;
 pub mod steady;
 pub mod stroke;

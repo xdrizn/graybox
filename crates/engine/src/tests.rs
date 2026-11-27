@@ -444,6 +444,9 @@ fn every_command_survives_junk_params() {
         json!({"size": "x", "color": [1, "x"], "opacity": -1e308, "close": 7, "taper": "x", "inside": "x"}),
         json!({"size": 1e308, "color": {"r": "x"}, "opacity": [], "close": null, "inside": 1e308}),
         json!({"inside": u64::MAX, "id": u64::MAX, "on": "x"}),
+        // Graybox: a painting's resolution (paint.resolution, paint.inside {density}) as junk.
+        json!({"id": 2, "density": 1e308, "select": "x"}),
+        json!({"id": u64::MAX, "density": [8]}),
         // Graybox: nested pages (page.nest, page.unnest, page.collapse, page.add parent, page.delete subpages) as junk.
         json!({"id": 1, "parent": "x", "index": -1, "subpages": [], "collapsed": {"x": 1}}),
         json!({"id": 1, "parent": 1, "index": 1e308, "subpages": "yes", "collapsed": null}),

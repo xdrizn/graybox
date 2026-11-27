@@ -165,7 +165,7 @@ impl Source<'_> {
 
 /// Runs `row(y, pixels)` for every row of `out` (each `row_len` bytes), on several threads when
 /// there is enough of it to be worth them.
-fn rows(out: &mut [u8], row_len: usize, row: impl Fn(usize, &mut [u8]) + Sync) {
+pub(crate) fn rows(out: &mut [u8], row_len: usize, row: impl Fn(usize, &mut [u8]) + Sync) {
     if row_len == 0 {
         return;
     }

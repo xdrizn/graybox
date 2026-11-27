@@ -346,7 +346,9 @@ pub(super) fn invert(app: &mut FigApp, id: NodeId) {
 
 fn feather(app: &mut FigApp, id: NodeId) {
     float::land(app);
-    let radius = app.paint.sel.feather.clamp(0.5, select::MAX_FEATHER);
+    // (as far on the page whatever the painting's resolution, as the brush's Size is: G18.11)
+    let scale = super::layer_of(app, id).map_or(1.0, |l| l.scale()) as f32;
+    let radius = (app.paint.sel.feather / scale).clamp(0.5, select::MAX_FEATHER);
     run(app, id, "paint.select", json!({"kind": "feather", "radius": radius}));
 }
 
