@@ -118,6 +118,12 @@
     error). The room an export takes was changed after the release-app pass and is covered by
     its engine test only. See "Decisions" for the mechanism and why,
     and the spec ("Drawing in vector inside a shape") for the limits.
+  - **Fixed after (found by the orchestrator's check)**: `paint.pencil {inside: X}` given while
+    another layer Y was selected and the pencil was down answered X, but as the pencil was taken
+    up the app took the selection (Y) for the layer to draw inside. Now the layer the command
+    named holds as the pencil is taken up, until the selection changes or the pencil is put
+    down; a selection made between the command and taking the pencil up still wins. The command's
+    doc says so. `game/paint/vector.rs` `aim` (ours); two app tests in `vector_tests.rs`.
 - G18.9 (2026-11-27): the full pass of Paint, its fixes, and the guide
   [`painting.md`](painting.md) (pt-BR summary first). **G18 is complete.**
   - **The pass**: every Paint tool, chip, panel, shortcut and command run in the release app on

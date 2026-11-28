@@ -425,3 +425,61 @@ fn the_brushes_and_the_pencil_work_inside_the_same_layer() {
     frames(&mut u, 2);
     assert_eq!((u.app.session.selection(), inside::target(&u.app.session)), (vec![frame], Some(frame)));
 }
+
+/// A design file with a red rectangle round the middle of the canvas and an ellipse under it,
+/// made last and so selected; the pencil is not in hand. The rectangle and the ellipse.
+fn a_rectangle_and_an_ellipse() -> (Ui, NodeId, NodeId) {
+    let mut u = Ui::new(Session::new());
+    u.app.paint.studio = Box::new(Fake::default());
+    u.app.run("page.setBackground", json!({"color": "#FFFFFF"}));
+    frames(&mut u, 2);
+    let c = u.app.to_page(u.app.canvas.rect.center());
+    let made = u.app.run("shape.rectangle", json!({"x": c.x - 120.0, "y": c.y - 80.0, "width": 240, "height": 160, "props": {"fill": "#ff0000"}}));
+    let rect = figcraft_engine::params::id_of(&made.unwrap()["id"]).unwrap();
+    let made = u.app.run("shape.ellipse", json!({"x": c.x - 60.0, "y": c.y + 100.0, "width": 120, "height": 80, "props": {"fill": "#0000ff"}}));
+    let ellipse = figcraft_engine::params::id_of(&made.unwrap()["id"]).unwrap();
+    assert_eq!(u.app.session.selection(), vec![ellipse]);
+    frames(&mut u, 2);
+    (u, rect, ellipse)
+}
+
+#[test]
+fn a_layer_the_command_named_is_drawn_inside_though_another_is_selected() {
+    for frames_between in [0, 2] {
+        let (mut u, rect, ellipse) = a_rectangle_and_an_ellipse();
+        let said = u.app.run("paint.pencil", json!({"inside": rect.0})).unwrap();
+        assert_eq!(said["inside"], json!(rect.0));
+        frames(&mut u, frames_between);
+        u.app.run("tool.set", json!({"tool": "pencil"}));
+        frames(&mut u, 2);
+        assert_eq!(u.app.session.selection(), vec![ellipse]);
+        assert_eq!(inside::target(&u.app.session), Some(rect), "what the command said holds ({frames_between} frames between)");
+        let c = u.app.canvas.rect.center();
+        let (a, b) = (c - egui::vec2(200.0, 0.0), c + egui::vec2(200.0, 0.0));
+        line_held(&mut u, a, b);
+        let_go(&mut u, b);
+        assert_eq!(clipped_to(&u, last(&u).2.id), Clip::By(rect), "the line is in the rectangle, not over the ellipse");
+        frames(&mut u, 2);
+        assert_eq!(inside::target(&u.app.session), Some(rect), "and the next one too");
+        // until another layer is selected
+        u.app.run("select.set", json!({"ids": [rect.0]}));
+        frames(&mut u, 2);
+        u.app.run("select.set", json!({"ids": [ellipse.0]}));
+        frames(&mut u, 2);
+        assert_eq!(inside::target(&u.app.session), Some(ellipse));
+    }
+}
+
+#[test]
+fn a_selection_made_after_the_command_and_before_the_pencil_is_taken_up_wins() {
+    let (mut u, rect, ellipse) = a_rectangle_and_an_ellipse();
+    u.app.run("select.set", json!({"ids": []}));
+    frames(&mut u, 2);
+    u.app.run("paint.pencil", json!({"inside": rect.0}));
+    frames(&mut u, 2);
+    u.app.run("select.set", json!({"ids": [ellipse.0]}));
+    frames(&mut u, 2);
+    u.app.run("tool.set", json!({"tool": "pencil"}));
+    frames(&mut u, 2);
+    assert_eq!(inside::target(&u.app.session), Some(ellipse), "the layer selected since");
+}

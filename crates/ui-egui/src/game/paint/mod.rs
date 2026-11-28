@@ -384,6 +384,8 @@ pub struct Editor {
     pub(crate) vector_given: Option<figcraft_engine::cmd::paint_layer::pencil::Pencil>,
     /// The selection the pencil's layer to draw inside was last taken from (G18.10).
     pub(crate) vector_aimed: vector::Aimed,
+    /// The layer a command named for the pencil while it was down (`vector::aim`).
+    pub(crate) vector_named: vector::Named,
     /// The painting made (or found) inside a layer as Paint mode was entered, and that layer: the
     /// Vector side draws inside the same one.
     pub(crate) inside_of: Option<(NodeId, NodeId)>,
@@ -429,6 +431,7 @@ impl Default for Editor {
             vector: vector::Set::default(),
             vector_given: None,
             vector_aimed: None,
+            vector_named: None,
             inside_of: None,
             resolution: resolution::State::default(),
         }

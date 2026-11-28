@@ -505,23 +505,44 @@ fn through(app: &FigApp, ctx: &egui::Context) -> Shows {
 /// What the app last took the selection to mean for the pencil ([`aim`]).
 pub(crate) type Aimed = Option<Vec<figcraft_doc::NodeId>>;
 
+/// The layer a command named for the pencil to draw inside while the pencil was down, and what was
+/// selected as the app first saw it: a selection made since means another layer ([`aim`]).
+pub(crate) type Named = Option<(figcraft_doc::NodeId, Vec<figcraft_doc::NodeId>)>;
+
 /// Keeps the layer the pencil draws inside the one the selection means, while Paint's Vector side
 /// is on: with one layer selected as the pencil is taken up, or selected later, the lines are
 /// drawn inside it ([`inside::suits`]) until another is selected or the pencil is put down. The
 /// line the pencil itself just drew and selected is not such a layer.
+///
+/// A layer `paint.pencil {inside}` named while the pencil was down is the one drawn inside as the
+/// pencil is taken up, whatever is selected: the command said so last. It holds, as any layer drawn
+/// inside does, until the selection changes ([`Named`]).
 pub(super) fn aim(app: &mut FigApp) {
+    let target = inside::target(&app.session);
+    let selected = app.session.selection();
     if !super::vector_active(app) {
-        if app.paint.vector_aimed.take().is_some() && inside::target(&app.session).is_some() {
+        if app.paint.vector_aimed.take().is_some() && target.is_some() {
             app.run("paint.pencil", json!({"inside": null}));
+            app.paint.vector_named = None;
+            return;
+        }
+        // (the layer a command names now, and what is selected as it is first seen)
+        match (&app.paint.vector_named, target) {
+            (_, None) => app.paint.vector_named = None,
+            (Some((layer, _)), Some(named)) if *layer == named => {}
+            (_, Some(named)) => app.paint.vector_named = Some((named, selected)),
         }
         return;
     }
     let own = inside::take_own(&mut app.session);
-    let selected = app.session.selection();
+    let named = app.paint.vector_named.take();
     if app.paint.vector_aimed.as_ref() == Some(&selected) {
         return;
     }
     let taken_up = app.paint.vector_aimed.replace(selected.clone()).is_none();
+    if taken_up && target.is_some_and(|layer| named.is_none_or(|(seen, then)| seen != layer || then == selected)) {
+        return;
+    }
     if !taken_up && own.is_some_and(|line| selected == [line]) {
         return;
     }
@@ -529,7 +550,7 @@ pub(super) fn aim(app: &mut FigApp) {
         ([one], Ok(doc)) => inside::suits(doc, *one),
         _ => None,
     };
-    if want != inside::target(&app.session) {
+    if want != target {
         app.run("paint.pencil", json!({"inside": want.map(|id| id.0)}));
     }
 }
