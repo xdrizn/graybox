@@ -881,6 +881,8 @@ fn typing_auto_is_zero_only_where_zero_is_the_automatic_value() {
     scroll_to(&mut u, size_id);
     type_at(&mut u, size_id, "40");
     assert_eq!(u.app.session.doc().unwrap().node(f).unwrap().grids[0].size, 0.0, "a stretched grid's width isn't set");
+    // Graybox: that Enter had no field to end, so it opened the frame's shape (G19): leave it again.
+    key(&mut u, Key::Escape, Modifiers::NONE);
     // Nor its count: a stretched grid has at least one band, so the word commits nothing.
     type_at(&mut u, count_id, "Auto");
     assert_eq!(u.app.session.doc().unwrap().node(f).unwrap().grids[0].count, 3, "a stretched grid keeps its count");

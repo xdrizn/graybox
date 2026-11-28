@@ -25,7 +25,8 @@ fn covers(doc: &Document, frame: &Node, k: &Node) -> bool {
     if !k.visible || k.opacity < 1.0 || k.blend != BlendMode::Normal || k.effects.iter().any(|e| e.visible) {
         return false;
     }
-    if !matches!(k.kind, NodeKind::Rectangle | NodeKind::Frame) || k.corners.uniform() != Some(0.0) {
+    // (a frame with an outline of its own does not fill its box, G19)
+    if !matches!(k.kind, NodeKind::Rectangle | NodeKind::Frame) || k.corners.uniform() != Some(0.0) || figcraft_doc::frame_shape::has(k) {
         return false;
     }
     let [a, b, c, d, tx, ty] = k.transform.as_coeffs();

@@ -3,6 +3,57 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G19.1 (2026-11-27): a frame's own shape. The owner: "quero que frames tenham a opcao de cantos
+  iguais as das formas e funcione pra limitar o conteudo dentro deles (…) adicionar nós extras pra
+  poder fazer frames de formas diferentes". Spec:
+  [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md).
+  - **What he does**: a frame (or a component) selected, **Edit shape** in the Design panel (beside
+    Corner style) or Enter. The frame's outline shows its points and he edits them as a vector
+    shape's: drag, add on a side, bend, round, delete. Enter, Esc or Done leaves. **Reset shape**
+    makes it the rectangle of its box again.
+  - **What follows the outline**: the fill, the stroke (inside, centre, outside), the effects,
+    Clip content (what the frame holds is cut by the outline), a click (the corner of the box the
+    outline leaves out is the page, also for a drag-select started there), the hover outline, PNG,
+    SVG (a path for clip), PDF, Prototype and Play (one renderer). The frame's box is always the
+    box around the outline; the layers inside stay where they are on the page when it changes;
+    resizing the frame stretches the outline.
+  - **Kept**: save and reopen, copy and paste, duplicate, undo and redo (each edit of a point is
+    one step; opening and leaving the editor is none). A component gives its shape to its
+    instances, and they follow when the main's shape changes or is reset.
+  - **Corner style** (P1): the picker is always there for rectangles and frames, also at radius
+    0. A style other than Round chosen while no corner has a radius gets the line "Shows once
+    Corner radius is above 0" under the picker; its tip says the same at any time.
+  - **Folded in**: the Paint selection's Feather field said "px"; it measures page units like
+    the brush's Size since G18.11, so the unit is gone and its tips say what it measures.
+  - `frame.shape.edit {id?}`, `frame.shape.set {id?, points}`, `frame.shape.reset {ids?}`. Data:
+    `crates/doc/src/frame_shape.rs`; commands and the editing helper:
+    `crates/engine/src/cmd/frame_shape.rs`; panel and Enter: `game/corner_style_ui.rs`.
+  - **Tests**: 8 in `crates/doc/src/frame_shape_tests.rs`, 15 in
+    `crates/engine/src/frame_shape_tests.rs` (fill, clip, box, auto layout, the helper, undo,
+    reset, junk, file, duplicate, copy/paste, click, drag-select, stroke, SVG, PDF, Unity,
+    components, radius handles), 5 in `game/corner_style_ui_tests.rs` (picker at radius 0, Enter,
+    the buttons, an instance, Enter that ends a field stays the field's), two junk rows in the
+    sweep.
+  - **Checked in the release app** (scratch document, own APPDATA, minimised): Enter on a frame
+    opens the point editor on its outline; two points dragged with the mouse, the frame clipping
+    an image and a text following the drag; Enter leaves. A click and a drag-select in the cut
+    corner take nothing, inside they take the layer or the frame. One drag is one Ctrl+Z, Enter
+    then Esc none, and no helper is left. The panel line, Edit shape and Reset shape; no radius
+    handles on the canvas. A hexagon by command, rounded points, an inside stroke; resized, the
+    outline stretches. Undo to the rectangle and redo back. PNG (the cut corner transparent), SVG
+    (a path in the clip) and PDF written. Saved, closed, reopened. The Prototype preview. A
+    painting made inside the hexagon and a brush stroke across it, cut by the outline. A
+    component and its instance. The Corner style picker at radius 0 with its line, Chamfer kept
+    at 0 and drawn at 24.
+  - **Not checked in the app**: copy and paste (it would overwrite the owner's clipboard; covered
+    by an engine test), Play mode with a shaped HUD frame (same renderer as the canvas and the
+    Prototype preview), the vector pencil drawing inside a shaped frame (G19.3), the browser
+    build beyond `cargo xtask wasm`.
+  - **Limits**, all in the spec ("Limits"): Unity gets the frame's sprite with the outline's
+    shape and the layers on top uncut (the export has never cut a frame's content); Corner radius
+    in the panel does nothing for a shaped frame (each point has its radius, in Edit shape; the
+    panel says so and the canvas shows no radius handles); Edit shape is refused on an instance;
+    the helper shows in the Layers panel while editing; .fig export writes the rectangle.
 - G18.11 (2026-11-27): a painting's resolution. The owner, after painting inside small shapes:
   "o pixel fica com qualidade muito baixa dependendo da forma, permita que eu ajuste isso". A
   painting made inside a layer got as many pixels as the layer has page units, so a 120 × 40
@@ -1836,6 +1887,38 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
+  style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
+  going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
+  outline only cuts, Unity after. Taken while building G19.1:
+  - **A style chosen at radius 0 is kept** and draws once a radius is set; a line under the picker
+    says "Shows once Corner radius is above 0" while the style chosen draws nothing yet (not for
+    Round, the plain corner: the panel stays one line shorter for every rectangle and frame). Not:
+    giving the layer a radius by itself (a second property changed behind his back).
+  - **Edit shape sits beside the picker** (the picker one column wide for a single frame), so a
+    frame's panel grows by the picker's row only.
+  - **Enter on a frame edits its shape**, so it no longer selects the frame's layers (that was
+    upstream's Enter; a double click still goes in). Enter on an instance does what it did.
+  - **The outline is our data on the frame** (`graybox.frameShape` in plugin data), not a new
+    kind of layer or a field on the node: the file format and upstream's node stay as they are, a
+    frame without the key is the frame it was, and one hook in `geometry::shape_path` makes fill,
+    stroke, effects, clip, clicks and the exports follow.
+  - **The frame's box is the outline's bounds**, always: the renderer paints a frame inside its
+    box. A point dragged out grows the box; the layers inside are shifted back so they stay where
+    they are on the page (an auto layout frame arranges them again instead). A frame that hugs
+    its content stops hugging when it gets a shape: the outline gives the size.
+  - **Editing goes through a helper** (a vector layer over the frame, "Shape of (frame)", removed
+    when the editor is left), so the vector editor is reused whole instead of being taught to
+    edit frames. Opening the editor is no undo step; each edit is one, with the frame's change in
+    it; an undo that brings a helper back removes it again.
+  - **An instance has its main's shape** (taken at every sync) and cannot have one of its own
+    yet (G19.3).
+  - **A drag-select that starts in the cut corner starts on the page**: upstream starts it inside
+    the frame whose box holds the point and selects by boxes, so a click that moved a hair in the
+    cut corner selected the layer hidden there.
+  - **Unity meanwhile**: nothing changes in the export. It never sent Clip content (no mask for any
+    frame), so a shaped frame's own look arrives right (its sprite is drawn with the outline) and
+    its layers arrive whole. Stated in the spec; the mask is G19.3 (the `unity-livelink` agent).
 - G18.11 (2026-11-27), taken without the owner (he asked to be able to adjust the quality; the
   rest was left to us):
   - **The name is Resolution**, shown as "2×" with the pixels it comes to. Not "Quality": beside
@@ -2553,6 +2636,39 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G19.1 A frame's own shape. The data, the commands and the interface are in our files
+  (`crates/doc/src/frame_shape.rs`, `crates/engine/src/cmd/frame_shape.rs`,
+  `crates/ui-egui/src/game/corner_style_ui.rs`); upstream is touched at these one- or two-line
+  hooks, each calling `figcraft_doc::frame_shape` or `cmd::frame_shape`:
+  - `crates/doc/src/lib.rs`: `pub mod frame_shape;` (and its test module).
+  - `crates/doc/src/geometry.rs` `shape_path` (first lines: a frame with a shape answers its
+    outline) and `hits_node_itself` (the frame arm: hit inside the outline).
+  - `crates/render/src/draw.rs` `side_strokes` (none for a shaped frame) and
+    `draw_children_clipped` (`square_aligned` is false for one, so it clips by its path).
+  - `crates/render/src/lod.rs` `splat_fills` and `crates/render/src/glass.rs`
+    `RoundedRect::of`: a shaped frame is no rectangle.
+  - `crates/svg/src/lib.rs` (the per-side stroke shortcut of `W`): not for a shaped frame.
+  - `crates/engine/src/cmd.rs`: `pub mod frame_shape;` and its `specs()`.
+  - `crates/engine/src/derived.rs` `normalize`: `cmd::frame_shape::settle` (after
+    `paint_layer::follow`: an edited helper's outline goes into its frame) and
+    `cmd::frame_shape::follow` (at the end: the helper stays over the frame).
+  - `crates/engine/src/canvas/vectoredit.rs` `end` (first line: `cmd::frame_shape::ended`).
+  - `crates/engine/src/doc_state.rs` `clean_selection` (last line: `cmd::frame_shape::orphaned`).
+  - `crates/engine/src/canvas/tools/pointer.rs` `marquee_within` (`cmd::frame_shape::holds`).
+  - `crates/engine/src/canvas/shape_handles.rs` `target` (no radius handles for a shaped frame,
+    beside the G18.2 line for paintings).
+  - `crates/engine/src/assets/components/sync.rs` `fresh_root` (after the instance keeps its
+    own plugin data: `frame_shape::inherit(&mut fresh, comp)`).
+  - `crates/engine/src/tests.rs` `every_command_survives_junk_params` (two junk rows).
+  - `crates/ui-egui/src/shortcuts.rs` `enter_text` (the last arm, was `_ => false`:
+    `game::corner_style_ui::enter`).
+  - Two upstream tests met the new behaviour and got a line each:
+    `crates/ui-egui/src/dash_pattern_tests.rs` `scene` (its rectangle gets a chamfer, so the word
+    "Round" its tests click is the stroke menu's, not the Corner style picker's) and
+    `crates/ui-egui/src/field_tests.rs` `typing_auto_is_zero_only_where_zero_is_the_automatic_value`
+    (an Escape after an Enter pressed with no field in focus, which now opens the frame's shape).
+  - Ours, changed with it: `crates/render/src/covered.rs` `covers` and
+    `crates/render/src/draw.rs` `inset_outline` (a shaped frame does not fill its box).
 - G18.11 A painting's resolution: `crates/engine/src/tests.rs`
   `every_command_survives_junk_params` (two junk rows for `density`). Nothing else upstream: the
   command and the default are in our `cmd/paint_resolution.rs` (a `#[path]` module of
@@ -3025,6 +3141,12 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - Dev machine (Arch): the web target comes from `pacman -S rust-wasm` (no rustup).
 
 ## Next
+- G19 (frames that can do what shapes do; spec
+  [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1 is
+  done. Next G19.2, Turn into frame (a shape becomes a frame with its outline, fill, stroke and
+  effects; `cmd/frame_shape.rs` `apply` takes any network). Then G19.3: Corner radius in the
+  panel for a shaped frame, the vector pencil inside one, an instance's own shape, the Unity
+  mask.
 - G18 (Painting) is complete. For the owner, with his One by Wacom and his own brush files: the
   checklist at the end of the G18.9 entry above ("Only the owner can check"); what does not work
   or was left out is one list in the spec

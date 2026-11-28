@@ -19,6 +19,8 @@ pub mod layout;
 pub mod library;
 pub mod lists;
 pub mod page;
+// Graybox: a frame with an outline of its own (G19), the `frame.shape.*` commands.
+pub mod frame_shape;
 // Graybox: nested pages (G9), the `page.nest|unnest|collapse|reveal|tree` commands.
 pub mod page_tree;
 // Graybox: painting (G18), the `paint.*` commands of paint layers.
@@ -122,6 +124,8 @@ fn registry() -> &'static Registry {
         list.extend(paint_layer::specs());
         // Graybox: 3D rotation of layers (G17).
         list.extend(tilt::specs());
+        // Graybox: a frame with an outline of its own (G19).
+        list.extend(frame_shape::specs());
         list.extend(game_share::specs());
         list.extend(audio::specs());
         list.extend(comment::specs());

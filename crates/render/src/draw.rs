@@ -180,7 +180,10 @@ pub(crate) fn hash_path(p: &BezPath, h: &mut impl Hasher) {
 fn side_strokes(n: &Node) -> Option<Arc<BezPath>> {
     let props = &n.stroke;
     let sides = props.sides?;
-    if !matches!(n.kind, NodeKind::Rectangle | NodeKind::Frame | NodeKind::Component { .. } | NodeKind::Instance { .. }) {
+    // Graybox: a frame with an outline of its own has no sides to stroke apart (G19).
+    if !matches!(n.kind, NodeKind::Rectangle | NodeKind::Frame | NodeKind::Component { .. } | NodeKind::Instance { .. })
+        || figcraft_doc::frame_shape::has(n)
+    {
         return None;
     }
     let c = &n.corners;
@@ -199,7 +202,8 @@ fn side_strokes(n: &Node) -> Option<Arc<BezPath>> {
 pub(crate) fn inset_outline(n: &Node, inset: f64) -> Option<BezPath> {
     let props = &n.stroke;
     let (x0, y0, ww, hh) = (inset, inset, n.width - 2.0 * inset, n.height - 2.0 * inset);
-    if ww <= 0.0 || hh <= 0.0 {
+    // (a frame with an outline of its own is no rectangle: its rings take the generic outline, G19)
+    if ww <= 0.0 || hh <= 0.0 || figcraft_doc::frame_shape::has(n) {
         return None;
     }
     match n.kind {
@@ -1179,7 +1183,8 @@ fn draw_children_clipped(ctx: &Ctx, pix: &mut Pixmap, n: &Node, xf: Affine, dept
     // layers behind the frame.
     let Some(mut layer) = pix.clone_rect(ir) else { return };
     let lxf = Affine::translate((-f64::from(lx), -f64::from(ly))) * xf;
-    let square_aligned = n.corners.uniform() == Some(0.0) && is_axis_aligned(xf);
+    // Graybox: a frame with an outline of its own clips by it, never by its box (G19).
+    let square_aligned = n.corners.uniform() == Some(0.0) && is_axis_aligned(xf) && !figcraft_doc::frame_shape::has(n);
     let rect_clip = square_aligned && on_whole_pixels(dev);
     // The clip (a rectangular one on whole pixels is the layer's own box) is known before the
     // children draw, so their backdrops are clipped the way the layer will be. An axis-aligned

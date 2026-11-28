@@ -40,6 +40,8 @@ pub fn normalize(doc: &mut Document, before: &Document) {
     }
     // Graybox: a painting clipped to a layer goes with it when the layer moves (G18.9).
     cmd::paint_layer::follow(doc, before, &mut touched);
+    // Graybox: a frame whose shape is being edited takes the outline its helper has (G19).
+    cmd::frame_shape::settle(doc, before, &mut touched);
     let revalued = doc.variables != before.variables;
     // Extended collections follow edits of the collections they extend in this file.
     if revalued {
@@ -176,6 +178,8 @@ pub fn normalize(doc: &mut Document, before: &Document) {
     touched.extend(doc.take_dirty());
     // Graybox: a paint layer made bigger or smaller gains or loses pixels, never stretched (G18.1).
     cmd::paint_layer::settle(doc, before, &touched);
+    // Graybox: the helper of a frame whose shape is edited stays over the frame (G19).
+    cmd::frame_shape::follow(doc);
     touched.extend(doc.take_dirty());
     // 5. Ready-for-dev layers whose contents changed show "Changed".
     mark_dev_changes(doc, before, &touched);

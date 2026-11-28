@@ -219,7 +219,8 @@ layers in front of it. What you see while painting is what the page shows after.
 Four selection tools share one button: rectangle (M), ellipse (M again), freehand (Q) and automatic
 (W). **Shift** adds to the selection, **Alt** takes away, both keep what the two share; the bar has
 the same four choices as buttons. The chip beside the Pixel / Vector switch has Select all,
-Deselect, Invert and **Feather** (soften the edge by so many pixels).
+Deselect, Invert and **Feather** (soften the edge by a distance measured on the page, like the
+brush's Size).
 
 While something is selected, the brush, the eraser, the smudge and the fill change only that part.
 

@@ -47,6 +47,8 @@ pub use props::*;
 pub mod crt;
 pub use crt::{Crt, CrtDirection};
 pub mod corner_style;
+// Graybox: a frame with an outline of its own (G19), see frame_shape.rs.
+pub mod frame_shape;
 // Graybox: documents (G13), see docs.rs.
 pub mod docs;
 // Graybox: nested pages (G9), see page_tree.rs.
@@ -1374,8 +1376,11 @@ mod colors_tests;
 mod corner_style_tests;
 #[cfg(test)]
 mod crt_tests;
+// Graybox: a frame with an outline of its own (G19).
 #[cfg(test)]
 mod diff_tests;
+#[cfg(test)]
+mod frame_shape_tests;
 // Graybox: documents (G13).
 #[cfg(test)]
 mod docs_md_tests;

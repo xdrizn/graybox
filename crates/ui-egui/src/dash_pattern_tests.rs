@@ -16,6 +16,9 @@ fn scene(dashes: serde_json::Value) -> (Ui, NodeId) {
     let r = NodeId(s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 200, "height": 120})).unwrap()["id"].as_u64().unwrap());
     s.execute("node.set", &json!({"ids": [r], "props": {"strokes": ["#000000"], "strokeWeight": 2, "dashes": dashes}})).unwrap();
     s.execute("select.set", &json!({"ids": [r]})).unwrap();
+    // Graybox: Corner style is always shown (G19) and says "Round" for a plain corner, the word
+    // these tests look for in the stroke's menus: a chamfer here keeps that word the stroke's.
+    s.execute("node.set", &json!({"ids": [r], "props": {"cornerStyle": "chamfer"}})).unwrap();
     let mut u = Ui::new(s);
     u.ctx.data_mut(|d| d.insert_temp(Id::unique("stroke_adv"), true));
     u.frame(vec![]);

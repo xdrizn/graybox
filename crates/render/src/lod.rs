@@ -183,6 +183,8 @@ pub fn splat_fills(pix: &mut Pixmap, n: &Node, xf: Affine) -> bool {
     use NodeKind as K;
     if !matches!(n.kind, K::Rectangle | K::Frame | K::Component { .. } | K::ComponentSet { .. } | K::Instance { .. } | K::Section { .. })
         || !axis_aligned(xf)
+        // Graybox: a frame with an outline of its own is no rectangle (G19).
+        || figcraft_doc::frame_shape::has(n)
     {
         return false;
     }

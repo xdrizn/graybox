@@ -40,6 +40,8 @@ impl Session {
         let (doc, page) = (self.doc()?, self.page()?);
         let within = frame_at(doc, page, p, &[]).filter(|f| doc.node(*f).is_some_and(|n| n.parent == Some(page)));
         let within = within.filter(|f| doc.world_bounds(*f).is_some_and(|b| b.contains(p)));
+        // Graybox: a frame with a shape of its own holds a marquee that starts inside its outline (G19).
+        let within = within.filter(|f| crate::cmd::frame_shape::holds(doc, *f, p));
         Ok(self.ds()?.focused().or(within))
     }
 

@@ -355,5 +355,7 @@ impl DocState {
         if self.last_duplicate.as_ref().is_some_and(|d| !d.is_selection(&self.selection)) {
             self.last_duplicate = None;
         }
+        // Graybox: a frame-shape helper nothing edits (an undo brought it back) is taken away (G19).
+        crate::cmd::frame_shape::orphaned(self);
     }
 }

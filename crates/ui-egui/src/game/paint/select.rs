@@ -80,7 +80,7 @@ pub(crate) struct State {
     pub(crate) op: Op,
     /// How unlike the pixel clicked an automatic selection's area may be, 0 to 1.
     pub(crate) tolerance: f32,
-    /// How many pixels Feather softens the edge by.
+    /// How far Feather softens the edge, in page units (as the brush's Size is, G18.11).
     pub(crate) feather: f32,
     pub(crate) drag: Option<Drag>,
     /// What is selected, lifted off the layer and carried, or a picture pasted (see [`float`]).
@@ -794,11 +794,12 @@ pub(super) fn chip(app: &mut FigApp, ui: &mut Ui, switch: Rect, id: NodeId) {
     ui.painter().line_segment([pos2(x + 2.0, cy - 9.0), pos2(x + 2.0, cy + 9.0)], Stroke::new(1.0, t.border));
     x += 7.0;
     let mut v = f64::from(app.paint.sel.feather).round();
-    let tip = "How many pixels Feather softens the selection's edge by";
-    super::panel::field(ui, x, cy, CHIP_FIELD, &mut v, 1.0..=f64::from(select::MAX_FEATHER), "Feather", " px", tip);
+    // (measured on the page, like the brush's Size, so no "px": at 4× a unit is four pixels, G18.11)
+    let tip = "How far Feather softens the selection's edge, measured on the page like the brush's Size";
+    super::panel::field(ui, x, cy, CHIP_FIELD, &mut v, 1.0..=f64::from(select::MAX_FEATHER), "Feather", "", tip);
     app.paint.sel.feather = v as f32;
     x += CHIP_FIELD + 2.0;
-    if cell(ui, &t, at(x), Icon::Feather, false, has, FEATHER, "Feather the selection: its edge fades over this many pixels") {
+    if cell(ui, &t, at(x), Icon::Feather, false, has, FEATHER, "Feather the selection: its edge fades over this distance on the page") {
         feather(app, id);
     }
 }

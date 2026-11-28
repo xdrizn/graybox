@@ -341,6 +341,8 @@ fn fresh_root(doc: &Document, root: &mut Node, comp: &Node, inst: NodeId, compon
     fresh.exports = root.exports.clone();
     fresh.prop_refs = root.prop_refs.clone();
     fresh.plugin_data = root.plugin_data.clone();
+    // Graybox: an instance has the shape of its main component (G19).
+    figcraft_doc::frame_shape::inherit(&mut fresh, comp);
     fresh.annotations = root.annotations.clone();
     // Code links belong to the main component; instances read them from it.
     fresh.code_links.clear();

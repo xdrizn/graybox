@@ -731,7 +731,8 @@ fn enter_text(app: &mut FigApp) -> bool {
             app.run("vector.edit.begin", json!({"id": id}));
             true
         }
-        _ => false,
+        // Graybox: Enter on a frame edits its shape point by point (G19).
+        _ => crate::game::corner_style_ui::enter(app, id),
     }
 }
 

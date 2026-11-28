@@ -295,6 +295,20 @@ User guide: [`painting.md`](painting.md).
   new pixels, one undo step. A painting made inside a layer starts sharp (enough for the zoom, at
   least 2×), and the brush's Size is its width on the page at any resolution.
 
+### G19 — Frames that can do what shapes do (owner's request, 2026-11-27)
+Spec: [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md). A frame
+with a free outline (a hexagon, a slanted banner, anything drawn) that still holds layers, lays
+them out and cuts them by its outline.
+- [x] G19.1 A frame's own shape: Edit shape (Design panel, or Enter on a selected frame) edits the
+  frame's outline point by point as a shape's; fill, stroke, effects, Clip content and clicks follow
+  the outline in Graybox, Prototype, Play, PNG, SVG and PDF; Reset shape; the Corner style picker
+  always shown, also at radius 0.
+- [ ] G19.2 Turn into frame: an ellipse, polygon, star, rectangle or drawn vector becomes a frame
+  with that outline, fill, stroke and effects, same place, same look (right click and a command).
+- [ ] G19.3 The rest: Corner radius in the panel for a shaped frame, the vector pencil inside one
+  (a painting inside one is cut by the outline already), instances with a shape of their own, the
+  Unity mask.
+
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
 export package for engines (assets + spec sheet, 9-slice), Godot scene export, Unity plugin,

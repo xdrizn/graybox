@@ -6,6 +6,10 @@ use figcraft_geom::{BezPath, Point, Rect, Shape};
 /// The node's outline in its local space (`None` for groups, booleans, text and pages, whose
 /// geometry comes from children or glyphs).
 pub fn shape_path(n: &Node) -> Option<BezPath> {
+    // Graybox: a frame with an outline of its own is that outline, not its box (G19).
+    if let Some(path) = crate::frame_shape::path(n) {
+        return Some(path);
+    }
     let (w, h) = (n.width, n.height);
     let c = &n.corners;
     Some(match &n.kind {
@@ -83,6 +87,10 @@ fn hits_node_itself(doc: &Document, id: NodeId, n: &Node, pt: Point, tol: f64, o
             lp.x >= -half && lp.x <= n.width + half && lp.y.abs() <= half
         }
         NodeKind::Frame | NodeKind::Component { .. } | NodeKind::ComponentSet { .. } | NodeKind::Instance { .. } | NodeKind::Section { .. } => {
+            // Graybox: a frame with an outline of its own is hit inside the outline, not its box (G19).
+            if let Some(path) = crate::frame_shape::path(n) {
+                return path.winding(lp) != 0 || tol_l > 0.0 && path.bounding_box().inflate(tol_l, tol_l).contains(lp) && near_path(&path, lp, tol_l);
+            }
             n.local_rect().inflate(tol_l, tol_l).contains(lp)
         }
         NodeKind::Vector { network } if network.regions.iter().any(|r| r.fills.is_some() || r.paint_space.is_some()) => {

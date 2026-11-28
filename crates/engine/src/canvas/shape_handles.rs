@@ -106,6 +106,8 @@ fn target<'a>(doc: &'a Document, sel: &[NodeId], zoom: f64) -> Option<(NodeId, &
     let ok = !n.locked && n.visible && zoom.is_finite() && zoom > 0.0 && s.is_finite() && s > 1e-9;
     // Graybox: a painting is not a rounded rectangle, it has no radius handles (G18.2).
     let ok = ok && !figcraft_paint::layer::is_paint(&n.plugin_data);
+    // Graybox: nor has a frame with a shape of its own, whose points each have their corner (G19).
+    let ok = ok && !figcraft_doc::frame_shape::has(n);
     (ok && n.width.min(n.height) * s * zoom >= MIN_PX && n.kind.has_corner_radius() && !matches!(n.kind, NodeKind::Vector { .. }))
         .then(|| (*id, n, t, INSET_PX / (zoom * s)))
 }

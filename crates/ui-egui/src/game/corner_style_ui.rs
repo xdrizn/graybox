@@ -1,10 +1,15 @@
-//! Graybox: the Corner style picker in the Design panel, under Corner radius. A dropdown whose
-//! rows each show a small drawing of the corner (drawn here from lines, original art) and its
-//! name; picking one sets `cornerStyle` on the selected rectangles and frames. Shown only when the
-//! selection has corners to shape (a radius above 0, or a style already set).
+//! Graybox: what the Design panel adds under Corner radius.
+//!
+//! The Corner style picker: a dropdown whose rows each show a small drawing of the corner (drawn
+//! here from lines, original art) and its name; picking one sets `cornerStyle` on the selected
+//! rectangles and frames. It is always there, also at radius 0: the style chosen is kept and
+//! draws once a radius is set, and a line under the picker says so.
+//!
+//! The frame shape buttons (G19): Edit shape opens the point editor on a frame's outline (as
+//! Enter does, see [`enter`]), Reset shape makes the frame the rectangle of its box again.
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
-use figcraft_doc::{CornerStyle, Document, NodeId};
+use figcraft_doc::{CornerStyle, Document, NodeId, frame_shape};
 use serde_json::json;
 
 use crate::FigApp;
@@ -12,19 +17,74 @@ use crate::right::{common, menu_popup};
 use crate::theme::{Tokens, regular};
 use crate::widgets::{self, DropLead};
 
-/// The Corner style rows for `sel` (every layer has a radius per corner), `col` a panel column wide.
+/// Under the picker when a style other than Round is chosen and no selected corner has a radius.
+pub(crate) const FLAT_HINT: &str = "Shows once Corner radius is above 0";
+/// In the picker's place for a frame with a shape of its own.
+pub(crate) const OWN_HINT: &str = "This frame has a shape of its own: each point has its corner, in Edit shape";
+const EDIT_TIP: &str = "Edit this frame's outline point by point, as a shape's: what the frame holds is cut by it (Enter)";
+
+/// The Corner style rows for `sel` (every layer has a radius per corner), `col` a panel column
+/// wide, and the frame shape buttons.
 pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId], col: f32) {
-    let shaped = sel.iter().filter_map(|id| doc.node(*id)).any(|n| !n.corners.style.is_round() || n.corners.radii.iter().any(|r| *r > 0.0));
-    if !shaped {
+    let t = Tokens::get(ui.ctx());
+    let nodes = || sel.iter().filter_map(|id| doc.node(*id));
+    // The one frame selected, when its shape can be edited.
+    let edit = match sel {
+        [id] => Some(*id).filter(|id| figcraft_engine::cmd::frame_shape::takes_shape(doc, *id)),
+        _ => None,
+    };
+    let shaped: Vec<NodeId> = sel.iter().copied().filter(|id| doc.node(*id).is_some_and(frame_shape::has)).collect();
+    // A frame with a shape of its own has its corners in the outline: no style to pick.
+    if !shaped.is_empty() {
+        widgets::sublabels(ui, "Frame shape", None);
+        widgets::note(ui, OWN_HINT, t.text_secondary);
+        crate::right::row(ui, 32.0, |ui| {
+            if let Some(id) = edit {
+                edit_button(app, ui, id);
+            }
+            if widgets::button(ui, "Reset shape", false, true).on_hover_text("Make the frame the rectangle of its box again").clicked() {
+                app.run("frame.shape.reset", json!({"ids": shaped}));
+            }
+        });
         return;
     }
+    picker(app, ui, doc, sel, col, edit);
+    // A style that draws nothing yet says why (Round at radius 0 is the plain corner: nothing to say).
+    let flat = nodes().all(|n| n.corners.radii.iter().all(|r| *r <= 0.0));
+    if flat && nodes().any(|n| !n.corners.style.is_round()) {
+        widgets::note(ui, FLAT_HINT, t.text_secondary);
+    }
+}
+
+/// Edit shape, for frame `id`.
+fn edit_button(app: &mut FigApp, ui: &mut Ui, id: NodeId) {
+    if widgets::button(ui, "Edit shape", false, true).on_hover_text(EDIT_TIP).clicked() {
+        app.run("frame.shape.edit", json!({"id": id}));
+    }
+}
+
+/// Enter on the one selected layer `id`: a frame's shape is edited point by point, as a shape's
+/// is. False for a layer that takes no shape (Enter goes on to what it did).
+pub(crate) fn enter(app: &mut FigApp, id: NodeId) -> bool {
+    if !app.session.doc().is_ok_and(|doc| figcraft_engine::cmd::frame_shape::takes_shape(doc, id)) {
+        return false;
+    }
+    app.run("frame.shape.edit", json!({"id": id}));
+    true
+}
+
+/// The picker, a panel wide; for the one frame `edit` it is a column wide with Edit shape beside it.
+fn picker(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId], col: f32, edit: Option<NodeId>) {
     let ids = sel.to_vec();
     let style = common(doc, sel, |n| n.corners.style);
-    widgets::sublabels(ui, "Corner style", None);
+    widgets::sublabels(ui, "Corner style", edit.map(|_| "Frame shape"));
+    let width = if edit.is_some() { col } else { col * 2.0 + 8.0 };
     crate::right::row(ui, 32.0, |ui| {
         let label = style.map_or("Mixed", CornerStyle::label);
         // A transparent dot keeps the room for the drawing painted over it.
-        let resp = widgets::dropdown_lead(ui, label, col * 2.0 + 8.0, Some(DropLead::Dot(Color32::TRANSPARENT)));
+        let resp = widgets::dropdown_lead(ui, label, width, Some(DropLead::Dot(Color32::TRANSPARENT))).on_hover_text(
+            "How the corner radius is drawn: round, cut straight, scooped or notched. At radius 0 the style is kept and shows once a radius is set",
+        );
         if let Some(s) = style {
             let t = Tokens::get(ui.ctx());
             let at = Rect::from_center_size(pos2(resp.rect.min.x + 13.0, resp.rect.center().y), vec2(14.0, 14.0));
@@ -38,6 +98,9 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
                 }
             }
         });
+        if let Some(id) = edit {
+            edit_button(app, ui, id);
+        }
     });
 }
 
@@ -105,3 +168,7 @@ pub(crate) fn paint_icon(painter: &Painter, rect: Rect, style: CornerStyle, colo
     pts.push(at(len, 0.0));
     painter.add(Shape::line(pts, Stroke::new(1.3, color)));
 }
+
+#[cfg(test)]
+#[path = "corner_style_ui_tests.rs"]
+mod tests;

@@ -806,7 +806,8 @@ impl W<'_> {
                         figcraft_geom::kurbo::Shape::to_path(&figcraft_geom::kurbo::Ellipse::from_rect(r), 0.1)
                     }
                     NodeKind::Rectangle | NodeKind::Frame | NodeKind::Component { .. } | NodeKind::Instance { .. }
-                        if n.corners.smoothing == 0.0 && n.corners.style.is_round() =>
+                        // Graybox: nor a frame with an outline of its own (G19).
+                        if n.corners.smoothing == 0.0 && n.corners.style.is_round() && !figcraft_doc::frame_shape::has(n) =>
                     {
                         // A rounded corner keeps a radius only while the shifted radius stays positive.
                         let radii = n.corners.radii.map(|c| if c > 0.0 { c + d } else { 0.0 });

@@ -566,6 +566,8 @@ fn empty_layers(doc: &Document, ids: &[NodeId]) -> Vec<NodeId> {
 /// Leave edit mode. Layers whose every point was deleted go with it (the undo step that deleted
 /// the last points brings them back).
 pub fn end(s: &mut Session) -> Result<()> {
+    // Graybox: the helper a frame's shape was edited through goes with the editor (G19).
+    crate::cmd::frame_shape::ended(s);
     let empty = {
         let ds = s.ds()?;
         ds.vector_edit.as_ref().map(|ve| empty_layers(&ds.doc, &ve.parts().iter().map(|p| p.id).collect::<Vec<_>>())).unwrap_or_default()
