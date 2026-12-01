@@ -410,3 +410,7 @@ fn a_shaped_frame_has_no_corner_radius_handles() {
     ex(&mut s, "frame.shape.set", json!({"id": f, "points": triangle()}));
     assert!(crate::shape_handles::handles(s.doc().unwrap(), &[NodeId(f)], 1.0).is_empty(), "each point has its corner: none for the box");
 }
+
+/// A shape turned into a frame (`frame.shape.from`, G19.2).
+#[path = "frame_from_tests.rs"]
+mod from;

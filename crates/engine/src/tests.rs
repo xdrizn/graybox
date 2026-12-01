@@ -450,6 +450,7 @@ fn every_command_survives_junk_params() {
         // Graybox: a frame's own shape (frame.shape.*) as junk; `frame_shape_tests` sends junk to a real frame too.
         json!({"id": 2, "points": [[0, 0], [1e308, "x"], [5, 5, -1e308], [], "x", [1, 1, "NaN"]]}),
         json!({"id": 1, "points": [[0, 0, 1e308], [0, 0], [0, 0]], "ids": [1, 2, u64::MAX]}),
+        json!({"ids": [2, 2, 3, 1], "id": [2], "points": {"x": 1}}),
         // Graybox: nested pages (page.nest, page.unnest, page.collapse, page.add parent, page.delete subpages) as junk.
         json!({"id": 1, "parent": "x", "index": -1, "subpages": [], "collapsed": {"x": 1}}),
         json!({"id": 1, "parent": 1, "index": 1e308, "subpages": "yes", "collapsed": null}),

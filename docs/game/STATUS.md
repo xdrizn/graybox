@@ -3,6 +3,77 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G19.2 (2026-12-01): Turn into frame (the owner's P3).
+  - **What he does**: right click on a rectangle, an ellipse, a polygon, a star, a closed vector
+    or a boolean group, **Turn into frame** (under Frame selection). The layer looks as it did, in
+    the same place and the same box, and is a frame with Clip content on: what goes into it is cut
+    by its outline. Same layer (its row in the Layers panel, its prototype links); one Ctrl+Z back.
+  - **By kind**: a rectangle becomes a plain frame with its corners and corner style; an ellipse a
+    frame with four points (a slice or a ring keeps its outline); a polygon and a star a frame with
+    their points (a corner radius is drawn into the outline); a vector keeps its points, holes and
+    separate parts; a boolean group becomes a frame with the outline it drew, holes too, its shapes
+    removed.
+  - **Holes, however they were drawn**: the hole of a ring cuts what goes into the frame and is not
+    clicked, by both fill rules (the vector editor makes even-odd ones, and a frame is drawn by the
+    other rule). An outline that crosses itself keeps its gap; that one is traced (its points
+    change).
+  - **What was clipped to the shape** (pencil lines drawn inside it, its painting) goes into the
+    frame, in the same order, and shows only on it. Above a mask nothing moves: there the lines are
+    masked, not clipped.
+  - **Kept**: rotation; the box, so in an auto layout neither the shape nor its neighbours move
+    (Fill goes on filling) and a gradient stays where it was; fill, stroke (dashes, brush and width
+    profile too), effects; being a mask; being clipped to another shape. An instance follows its
+    main component.
+  - **Refused with the reason** (and not offered in the menu): a line, an open path, closed areas
+    with loose lines beside them, areas with a fill of their own, points with a stroke corner of
+    their own, over 4096 points, a boolean group that draws nothing, a shape 9-sliced and stretched
+    with lines drawn inside it (a frame would stretch them), text, a painting, pixel art,
+    a part of a board object, the points of a frame being edited, a group, a section, an instance,
+    a frame, a shape of an instance, a shape anywhere inside a boolean group.
+  - `frame.shape.from {ids?}` → `{ids}`, one undo step. Code:
+    `crates/engine/src/cmd/frame_shape/turn.rs` and `rule.rs` (an even-odd outline made one that a
+    frame draws the same), `unclosed` in `crates/doc/src/frame_shape.rs` (an ellipse's outline has
+    two ends, as an ellipse has: its dashes and brush depend on it); the menu item:
+    `game/corner_style_ui.rs` (`TURN`, `turns`) and one hook in `menus.rs`.
+  - **Tests**: 26 in `crates/engine/src/frame_from_tests.rs`: pictures before and after for each
+    kind, 66 pairs (6 shapes, an ellipse's ring and slice among them, by 11 strokes, dashes, width
+    profile, brush, shadows and blur), areas that share a side, dashes on loops listed four ways;
+    what goes inside is cut (rings, an island, a crossing star, subtract, exclude); a star and a
+    polygon in an auto layout; Edit shape on a turned star, opened, closed and edited; clipped
+    lines, masks, hidden shapes, an instance; 9-sliced and stretched shapes; every refusal, junk.
+    1 in `game/corner_style_ui_tests.rs` (the menu item shows for a star, not for a text or a
+    frame, and a click turns the star), one more junk row in the sweep.
+  - **Found by reading the work again before the commit, each seen failing in a test first**: an
+    even-odd hole and a crossing outline were filled in; a star's box shrank to its points, which
+    pulled its neighbours in an auto layout and shifted its gradient; dashes started elsewhere on a
+    vector that had been edited; an ellipse's dashes and brush changed; the round corners of a
+    polygon 9-sliced and stretched did too. Found by reading, then tested: the box of an ellipse's
+    ring was worked out again (its curves stray 0.008 from it: `HAIR`); areas lost fills of their
+    own; a painting, a sprite and the points being edited could be turned; so could a shape in a
+    group in a boolean group; the lines above a mask went into it.
+  - **Checked in the release test app** (scratch document, own APPDATA): a right click on a star,
+    the menu with Turn into frame under Frame selection, the item clicked with the mouse; by the
+    command, with the same look: an ellipse with two pencil lines drawn inside it with the mouse
+    (inside the frame after, no longer marked as clipped), rings (both fill rules, one dashed with
+    an island), a crossing star, a subtract, a union, a triangle with round corners turned 20°, and
+    a star and a filling polygon with gradients in an auto layout (every box the same before and
+    after); bars inside them cut by the holes and outlines; auto layout added inside the star, its
+    rows cut by its points; Enter on a star in a row, its ten points over it, nothing changed on
+    leaving; a painting clipped to an ellipse, inside the frame after and still cut; six refusals
+    with their words, and no Turn into frame in a painting's menu; undo and redo; PNG and SVG of
+    the dashed ring looked at, PDF written; saved, closed, reopened. Then, on the code as it is
+    committed: a dashed ellipse, one with the taper brush, a dashed ring and a slice of an ellipse,
+    one with a shadow, the dashed even-odd ring and a polygon and a vector 9-sliced and stretched,
+    before and after; every box the same.
+  - **Not checked in the app**: Play mode and Prototype (the same frame as G19.1's, checked
+    there), the PDF's look, the browser build beyond `cargo xtask wasm`.
+  - **Seen, not ours to fix here**: a vector layer 9-sliced and stretched is drawn wrong
+    (`crates/render/src/nine_slice.rs` sets its box back to the size it was sliced at, not its
+    points). As a frame it is drawn right.
+  - **Limits**, in the spec: the stroke of a frame is drawn over what it holds, and lines drawn
+    inside a shape were over its stroke; a polygon's or a star's corner radius becomes curves (more
+    points than corners); the first edit of a point makes the box the outline's bounds, as for any
+    frame with a shape of its own.
 - G19.1 (2026-11-27): a frame's own shape. The owner: "quero que frames tenham a opcao de cantos
   iguais as das formas e funcione pra limitar o conteudo dentro deles (…) adicionar nós extras pra
   poder fazer frames de formas diferentes". Spec:
@@ -1925,6 +1996,40 @@
   - **Unity meanwhile**: nothing changes in the export. It never sent Clip content (no mask for any
     frame), so a shaped frame's own look arrives right (its sprite is drawn with the outline) and
     its layers arrive whole. Stated in the spec; the mask is G19.3 (the `unity-livelink` agent).
+  Taken while building G19.2 (Turn into frame):
+  - **The shape stays the same layer**: only its kind changes (its id, its place among the
+    layers, its transform, paints, effects, constraints and prototype links stay). Not: a new
+    frame made beside it and the shape deleted, which would lose what points at the layer.
+  - **A rectangle becomes a plain frame** with the same corners and corner style: nothing of ours
+    is written, and Corner radius goes on working in the panel.
+  - **The other shapes get the outline they draw**, as when a shape is edited as a vector: a
+    whole ellipse has four points; a polygon's or a star's corner radius is drawn into the
+    outline as curves; a vector keeps its points and their radii.
+  - **The frame keeps the shape's box**, though a star's outline does not reach all its sides:
+    "same place" includes the neighbours in an auto layout, and a gradient is painted over the
+    box. Only an outline that reaches out of its box makes the box its own bounds. Not: the bounds
+    always (what editing a star as a vector does), which moved both.
+  - **An even-odd outline is turned into one the non-zero rule fills the same** (`rule.rs`): the
+    loops that have to run the other way are turned round, so the points stay; the filled areas of
+    the two are compared, and an outline that crosses itself is traced instead. Not: teaching
+    every place that draws, clips, clicks or exports a frame the other rule, which is upstream
+    code in five crates.
+  - **What was clipped to the shape goes into the frame** (the lines drawn inside it, its
+    painting): they lose the clip mark, the frame cuts them. A shape that was itself clipped to
+    another stays clipped to it; above a mask nothing moves.
+  - **A boolean group becomes a frame with the outline it drew**; the shapes it was made of are
+    removed (they are the outline now). One Ctrl+Z brings them back.
+  - **What a frame could not draw the same is refused, with the reason**, rather than turned into
+    something that looks different: loose lines, areas with a fill of their own, points with a
+    stroke corner of their own, a stretched 9-slice with lines drawn inside it. The same for what
+    only looks like a shape: a painting, pixel art,
+    a board object's parts. Also refused: a line and an open path ("closes no area"), text, a
+    group, a section, an instance, a frame ("is already a frame"), a shape of an instance ("turn
+    the shape in its main component"), a shape anywhere inside a boolean group ("turn the group
+    itself"). One that is refused stops the whole command: nothing is half done.
+  - **The answer of `ui.key` for Enter is left as it is** (`{"command":"select.children"}`): upstream
+    answers the key's binding whatever it then does (the same for Enter on a star or a text), so
+    it is not ours alone to change.
 - G18.11 (2026-11-27), taken without the owner (he asked to be able to adjust the quality; the
   rest was left to us):
   - **The name is Resolution**, shown as "2×" with the pixels it comes to. Not "Quality": beside
@@ -2642,6 +2747,14 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G19.2 Turn into frame. The command is ours (`crates/engine/src/cmd/frame_shape/turn.rs` and
+  `rule.rs`, modules of `cmd/frame_shape.rs`, registered in its `specs()`: no new line in
+  `cmd.rs`).
+  - `crates/ui-egui/src/menus.rs`, the canvas context menu (6 lines, after our hook for Join
+    selection): "Turn into frame" under Frame selection when
+    `game::corner_style_ui::turns(app)`.
+  - `crates/engine/src/tests.rs` `every_command_survives_junk_params`: one more junk row beside
+    G19.1's two.
 - G19.1 A frame's own shape. The data, the commands and the interface are in our files
   (`crates/doc/src/frame_shape.rs`, `crates/engine/src/cmd/frame_shape.rs`,
   `crates/ui-egui/src/game/corner_style_ui.rs`); upstream is touched at these one- or two-line
@@ -3148,11 +3261,9 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 
 ## Next
 - G19 (frames that can do what shapes do; spec
-  [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1 is
-  done. Next G19.2, Turn into frame (a shape becomes a frame with its outline, fill, stroke and
-  effects; `cmd/frame_shape.rs` `apply` takes any network). Then G19.3: Corner radius in the
-  panel for a shaped frame, the vector pencil inside one, an instance's own shape, the Unity
-  mask.
+  [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1
+  and G19.2 are done. Next G19.3: Corner radius in the panel for a shaped frame, the vector
+  pencil inside one, an instance's own shape, the Unity mask (the `unity-livelink` agent).
 - G18 (Painting) is complete. For the owner, with his One by Wacom and his own brush files: the
   checklist at the end of the G18.9 entry above ("Only the owner can check"); what does not work
   or was left out is one list in the spec

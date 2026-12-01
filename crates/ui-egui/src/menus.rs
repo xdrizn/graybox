@@ -545,6 +545,12 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                 {
                     entries.insert(at + 1, (&*join, "vector.join"));
                 }
+                // Graybox: a shape can be turned into a frame that has its outline (G19.2).
+                if crate::game::corner_style_ui::turns(app)
+                    && let Some(at) = entries.iter().position(|e| e.1 == "object.frameSelection")
+                {
+                    entries.insert(at + 1, crate::game::corner_style_ui::TURN);
+                }
                 if crop && let Some(at) = entries.iter().position(|e| e.1 == "object.mask") {
                     entries.insert(at + 1, (tr("Crop image"), "image.crop"));
                     // Graybox: an image in a frame can become the frame's background.

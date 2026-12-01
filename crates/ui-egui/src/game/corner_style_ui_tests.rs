@@ -171,3 +171,46 @@ fn enter_that_commits_a_field_does_not_edit_the_frames_shape() {
     key(&mut u, Key::Enter);
     assert_eq!(shape_cmd::editing(&u.app.session).map(|(f, _)| f), Some(frame));
 }
+
+/// The right-click menu on the selected layer `id`, as it is drawn.
+fn menu(u: &mut Ui, id: NodeId) -> Vec<egui::Shape> {
+    u.app.run("select.set", json!({"ids": [id.0]}));
+    u.frame(vec![]);
+    u.app.ui.context_menu = Some((Pos2::new(700.0, 300.0), vec![id]));
+    u.frame(vec![]);
+    crate::live_tests::flat(&u.frame_output(vec![]).shapes)
+}
+
+#[test]
+fn the_right_click_menu_turns_a_shape_into_a_frame() {
+    use crate::live_tests::{has_text, text_center};
+    let mut s = Session::new();
+    let star = id_of(&s.execute("shape.star", &json!({"x": 100, "y": 100, "width": 120, "height": 120})).unwrap());
+    let text = id_of(&s.execute("node.create", &json!({"type": "text", "x": 300, "y": 100, "text": "Play"})).unwrap());
+    let frame = id_of(&s.execute("frame.create", &json!({"x": 300, "y": 300, "width": 100, "height": 80})).unwrap());
+    let mut u = Ui::new(s);
+    u.frame(vec![]);
+    // not for what is no shape
+    for other in [text, frame] {
+        let shapes = menu(&mut u, other);
+        assert!(has_text(&shapes, "Frame selection") && !has_text(&shapes, super::TURN.0), "{other:?}");
+        u.app.ui.context_menu = None;
+        u.frame(vec![]);
+    }
+    // for a star, right under Frame selection
+    let shapes = menu(&mut u, star);
+    let y = |s: &str| text_center(&shapes, s).y;
+    assert!(y("Frame selection") < y(super::TURN.0) && y(super::TURN.0) < y("Wrap in new section"));
+    let at = text_center(&shapes, super::TURN.0);
+    u.button(at, true);
+    u.button(at, false);
+    u.frame(vec![]);
+    let doc = u.app.session.doc().unwrap();
+    let n = doc.node(star).unwrap();
+    assert!(matches!(n.kind, NodeKind::Frame) && frame_shape::has(n) && n.clip, "the star is a frame with its outline");
+    assert!(u.app.ui.context_menu.is_none(), "the menu closes");
+    assert_eq!(u.app.session.selection(), vec![star]);
+    // a frame now: the item is gone, and Edit shape works on it
+    let shapes = menu(&mut u, star);
+    assert!(!has_text(&shapes, super::TURN.0));
+}

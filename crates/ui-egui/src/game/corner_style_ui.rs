@@ -73,6 +73,16 @@ pub(crate) fn enter(app: &mut FigApp, id: NodeId) -> bool {
     true
 }
 
+/// The right-click menu's item that turns the selected shapes into frames (G19.2): its label and
+/// its command.
+pub(crate) const TURN: (&str, &str) = ("Turn into frame", "frame.shape.from");
+
+/// Whether the right-click menu offers [`TURN`]: every selected layer is a shape that can be a
+/// frame (a rectangle, an ellipse, a polygon, a star, a closed vector, a boolean group).
+pub(crate) fn turns(app: &FigApp) -> bool {
+    app.session.doc().is_ok_and(|doc| figcraft_engine::cmd::frame_shape::turns(doc, &app.session.selection()))
+}
+
 /// The picker, a panel wide; for the one frame `edit` it is a column wide with Edit shape beside it.
 fn picker(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId], col: f32, edit: Option<NodeId>) {
     let ids = sel.to_vec();

@@ -23,6 +23,10 @@ use crate::doc_state::DocState;
 use crate::params::{f64_of, get, id as id_param, targets};
 use crate::{Result, Session, bad, spec};
 
+mod rule;
+mod turn;
+pub use turn::turns;
+
 /// On the helper: the frame whose shape it edits (the frame's id, in decimal).
 pub const HELPER_OF: &str = "graybox.frameShapeOf";
 /// On a page: the helper on it (its id, in decimal). One frame's shape is edited at a time.
@@ -53,6 +57,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "{ids? (default: the selection)}  a frame is the rectangle of its box again → {ids}",
             true,
             reset
+        ),
+        spec!(
+            turn::CMD,
+            "Turn into frame",
+            "{ids? (default: the selection)}  a rectangle, ellipse, polygon, star, closed vector or boolean group becomes a frame with its outline, fill, stroke and effects, in the same place, that clips what is put inside (the same layer: its id stays). The layers clipped to it (lines drawn inside it, its painting) go into the frame. Refused, with the reason, for what has no closed outline (a line, an open path), what only a vector draws (areas with fills of their own, loose lines), text, paintings, pixel art, and a shape of an instance or of a boolean group → {ids}",
+            true,
+            turn::run
         ),
     ]
 }
@@ -166,7 +177,7 @@ fn apply(doc: &mut Document, id: NodeId, mut net: VectorNetwork) -> bool {
         r.fills = None;
         r.paint_space = None;
     }
-    let shape = FrameShape { width: b.width(), height: b.height(), network: net };
+    let shape = FrameShape { width: b.width(), height: b.height(), network: net, unclosed: false };
     if !frame_shape::valid(&shape) {
         return false;
     }
@@ -330,7 +341,10 @@ pub(crate) fn follow(doc: &mut Document) {
         if !(h.width > 1e-9 && h.height > 1e-9) {
             continue;
         }
-        let over = doc.world_transform(frame) * Affine::scale_non_uniform(f.width / h.width, f.height / h.height);
+        // (the outline may take only a part of the frame's box: a star turned into a frame)
+        let Some(b) = network_of(f).and_then(|net| net.bounds()).filter(|b| b.width() > 1e-9 && b.height() > 1e-9) else { continue };
+        let over =
+            doc.world_transform(frame) * Affine::translate((b.x0, b.y0)) * Affine::scale_non_uniform(b.width() / h.width, b.height() / h.height);
         let parent = h.parent.map_or(Affine::IDENTITY, |p| doc.world_transform(p));
         let want = parent.inverse() * over;
         let (now, want_c) = (h.transform.as_coeffs(), want.as_coeffs());

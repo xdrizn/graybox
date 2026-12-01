@@ -44,10 +44,38 @@ What was missing is a frame with a free outline that cuts its content.
 - Each step is one Ctrl+Z. Save, reopen, copy, paste and duplicate keep the outline. An instance
   draws its main component's outline and follows it when the main's changes.
 
+## What the owner sees (G19.2): Turn into frame
+
+- Right click on a rectangle, an ellipse, a polygon, a star, a closed vector or a boolean group:
+  **Turn into frame**, under Frame selection. The layer looks as it did, in the same place and the
+  same box; it is a frame now, with Clip content on: what he drops or draws into it is cut by its
+  outline. Its fill, stroke and effects are the shape's. One Ctrl+Z gives the shape back.
+- It is the same layer (the Layers panel row stays where it was, prototype links stay).
+- A rectangle becomes an ordinary frame with the same corners (Corner radius and Corner style go
+  on working). Any other shape becomes a frame with a shape of its own, edited with Edit shape.
+- The lines drawn inside the shape with the pencil, and its painting, go into the frame and show
+  only on it, as before.
+- A shape with a hole (a ring) or several parts keeps them, however they were drawn: the hole and
+  the gap cut what goes in too. So does a hole of a boolean group.
+- A turned shape stays turned. In an auto layout nothing moves: its place, its order and its room
+  are the same.
+- A mask stays a mask, and a shape clipped to another stays clipped to it. An instance follows
+  when the shape in its main component is turned.
+- A boolean group becomes a frame with the outline it drew; its shapes are gone (they are the
+  outline now).
+- Not offered, and refused by the command with the reason:
+  - no area: a line, an open path, a boolean group that draws nothing;
+  - what a frame could not draw the same: loose lines beside a closed area, areas with a fill of
+    their own, points whose stroke has a corner of its own, over 4096 points, lines drawn inside a
+    shape that is 9-sliced and stretched (a 9-sliced frame stretches what it holds);
+  - no shape: text, a painting, pixel art, a part of a board object, the points of a frame being
+    edited, a group, a section, an instance, a frame;
+  - a shape that belongs to something else: to an instance, to a boolean group (at any depth).
+
 ## How it is built
 
 **The outline is data of ours on the frame.** `graybox.frameShape` in the frame's plugin data
-holds `{width, height, network}`: a vector network in the frame's own space and the size of the
+holds `{width, height, network, unclosed?}`: a vector network in the frame's own space and the size of the
 box it was drawn for. Drawn, it is scaled to the box the frame has now. A frame without the key is
 read and written exactly as before, so upstream and older Graybox builds open the file and see an
 ordinary frame (older builds draw the rectangle). `crates/doc/src/frame_shape.rs`.
@@ -76,7 +104,33 @@ helper brought back by an undo, or found in a file saved mid-edit, is removed th
 Why a helper and not a new kind of frame or a field on the node: a field changes the file format
 and every place upstream builds a node; the helper costs four one-line hooks.
 
-**Commands** (all undoable, all in the Actions palette):
+**Turn into frame changes the layer's kind in place** (`cmd/frame_shape/turn.rs`): the outline
+the shape draws (as when a shape is edited as a vector) is given to the same layer, now a frame
+that clips. The layers marked as clipped to it (`graybox.paint.clip`, G18.6 and G18.10) are moved
+into it and lose the mark.
+
+The frame keeps the shape's box: `FrameShape` is stored for that box, and the outline may take
+only a part of it (a star's). The helper of Edit shape is placed over the outline's bounds, not
+over the box. Only an outline that reaches out of its box makes the box its own bounds.
+
+A frame is drawn, clipped, clicked and exported by the non-zero rule, and a vector may be even-odd
+(the vector editor makes its holes that way). `cmd/frame_shape/rule.rs` turns round the loops that
+need it: a loop that lies in another runs the other way than the one right round it. It then
+compares the areas that the two rules fill (the non-zero one never fills less, so the same area is
+the same shape). When they differ (an outline that crosses itself) the outline is traced along
+what the even-odd rule fills. Loops are listed from the point where a vector's stroke starts, so
+dashes and width profiles start there too.
+
+A whole ellipse or ring is drawn as a line that ends where it began without being closed, and
+dashes and brushes treat that line's two ends as ends. Its frame's shape says so (`unclosed` in
+`FrameShape`, left out of the file when false), and the outline is drawn the same way. The first
+edit of a point closes it, as for an ellipse edited as a vector.
+
+A shape that is 9-sliced and stretched gets the outline it has at the size its 9-slice was set for,
+which is how it is drawn: its round corners keep their radius.
+
+**Commands** (all in the Actions palette; each is one undo step, but `frame.shape.edit`, which is none):
+- `frame.shape.from {ids?}` → `{ids}` (Turn into frame)
 - `frame.shape.edit {id?}` → `{id, helper}`
 - `frame.shape.set {id?, points: [[x, y, radius?], …]}` (3 to 1024 points, straight sides, in the
   frame's own units) → `{id, width, height}`
@@ -108,5 +162,17 @@ and every place upstream builds a node; the helper costs four one-line hooks.
 - **The inside of the outline** is filled by the winding rule (an outline that crosses itself
   fills both loops).
 - **.fig export** writes the frame as a rectangle (the format has no such frame).
+- **Turn into frame** (G19.2):
+  - A frame's stroke is drawn over what the frame holds. Lines drawn inside a shape with the pencil
+    were over its stroke; in the frame they go under it.
+  - Those lines showed as much as the shape did (faint on a faint fill, on its outside stroke too,
+    not at all where it had no fill). In the frame they show all over the inside of the outline,
+    and the frame's opacity, blend mode and effects apply to them as well.
+  - A polygon's or a star's corner radius becomes curves in the outline (more points than corners).
+    The points of an outline that crosses itself by the even-odd rule change (it is traced).
+  - Dashes shift on a hole that has to be turned round, unless they fit its sides, and along areas
+    that share a side. Those of an ellipse shift with the first edit of a point.
+  - The first edit of a point makes the frame's box the outline's bounds, as for any frame with a
+    shape of its own: in an auto layout a star's neighbours move then.
 - **A shaped frame turned in 3D** (G17) is warped as a picture like any tilted frame; not looked
   at closely.

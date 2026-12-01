@@ -10,7 +10,7 @@ use crate::{Document, NodeId, NodeKind, VectorNetwork};
 /// bottom side.
 fn triangle() -> FrameShape {
     let points = [Point::new(0.0, 0.0), Point::new(200.0, 0.0), Point::new(100.0, 100.0)];
-    FrameShape { width: 200.0, height: 100.0, network: VectorNetwork::from_points(&points, true) }
+    FrameShape { width: 200.0, height: 100.0, network: VectorNetwork::from_points(&points, true), unclosed: false }
 }
 
 /// A page with a 200 × 100 frame at (100, 100), clipping, holding a 200 × 100 rectangle that

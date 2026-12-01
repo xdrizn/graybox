@@ -14,6 +14,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use figcraft_geom::BezPath;
+use figcraft_geom::kurbo::PathEl;
 use serde::{Deserialize, Serialize};
 
 use crate::{Node, NodeKind, VectorNetwork};
@@ -30,6 +31,11 @@ pub struct FrameShape {
     pub width: f64,
     pub height: f64,
     pub network: VectorNetwork,
+    /// Each part ends on its start without being closed there, as an ellipse is drawn: its fill is
+    /// the same, and its dashes and brush have the two ends an ellipse's have (an ellipse turned
+    /// into a frame, G19.2). Gone with the first edit of a point.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unclosed: bool,
 }
 
 impl FrameShape {
@@ -51,7 +57,10 @@ impl FrameShape {
         if (sx - 1.0).abs() > 1e-12 || (sy - 1.0).abs() > 1e-12 {
             net.scale(sx, sy);
         }
-        let path = crate::geometry::drawn_network(&net, smoothing).fill_path();
+        let mut path = crate::geometry::drawn_network(&net, smoothing).fill_path();
+        if self.unclosed {
+            path = path.elements().iter().copied().filter(|e| *e != PathEl::ClosePath).collect();
+        }
         (!path.elements().is_empty()).then_some(path)
     }
 }

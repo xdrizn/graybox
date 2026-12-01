@@ -303,8 +303,10 @@ them out and cuts them by its outline.
   frame's outline point by point as a shape's; fill, stroke, effects, Clip content and clicks follow
   the outline in Graybox, Prototype, Play, PNG, SVG and PDF; Reset shape; the Corner style picker
   always shown, also at radius 0.
-- [ ] G19.2 Turn into frame: an ellipse, polygon, star, rectangle or drawn vector becomes a frame
-  with that outline, fill, stroke and effects, same place, same look (right click and a command).
+- [x] G19.2 Turn into frame: an ellipse, polygon, star, rectangle, drawn vector or boolean group
+  becomes a frame with that outline, fill, stroke and effects, same place, same look, that clips
+  what is put inside (right click and `frame.shape.from`). The lines and the painting clipped to
+  the shape go into the frame.
 - [ ] G19.3 The rest: Corner radius in the panel for a shaped frame, the vector pencil inside one
   (a painting inside one is cut by the outline already), instances with a shape of their own, the
   Unity mask.
