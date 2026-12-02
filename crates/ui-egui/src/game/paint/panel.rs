@@ -12,8 +12,6 @@ use serde_json::json;
 
 use super::{Kind, MAX_BRUSH, Mode, Tool, enter, leave, settle};
 use crate::FigApp;
-use crate::colorpicker::PickerTarget;
-use crate::game::pixel::colors::PAINT;
 use crate::icons::Icon;
 use crate::theme::Tokens;
 use crate::toolbar::{DIVIDER, DONE_W, GAP, PAD, TOOL_CELL, divider, done_button, pill, pretty_shortcut, tool_cell};
@@ -457,7 +455,7 @@ fn swatch(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens) {
     let [red, green, blue] = app.paint.color;
     ui.painter().rect_filled(at, CornerRadius::same(4), Color32::from_rgb(red, green, blue));
     ui.painter().rect_stroke(at, CornerRadius::same(4), Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
-    app.picker_control(PickerTarget::Pixel { which: PAINT }, &resp);
+    super::colour::control(app, &resp);
 }
 
 fn edit_pill(app: &mut FigApp, ui: &mut Ui, id: NodeId) -> Rect {

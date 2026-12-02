@@ -276,7 +276,7 @@ const MODELS: [&str; 7] = ["Hex", "RGB", "HSL", "HSB", "LCH", "OKLCH", "CSS"];
 
 /// The model dropdown with its fields and the alpha field. Returns a new colour and whether the
 /// edit is done (false while a field is being scrubbed).
-fn model_fields(ui: &mut Ui, c: Color) -> Option<(Color, bool)> {
+pub(crate) fn model_fields(ui: &mut Ui, c: Color) -> Option<(Color, bool)> {
     let model_id = Id::unique("cp_model");
     let model: usize = ui.data(|d| d.get_temp(model_id)).unwrap_or(0).min(MODELS.len() - 1);
     let mut out: Option<Color> = None;
@@ -473,7 +473,7 @@ fn hue_color(ctx: &egui::Context, h: f32) -> Color32 {
 
 /// Draw the saturation/value square and its knob, updating `hsb.s` and `hsb.b` on click or
 /// drag; returns `(changed, done)`.
-fn sv_square(ui: &mut Ui, rect: Rect, hsb: &mut Hsb) -> (bool, bool) {
+pub(crate) fn sv_square(ui: &mut Ui, rect: Rect, hsb: &mut Hsb) -> (bool, bool) {
     // White → hue horizontally, then transparent → black vertically.
     let mut m = Mesh::default();
     let hc = hue_color(ui.ctx(), hsb.h);
@@ -513,7 +513,7 @@ fn sv_square(ui: &mut Ui, rect: Rect, hsb: &mut Hsb) -> (bool, bool) {
 
 /// Draw the hue gradient and knob, updating `hsb.h` clamped below 360; returns
 /// `(changed, done)`.
-fn hue_slider(ui: &mut Ui, rect: Rect, hsb: &mut Hsb) -> (bool, bool) {
+pub(crate) fn hue_slider(ui: &mut Ui, rect: Rect, hsb: &mut Hsb) -> (bool, bool) {
     let n = 12;
     let mut m = Mesh::default();
     for i in 0..=n {

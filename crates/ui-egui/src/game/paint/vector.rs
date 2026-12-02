@@ -14,8 +14,6 @@ use serde_json::{Value, json};
 
 use super::{INK_DARK, INK_LIGHT};
 use crate::FigApp;
-use crate::colorpicker::PickerTarget;
-use crate::game::pixel::colors::PAINT;
 use crate::theme::Tokens;
 
 /// The widest line the chip sets (the command takes more).
@@ -180,7 +178,7 @@ pub(super) fn chip(app: &mut FigApp, ui: &mut Ui, switch: Rect) {
         }
     }
     ui.painter().rect_stroke(swatch, CornerRadius::same(4), Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
-    app.picker_control(PickerTarget::Pixel { which: PAINT }, &resp);
+    super::colour::control(app, &resp);
 
     // (a number the chip cannot show, set by a command, stays until the field is used)
     let shown = f64::from(app.paint.vector.size).round().clamp(1.0, f64::from(MAX_SIZE));

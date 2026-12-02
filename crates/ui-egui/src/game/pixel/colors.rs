@@ -409,6 +409,10 @@ fn variable_choices(doc: &Document) -> Vec<Choice> {
 /// The picker's extra rows for pixel colour `which`: the file's colour styles (by folder), its
 /// colour variables, the sprite's own colours, and for a swap its As a new variant.
 pub(crate) fn picker_rows(app: &mut FigApp, ui: &mut Ui, which: usize, t: &Tokens) {
+    // (the paint colour's picker can be pinned to the Design panel, G20.4)
+    if which == PAINT {
+        crate::game::paint::pin_offer(app, ui, t);
+    }
     let (styles, vars) = match app.session.doc() {
         Ok(doc) => (style_choices(doc), variable_choices(doc)),
         Err(_) => return,

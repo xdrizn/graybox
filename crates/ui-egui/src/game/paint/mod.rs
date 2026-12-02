@@ -23,6 +23,7 @@ use crate::FigApp;
 
 mod board;
 mod brushes;
+mod colour;
 mod draw;
 mod dress;
 mod float;
@@ -1299,7 +1300,25 @@ fn paint_waiting(app: &mut FigApp) {
     }
 }
 
-/// The top of the Design panel while painting (G20.3): the Layers of the open painting.
+/// The top of the Design panel while painting: the colour panel when pinned (G20.4) and the Layers
+/// of the open painting (G20.3).
 pub(crate) fn sidebar(app: &mut FigApp, ui: &mut egui::Ui, doc: &Document) -> bool {
-    stack::section(app, ui, doc)
+    // (G20.4: the colour panel, when pinned, comes first)
+    let colour = colour::section(app, ui);
+    if colour {
+        crate::widgets::separator(ui);
+    }
+    stack::section(app, ui, doc) || colour
+}
+
+/// In the paint colour's picker: "Pin to the sidebar", unless the colour panel is pinned already.
+pub(crate) fn pin_offer(app: &mut FigApp, ui: &mut egui::Ui, t: &crate::theme::Tokens) {
+    if !colour::pinned(app) {
+        colour::pin_button(app, ui, t);
+    }
+}
+
+/// The `paint.color.pin` request: the colour panel pinned to the Design panel or let go (G20.4).
+pub(crate) fn pin_request(app: &mut FigApp, data: &serde_json::Value) {
+    colour::request(app, data);
 }

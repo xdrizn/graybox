@@ -228,6 +228,8 @@ impl FigApp {
                 "paint.pen" => crate::game::paint::pen_request(self, &r.data),
                 // Graybox: how strokes are steadied: smoothing, the pulled string (G18.5).
                 "paint.steady" => crate::game::paint::steady_request(self, &r.data),
+                // Graybox: the colour panel pinned to the Design panel while painting (G20.4).
+                "paint.color.pin" => crate::game::paint::pin_request(self, &r.data),
                 // Graybox: a brush file imported, or an imported one removed (G18.3).
                 "paint.brush.import" | "paint.brush.remove" => crate::game::paint::library_request(self, &r.kind, &r.data),
                 "game.settings" => {

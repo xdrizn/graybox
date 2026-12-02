@@ -322,7 +322,7 @@ make either the painting or the triangle bigger, never both.
 - [x] G20.3 Layers while painting: a Layers section in the right sidebar in Paint mode for the
   paintings stacked in the same place (thumbnail, name, eye, new, delete, duplicate, rename, drag,
   opacity, blend mode, alpha lock, clip, merge down).
-- [ ] G20.4 The colour panel pinned in the right sidebar while painting, remembered.
+- [x] G20.4 The colour panel pinned in the right sidebar while painting, remembered.
 
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,

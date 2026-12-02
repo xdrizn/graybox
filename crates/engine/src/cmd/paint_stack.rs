@@ -48,7 +48,25 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             true,
             merge
         ),
+        // (G20.4: the colour panel pinned while painting)
+        spec!(
+            "paint.color.pin",
+            "Pin the colour panel",
+            "{on? (default: the other way round)}  docks the paint colour panel (the colour square, hue, fields, styles and recent colours) at the top of the Design panel while painting, or gives it back to the pill's colour button; kept with the person's settings → what was asked",
+            false,
+            pin
+        ),
     ]
+}
+
+/// `paint.color.pin`: the app pins or lets go of the colour panel (G20.4).
+fn pin(s: &mut Session, p: &Value) -> Result<Value> {
+    let asked = match p.get("on") {
+        None | Some(Value::Null) => json!({}),
+        Some(v) => json!({"on": crate::automation::params::bool_of(v).ok_or_else(|| bad("paint.color.pin", "`on` must be true or false"))?}),
+    };
+    s.request_ui("paint.color.pin", asked.clone());
+    Ok(asked)
 }
 
 /// Whether layer `n` is a painting of its own (an instance shows its main's).

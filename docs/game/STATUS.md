@@ -3,6 +3,27 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.4 (2026-12-02): the colour panel pinned while painting. The owner wanted the colour panel to
+  stay open beside the canvas while painting, as in Procreate and Photoshop, and remembered.
+  - **What he sees**: the paint colour's picker (the pill's colour button) has **Pin to the
+    sidebar**. Pinned, the picker closes and a **Colour** section sits at the top of the Design
+    panel, above Layers, whenever Paint (or the vector pencil) is on: the colour square, the hue,
+    the colour fields, the file's colour styles and variables, the painting's own colours and the
+    recent ones. Picking there paints with it at once. The pill's colour button then just shows the
+    Design panel. The X in the section's title unpins it (the button opens the floating picker
+    again). Pinned or not is kept with his settings, so it is still pinned after a restart.
+  - Code: `crates/ui-egui/src/game/paint/colour.rs` (new: the section, the pin button, the
+    pill's button), `paint.color.pin {on?}` in `crates/engine/src/cmd/paint_stack.rs`. Hooks in
+    `app/commands.rs` (the request) and `widgets/colorpicker.rs` (the square, the hue and the
+    fields shared). The pin button is offered from `game/pixel/colors.rs` `picker_rows`.
+  - Tests: 1 in `crates/engine/src/paint_stack_tests.rs` (the request, junk refused), 2 in
+    `crates/ui-egui/src/game/paint/colour_tests.rs` (pinned from the picker, the picker closed,
+    kept in the settings, a click in the square paints, the X unpins and the button opens the
+    picker again; shown only while painting; kept for the next start; the command toggles).
+  - Checked in the release app (scratch document, own APPDATA, off screen): the picker shows
+    "Pin to the sidebar"; a click closed it and put Colour at the top of the Design panel, above
+    Layers; a click in its square and its hue gave a dark teal, a line painted with it, and Recent
+    filled in; after a restart the panel was still pinned when Paint opened.
 - G20.3 (2026-12-02): layers while painting. The owner wanted a layers panel like Photoshop's while
   painting, for the paintings stacked on one shape, frame or part of the page.
   - **What he sees**: in Paint mode the Design panel starts with a **Layers** section: one row per
@@ -2055,6 +2076,16 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20.4 (2026-12-02), without the owner, Procreate's and Photoshop's way:
+  - **Pinned at the top of the Design panel, above Layers**, as Photoshop docks Color above
+    Layers; shown only while painting (Paint or the vector pencil), so the design panel is as it was
+    otherwise.
+  - **"Pin to the sidebar" lives in the picker itself** and the section's X unpins (one place to
+    pin, one to unpin). While pinned the pill's colour button shows the Design panel instead of a
+    second, floating picker.
+  - **The pin is a setting of the person, not of the file** (kept with the brushes' settings).
+  - **Only the paint colour is pinned** (one colour, as Procreate's); Pixel mode's two colours keep
+    their floating picker.
 - G20.3 (2026-12-02), without the owner, Photoshop's and Procreate's way:
   - **A stack is the paintings drawn in the same place**: next to each other in the layers, with
     the same box (on the same shape, frame or part of the page). A pencil line drawn inside between
@@ -2873,6 +2904,9 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G20.4 the colour panel pinned. `crates/ui-egui/src/app/commands.rs`: the `paint.color.pin` request
+  goes to `game::paint::pin_request`. `crates/ui-egui/src/widgets/colorpicker.rs`: `sv_square`,
+  `hue_slider` and `model_fields` made `pub(crate)` (used by `game/paint/colour.rs`).
 - G20.3 layers while painting. `crates/ui-egui/src/panels/right.rs` `design`: after the header,
   `game::paint::sidebar` (the Layers section in Paint mode), then a separator when it showed.
   `crates/ui-egui/src/game/pixel/panel.rs` is ours (`text_button` now names itself for screen readers).
@@ -3397,7 +3431,7 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - Dev machine (Arch): the web target comes from `pacman -S rust-wasm` (no rustup).
 
 ## Next
-- G20 (painting at any size, exports, layers and colour while painting): G20.1, G20.2 and G20.3 done; next G20.4 (the colour panel pinned).
+- G20 (painting at any size, exports, layers and colour while painting): G20 done (G20.1 to G20.4); G19.3 waits.
 - G19 (frames that can do what shapes do; spec
   [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1
   and G19.2 are done. Next G19.3: Corner radius in the panel for a shaped frame, the vector

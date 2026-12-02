@@ -36,6 +36,10 @@ mod stack;
 #[path = "vector_tests.rs"]
 mod vector;
 
+// (G20.4: the colour panel pinned while painting)
+#[path = "colour_tests.rs"]
+mod colour;
+
 /// What the stand-in renderer was asked, for the tests to look at and steer.
 #[derive(Default)]
 pub(crate) struct State {

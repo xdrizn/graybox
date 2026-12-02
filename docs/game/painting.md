@@ -125,6 +125,10 @@ opens it. Click a row to paint on it, double-click its name to rename it, drag r
 Under the rows: the open painting's Opacity and Blend mode, **Duplicate**, **Merge down** (into the
 one below, as it shows) and **Delete**.
 
+**The colour panel, pinned.** In the colour picker (the colour button in the Paint bar), **Pin to
+the sidebar** keeps the colour square, the hue, the fields, the styles and the recent colours at the
+top of the Design panel while painting. Its X unpins it. It stays pinned the next time the app opens.
+
 **Moving a painted shape.** The painting goes with its shape when the shape is moved, turned, put in
 a frame or grouped. A click on the painted shape picks the *painting* (it is the layer on top), and
 dragging it then moves the paint inside the shape. To move the two together, select the shape in

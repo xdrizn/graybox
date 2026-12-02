@@ -105,3 +105,12 @@ fn merge_down_is_refused_with_nothing_below_or_a_hidden_layer() {
     assert!(refused(&mut s, "paint.merge", json!({"id": q})).contains("hidden"));
     assert!(s.execute("paint.above", &json!({"id": 99_999})).is_err());
 }
+
+#[test]
+fn pinning_the_colour_panel_asks_the_app_and_junk_is_refused() {
+    let mut s = Session::new();
+    assert_eq!(ex(&mut s, "paint.color.pin", json!({"on": true})), json!({"on": true}));
+    assert_eq!(s.ui_requests.iter().rfind(|r| r.kind == "paint.color.pin").map(|r| r.data.clone()), Some(json!({"on": true})));
+    assert_eq!(ex(&mut s, "paint.color.pin", json!({})), json!({}), "no `on`: the other way round");
+    assert!(refused(&mut s, "paint.color.pin", json!({"on": "sideways"})).contains("true or false"));
+}
