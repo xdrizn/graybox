@@ -828,8 +828,10 @@ pub(crate) fn draw_layer(ctx: &Ctx, pix: &mut Pixmap, n: &Node, parent_xf: Affin
     if n.effects.iter().any(|e| e.visible && matches!(e.kind, EffectKind::DropShadow(_))) {
         // Kept apart, the backdrop isn't in the layer yet: the shadows are cast from the content
         // with the layer effects it will get (a copy only when it gets some).
-        let layer_fx =
-            n.effects.iter().any(|e| e.visible && matches!(e.kind, EffectKind::LayerBlur(_) | EffectKind::Noise(_) | EffectKind::Texture(_)));
+        let layer_fx = n
+            .effects
+            .iter()
+            .any(|e| e.visible && matches!(e.kind, EffectKind::LayerBlur(_) | EffectKind::Noise(_) | EffectKind::Texture(_) | EffectKind::Paper(_)));
         let content = (casts && layer_fx).then(|| {
             let mut c = layer.clone();
             layer_effects(ctx, &mut c, n, id, lxf);
@@ -881,6 +883,8 @@ fn layer_effects(ctx: &Ctx, layer: &mut Pixmap, n: &Node, id: NodeId, lxf: Affin
             EffectKind::LayerBlur(b) => blur::apply(layer, b, (n.width, n.height), lxf, ctx.scale),
             EffectKind::Noise(nz) => grain::noise(layer, nz, lxf, id.0 as u32),
             EffectKind::Texture(t) => grain::texture(layer, t, lxf, ctx.scale, id.0 as u32),
+            // Graybox: the Paper effect (G22).
+            EffectKind::Paper(p) => crate::paper::paper(layer, p, lxf),
             _ => {}
         }
     }

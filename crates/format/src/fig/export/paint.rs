@@ -173,7 +173,11 @@ impl<'d> Exporter<'d> {
         if effects.iter().any(|x| matches!(x.kind, EffectKind::Crt(_))) {
             self.warn("CRT effects were left out");
         }
-        effects.iter().cloned().enumerate().filter(|(_, x)| !matches!(x.kind, EffectKind::Crt(_))).collect()
+        // Graybox (G22): nor Paper.
+        if effects.iter().any(|x| matches!(x.kind, EffectKind::Paper(_))) {
+            self.warn("paper effects were left out");
+        }
+        effects.iter().cloned().enumerate().filter(|(_, x)| !matches!(x.kind, EffectKind::Crt(_) | EffectKind::Paper(_))).collect()
     }
 
     /// Effect `index` of a layer, with the variables `bound` to its fields.
@@ -247,6 +251,11 @@ impl<'d> Exporter<'d> {
             // Graybox: Figma has no CRT; the layer and style writers leave it out (see `figma_effects`).
             EffectKind::Crt(_) => {
                 self.warn("CRT effects were left out");
+                f = vec![("visible", b(false)), ("type", e("FOREGROUND_BLUR")), ("radius", fl(0.0))];
+            }
+            // Graybox (G22): Figma has no Paper either.
+            EffectKind::Paper(_) => {
+                self.warn("paper effects were left out");
                 f = vec![("visible", b(false)), ("type", e("FOREGROUND_BLUR")), ("radius", fl(0.0))];
             }
         }

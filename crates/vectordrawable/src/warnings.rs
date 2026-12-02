@@ -12,6 +12,8 @@ pub(crate) enum Warn {
     Glass,
     /// Graybox.
     Crt,
+    /// Graybox (G22).
+    Paper,
     Blend,
     ImageFill,
     PatternFill,
@@ -41,6 +43,7 @@ impl Warn {
             Warn::Texture => "texture effects were left out",
             Warn::Glass => "glass effects were left out",
             Warn::Crt => "CRT effects were left out",
+            Warn::Paper => "paper effects were left out",
             Warn::Blend => "blend modes were drawn as normal",
             Warn::ImageFill => "image fills were left out",
             Warn::PatternFill => "pattern fills were left out",

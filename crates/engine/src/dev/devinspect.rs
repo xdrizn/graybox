@@ -492,6 +492,19 @@ pub fn properties_with(doc: &Document, id: NodeId, fmt: ColorFormat) -> Vec<Sect
                     pct(c.glow)
                 ),
             ),
+            // Graybox (G22).
+            EffectKind::Paper(p) => prop(
+                "Paper",
+                format!(
+                    "scale {} contrast {}% opacity {}–{}% colour {}% seed {}",
+                    num(p.scale),
+                    pct(p.contrast),
+                    pct(p.opacity_min),
+                    pct(p.opacity_max),
+                    pct(p.color_variation),
+                    p.seed
+                ),
+            ),
         })
         .collect();
     if !effects.is_empty() {

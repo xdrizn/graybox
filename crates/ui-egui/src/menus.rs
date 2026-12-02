@@ -545,6 +545,13 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                 {
                     entries.insert(at + 1, (&*join, "vector.join"));
                 }
+                // Graybox: a layer's effects applied, as a painting or a vector (G22).
+                if crate::game::flatten_ui::offered(app)
+                    && let Some(at) = entries.iter().position(|e| e.1 == "vector.outlineStroke")
+                {
+                    entries.insert(at + 1, crate::game::flatten_ui::TO_VECTOR);
+                    entries.insert(at + 1, crate::game::flatten_ui::TO_PAINTING);
+                }
                 // Graybox: a shape can be turned into a frame that has its outline (G19.2).
                 if crate::game::corner_style_ui::turns(app)
                     && let Some(at) = entries.iter().position(|e| e.1 == "object.frameSelection")

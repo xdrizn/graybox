@@ -22,6 +22,11 @@ pub mod images;
 mod layer_budget;
 pub mod lod;
 mod nine_slice;
+// Graybox: organic Texture and the Paper effect (G22).
+pub mod organic;
+pub mod paper;
+// Graybox: a layer's pixels traced into outlines (Flatten effects to vector, G22).
+pub mod trace;
 // Graybox: tilted layers (3D rotation, G17).
 mod tilt;
 // Graybox: pixel layers drawn sharp (G16).
@@ -577,8 +582,13 @@ mod lod_tests;
 mod magnified_image_tests;
 #[cfg(test)]
 mod mask_bounds_tests;
+// Graybox: the organic Texture (G22).
+#[cfg(test)]
+mod organic_tests;
 #[cfg(test)]
 mod paint_behaviour_tests;
+#[cfg(test)]
+mod paper_tests;
 #[cfg(test)]
 mod progressive_tests;
 #[cfg(test)]

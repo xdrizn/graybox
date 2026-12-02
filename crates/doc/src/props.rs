@@ -661,7 +661,8 @@ pub struct Texture {
 
 impl Default for Texture {
     fn default() -> Self {
-        Self { size: 0.5, size_y: None, radius: 4.0, clip_to_shape: false }
+        // Graybox (G22): size 4 as the reference tool's new texture (was 0.5, a speck).
+        Self { size: 4.0, size_y: None, radius: 4.0, clip_to_shape: false }
     }
 }
 
@@ -879,6 +880,8 @@ pub enum EffectKind {
     Glass(Glass),
     /// Graybox: the backdrop as an old tube screen.
     Crt(crate::Crt),
+    /// Graybox: lighter, darker and thinner patches, like aged paper (G22).
+    Paper(crate::Paper),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -895,7 +898,7 @@ fn yes() -> bool {
 
 impl Effect {
     /// Effect types in the order the Design panel lists them: (label, type name).
-    pub const TYPES: [(&str, &str); 8] = [
+    pub const TYPES: [(&str, &str); 9] = [
         ("Drop shadow", "dropShadow"),
         ("Inner shadow", "innerShadow"),
         ("Layer blur", "layerBlur"),
@@ -904,6 +907,8 @@ impl Effect {
         ("Texture", "texture"),
         ("Glass", "glass"),
         ("CRT", "crt"),
+        // Graybox: the Paper effect (G22).
+        ("Paper", "paper"),
     ];
 
     fn of(kind: EffectKind) -> Self {
@@ -933,6 +938,10 @@ impl Effect {
     pub fn crt() -> Self {
         Self::of(EffectKind::Crt(crate::Crt::default()))
     }
+    /// Graybox: the Paper effect (G22).
+    pub fn paper() -> Self {
+        Self::of(EffectKind::Paper(crate::Paper::default()))
+    }
 
     /// A new effect of a type named like `dropShadow`, `drop shadow` or `DROP_SHADOW` (`blur` is
     /// a layer blur), with its defaults.
@@ -946,6 +955,7 @@ impl Effect {
             "texture" => Self::texture(),
             "glass" => Self::glass(),
             "crt" => Self::crt(),
+            "paper" => Self::paper(),
             _ => return None,
         })
     }
@@ -960,6 +970,7 @@ impl Effect {
             EffectKind::Texture(_) => "Texture",
             EffectKind::Glass(_) => "Glass",
             EffectKind::Crt(_) => "CRT",
+            EffectKind::Paper(_) => "Paper",
         }
     }
     /// How far outside the node's bounds this effect can paint (a shadow's spread at a sharp

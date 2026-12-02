@@ -447,6 +447,10 @@ fn every_command_survives_junk_params() {
         // Graybox: a painting's resolution (paint.resolution, paint.inside {density}) as junk.
         json!({"id": 2, "density": 1e308, "select": "x"}),
         json!({"id": u64::MAX, "density": [8]}),
+        // Graybox: Flatten effects (effect.flatten*) as junk; `flatten_effects_tests` sends junk to a textured layer too.
+        json!({"ids": [2, u64::MAX], "to": [1], "quality": 1e308}),
+        json!({"ids": [2], "to": "VECTOR", "quality": -0.0}),
+        json!({"ids": "x", "to": "\u{0}", "quality": "NaN"}),
         // Graybox: a frame's own shape (frame.shape.*) as junk; `frame_shape_tests` sends junk to a real frame too.
         json!({"id": 2, "points": [[0, 0], [1e308, "x"], [5, 5, -1e308], [], "x", [1, 1, "NaN"]]}),
         json!({"id": 1, "points": [[0, 0, 1e308], [0, 0], [0, 0]], "ids": [1, 2, u64::MAX]}),

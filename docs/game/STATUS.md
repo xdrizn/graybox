@@ -212,6 +212,85 @@
     unchanged (the file is in the desktop app only).
   - Tests: `window_state::tests` (first launch, each mode back, a second monitor, a monitor gone,
     positions off screen, a too-large window, the file and junk in it).
+
+- G22.4 (2026-12-02): Texture, Paper and Flatten effects checked in the release app (a scratch
+  document, its own settings folder) and in every output.
+  - **Same look** on the canvas at 100% and 800%, in Present, in game Play (the UI over the
+    scene), in a PNG export at 4×, in SVG and PDF (the layers with Texture or Paper embedded as
+    pictures, the rest vectors) and in Unity sprites. The right click and the Design panel flatten
+    to a vector (the torn outline as paths, the same at 800%) and to a painting (the same look,
+    1600 × 600 pixels for a 400 × 150 layer at 4×).
+  - **Speed** (release build): a 4000 × 3000 layer takes about 0.85 s with Texture and the same
+    with Paper, once; the canvas draws only what is on screen and keeps it. Tests guard it
+    (`a_large_layer_is_quick` in `organic_tests` and `paper_tests`: 2 s in release).
+  - **Fixed while checking**: the Flatten effects button's arrow showed as an empty box (the UI
+    font has no arrow glyph) and the Quality field's label was cut ("Qual…"): now the label stays
+    "Flatten effects…" and Quality takes the whole row.
+  - **Known gap, not G22's to fix here: Unity sprites are cut at the layer's own box.** The export
+    draws each sprite over the layer's box (`unity_export.rs`, `world_bounds`), so whatever paints
+    past it is cut: a Texture's torn edge past the box comes out straight, a line is a sprite one
+    pixel tall, and (as before G22) drop shadows and outside strokes are cut too. The fix needs the
+    layout and the Live Link package (an image larger than its rect): a follow-up for the
+    `unity-livelink` agent.
+  - Browser build: `cargo xtask wasm` builds and lints it with Texture, Paper and Flatten in
+    (rows run in order there, not in parallel); not opened in a browser.
+- G22.3 (2026-12-02): **Flatten effects**: a layer's effects applied, the result a layer of its
+  own in the same place, one undo step.
+  - **What he sees**: right click on a layer with effects: **Flatten effects** (a painting at 4×)
+    and **Flatten effects to vector**, under Outline stroke. In the Design panel, under the
+    Effects list: **Flatten effects…** opens Painting / Picture / Vector, the quality (1×, 2×,
+    4×, 8× or a typed number, pixels a unit) and **Flatten**; a line under it says what happens
+    or why it can't (in red).
+  - **Painting**: a paint layer drawn with every effect (texture, Paper, shadows…), brushes go on
+    over it. **Picture**: a rectangle with the look as its image fill. **Vector**: the outline
+    torn by the Texture, traced into smooth editable paths and filled with the layer's own
+    paints (a stroke becomes a second vector); the other effects stay on.
+  - It keeps the layer's name, place among the layers, rotation, opacity, blend mode,
+    constraints, prototype links and export settings.
+  - Commands: `effect.flatten {ids?, to? painting|picture|vector, quality?}` and
+    `effect.flattenToVector {ids?, quality?}` (our `crates/engine/src/cmd/flatten_effects.rs`);
+    the outline tracing is our `crates/render/src/trace.rs`; the panel and menu are our
+    `crates/ui-egui/src/game/flatten_ui.rs`.
+  - **Tests**: `crates/engine/src/flatten_effects_tests.rs` (10: the same look as a painting, a
+    picture and a vector; fill and stroke; a line; a turned layer; a large layer; refusals that
+    change nothing; junk), `trace.rs`'s own (2), `crates/ui-egui/src/game/flatten_ui_tests.rs`
+    (the right click and the panel).
+- G22.2 (2026-12-02): **Paper**, a new effect for an aged paper or painted surface.
+  - **What he sees**: "Paper" in the effect type list (after CRT). It covers the layer with soft
+    organic patches: some lighter, some darker, some thinner (more see-through), with fine
+    mottling inside them. Its fields, two a row: **Scale** (how large the patches are, 48 by
+    default), **Contrast** (how much lighter and darker, 30%), **Opacity … to …** (the thinnest
+    and fullest patches, 55% to 100%), **Colour** (how far the patches' colour wanders from the
+    layer's own, 0%) and **Seed** (another seed draws other patches). It works on fills, strokes
+    and lines, and with Texture (in list order: Texture after Paper tears the patched layer).
+  - **How**: smooth noise in the layer's own coordinates (the same as Texture's, our
+    `crates/render/src/organic.rs`), lightly warped so patches wander like stains; drawn on the
+    layer's own pixels only (nothing past its edge), so it is the same at every zoom and scale.
+    Code: `crates/doc/src/paper.rs` (the settings), `crates/render/src/paper.rs` (drawing),
+    `crates/ui-egui/src/game/paper_ui.rs` (the fields).
+  - **Exports**: PNG and Unity sprites draw it (Unity cuts it at the layer's box: see G22.4); SVG and PDF embed the layer as a picture (as they
+    do for Texture); the Figma file export and Android vector drawables leave it out with a
+    warning (they have no such effect).
+  - **Tests**: `crates/doc/src/paper_tests.rs` (3), `crates/render/src/paper_tests.rs` (9: the
+    range, nothing past the layer, the same at every scale, seed, colour, with Texture, hostile
+    values), `crates/ui-egui/src/game/paper_ui_tests.rs` (the fields edit the effect).
+- G22.1 (2026-12-02): Texture rebuilt. The owner called the old one a hack: it made squares
+  instead of organic shapes (one edge organic, the other blocky).
+  - **What he sees**: the Texture effect (Size, Radius, Clip to shape, as before) tears the
+    layer's edges like torn paper or dry ink, with specks past them, smooth at 100% and at 800%
+    and in a 4× export. It works on fills, strokes and lines (a line comes out wobbly and broken in
+    places). A new Texture starts at Size 4, Radius 4 (the reference tool's).
+  - **How**: smooth gradient noise in the layer's own coordinates, four octaves (the size, then
+    half, a quarter, an eighth), moves each pixel's colour by up to the radius, read between
+    pixels. Upstream moved square cells of pixels by whole pixels: zoomed in, each cell was a
+    block. Code: our `crates/render/src/organic.rs`; `grain::texture` calls it.
+  - **Old files** keep their Size and Radius and draw with the new texture: a small size (0.5,
+    the old default) is a fine organic spray where it was a scatter of pixels.
+  - **Speed**: tiles whose pixels within the radius are all the same are skipped, and bands run in
+    parallel on the desktop (a 4000 × 3000 layer is a test with a time limit).
+  - **Tests**: 5 in `crates/render/src/organic_tests.rs` (the edge a curve at 800% for sizes 0.5
+    to 8, which fails on upstream's squares; the same edge at 1× and 8×; a line textured; clipped
+    stays inside; a large layer quick); upstream's `grain_tests` pass unchanged.
 - G19.2 (2026-12-01): Turn into frame (the owner's P3).
   - **What he does**: right click on a rectangle, an ellipse, a polygon, a star, a closed vector
     or a boolean group, **Turn into frame** (under Frame selection). The layer looks as it did, in
@@ -2257,6 +2336,37 @@
     search works whichever language the interface is in.
   - **The browser keeps one-colour emoji** (no system colour font there, and shipping one is not
     allowed); the picker offers only emoji the app's own font can draw.
+
+- G22 (2026-12-02), taken without the owner (he is away), Figma-like where there was a choice:
+  - **Texture keeps its fields** (Size, Radius, Clip to shape) and the file format: only how it
+    is drawn changed, so old files open and draw the new, organic texture with their own values.
+  - **Size is the size of the edge's largest bumps** (one lattice cell of the noise), the radius
+    the furthest a pixel moves. A new Texture is Size 4, Radius 4, as the reference tool's new
+    Texture (seen in the owner's scratch file); ours was 0.5, a speck.
+  - **The texture moves pixels, it doesn't erase them**: the inside of a flat fill stays flat, as
+    in the reference tool; Clip to shape keeps it within the layer's own pixels.
+  - **The reference tool was looked at only briefly**: the browser pane was hidden, so its canvas
+    stopped redrawing after the first look (a rectangle with the default Texture at 174%: torn,
+    organic edges with specks, no squares). The rest follows its public help.
+  - **Paper is its own effect, not a Texture option**: Texture moves edges, Paper changes the
+    inside; apart, they combine in either order like the other effects. The reference tool has
+    no such effect, so its fields are ours, named plainly.
+  - **Paper's pattern comes from its Seed only**, not from the layer: the same seed draws the same
+    patches on every layer (an instance matches its main); change the Seed for other patches.
+  - **Paper never paints past the layer's own pixels** and never makes them more opaque than they
+    were: lighter goes towards white, darker towards black, thinner towards transparent.
+  - **Flatten effects makes a painting by default**, at 4 pixels a unit (sharp at 400%), so
+    brushes can go on over it; Picture (an image fill) and Vector are the other choices. The
+    reference tool has no such command (its Flatten joins vectors), so it is our own.
+  - **Flatten to vector takes only the Texture into the outline**; shadows, blurs, noise and Paper
+    stay on the new vector as effects (the look is kept, and they stay editable). A fill and a
+    stroke become two vectors ("Fill", "Stroke") in a group named like the layer; a line is one.
+    Layers that hold others (frames, groups), paintings and pixel art go to a painting or picture
+    instead: one outline can't keep their colours.
+  - **Backdrop effects (background blur, glass, CRT) stay as effects** on a painting or picture:
+    they read what is under the layer, which changes. Hidden effects are left out.
+  - **A layer too large for the quality lowers it to fit** (a painting is at most 4096 pixels a
+    side, a picture 8192); the command answers the quality it used.
 - G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
   style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
   going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
@@ -3086,6 +3196,45 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   `emoji_catalog.rs`, `emoji_picker.rs`, and our `tree_list.rs`, `page_list.rs`, `docs/`):
   - `crates/ui-egui/locales/en.toml` and `pt-BR.toml`: the picker's group names and search
     strings, in the nested pages block beside the G13.6 picker strings.
+
+- G22.3 Flatten effects (the command, tracing, panel and menu are ours:
+  `crates/engine/src/cmd/flatten_effects.rs`, `crates/render/src/trace.rs`,
+  `crates/ui-egui/src/game/flatten_ui.rs`, each with tests):
+  - `crates/engine/src/cmd.rs`: `pub mod flatten_effects;` and `list.extend(flatten_effects::specs());`.
+  - `crates/engine/src/lib.rs`: `mod flatten_effects_tests;`.
+  - `crates/engine/src/tests.rs` `every_command_survives_junk_params`: three junk rows.
+  - `crates/render/src/lib.rs`: `pub mod trace;`.
+  - `crates/ui-egui/src/panels/right/effects.rs` `effects`: last line calls
+    `game::flatten_ui::panel`.
+  - `crates/ui-egui/src/menus.rs`, the canvas context menu (6 lines, before our Turn into frame
+    hook): the two Flatten effects items after Outline stroke when `game::flatten_ui::offered`.
+- G22.2 Paper (the settings, drawing and fields are ours: `crates/doc/src/paper.rs`,
+  `crates/render/src/paper.rs`, `crates/ui-egui/src/game/paper_ui.rs`, each with tests):
+  - `crates/doc/src/lib.rs`: `pub mod paper; pub use paper::Paper;` and `mod paper_tests;`.
+  - `crates/doc/src/props.rs`: `EffectKind::Paper`, a ninth `Effect::TYPES` row ("Paper",
+    "paper"), `Effect::paper()`, its `of_type` and `label` arms.
+  - `crates/doc/src/colors.rs` `for_each_color_mut`: Paper in the no-colour arm (fmt split the arm
+    over lines).
+  - `crates/render/src/lib.rs`: `pub mod paper;` and `mod paper_tests;`.
+  - `crates/render/src/draw.rs` `layer_effects`: the Paper arm; `draw_layer`: Paper counts as a
+    layer effect for drop shadows (fmt rewrapped that line).
+  - `crates/svg/src/lib.rs` `raster_whole` and `crates/pdf/src/draw.rs` (the raster condition):
+    Paper drawn by the renderer, like Texture.
+  - `crates/format/src/fig/export/paint.rs` `figma_effects` and `effect`: Paper left out with a
+    warning, like CRT. `crates/vectordrawable/src/warnings.rs` and `walk.rs`: `Warn::Paper`.
+  - `crates/engine/src/cmd/arrange.rs` (scaling: Paper's Scale scales),
+    `crates/engine/src/dev/devinspect.rs` (a Paper row), `crates/engine/src/effects_tests.rs`
+    (`effect_add_takes_every_type` lists Paper and counts `Effect::TYPES`).
+  - `crates/ui-egui/src/panels/right/effects.rs` `effect_settings`: the Paper arm calls
+    `game::paper_ui::fields`. `crates/ui-egui/src/game/mod.rs` (ours): the modules.
+- G22.1 Texture rebuilt (`crates/render/src/organic.rs` and `organic_tests.rs` are ours):
+  - `crates/render/src/grain.rs` `texture`: rewritten as the owner asked; it calls
+    `crate::organic::texture` (upstream's square-cell scatter is gone), and the module's first
+    doc line says so.
+  - `crates/render/src/lib.rs`: `pub mod organic;` and `mod organic_tests;`.
+  - `crates/doc/src/props.rs` `Texture::default`: size 4 (was 0.5).
+  - `crates/engine/src/effects_tests.rs` `scaling_scales_grain_and_glass`: a new texture's size
+    doubled is 8 (was 1).
 - G19.2 Turn into frame. The command is ours (`crates/engine/src/cmd/frame_shape/turn.rs` and
   `rule.rs`, modules of `cmd/frame_shape.rs`, registered in its `specs()`: no new line in
   `cmd.rs`).

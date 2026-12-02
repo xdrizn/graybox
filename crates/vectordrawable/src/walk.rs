@@ -173,6 +173,8 @@ impl<'a> Walker<'a> {
                 EffectKind::Texture(_) => Warn::Texture,
                 EffectKind::Glass(_) => Warn::Glass,
                 EffectKind::Crt(_) => Warn::Crt,
+                // Graybox (G22).
+                EffectKind::Paper(_) => Warn::Paper,
             };
             self.note(w, n);
         }

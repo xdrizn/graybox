@@ -96,6 +96,8 @@ pub(super) fn effects(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
             }
         }
     }
+    // Graybox: Flatten effects under the list (G22).
+    crate::game::flatten_ui::panel(app, ui, &ids);
 }
 
 /// Salt of the flags that keep effect rows' settings open.
@@ -385,6 +387,10 @@ fn effect_settings(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], i: usize, e: &
             for fld in after {
                 one(app, ui, fld);
             }
+        }
+        // Graybox: the Paper effect (G22).
+        EffectKind::Paper(p) => {
+            crate::game::paper_ui::fields(app, ui, i, p, &|app, ed, f| edit(app, ed, &|v| tweaked(e, |k| *k = EffectKind::Paper(f(v)))))
         }
     }
 }

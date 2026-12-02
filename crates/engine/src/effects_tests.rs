@@ -22,12 +22,12 @@ fn effect_add_takes_every_type() {
     s.execute("effect.add", &json!({"ids": [r], "type": "GLASS"})).unwrap();
     let n = s.doc().unwrap().node(r).unwrap();
     let labels: Vec<&str> = n.effects.iter().map(Effect::label).collect();
-    assert_eq!(labels, vec!["Drop shadow", "Inner shadow", "Layer blur", "Background blur", "Noise", "Texture", "Glass", "CRT", "Glass"]);
+    assert_eq!(labels, vec!["Drop shadow", "Inner shadow", "Layer blur", "Background blur", "Noise", "Texture", "Glass", "CRT", "Paper", "Glass"]);
     let err = s.execute("effect.add", &json!({"ids": [r], "type": "sparkle"})).unwrap_err();
     assert!(err.to_string().contains("sparkle"), "{err}");
     // Undo removes one at a time.
     s.undo().unwrap();
-    assert_eq!(s.doc().unwrap().node(r).unwrap().effects.len(), 8);
+    assert_eq!(s.doc().unwrap().node(r).unwrap().effects.len(), Effect::TYPES.len());
 }
 
 #[test]
@@ -90,7 +90,8 @@ fn scaling_scales_grain_and_glass() {
     let EffectKind::Texture(t) = &n.effects[1].kind else { panic!() };
     let EffectKind::Glass(g) = &n.effects[2].kind else { panic!() };
     let d = Glass::default();
-    assert_eq!((nz.size, t.size, t.radius, g.depth, g.frost), (1.0, 1.0, 8.0, d.depth * 2.0, d.frost * 2.0));
+    // Graybox (G22): a new texture is size 4.
+    assert_eq!((nz.size, t.size, t.radius, g.depth, g.frost), (1.0, 8.0, 8.0, d.depth * 2.0, d.frost * 2.0));
     // Unitless values stay.
     assert_eq!((g.refraction, nz.density), (d.refraction, 0.5));
 }

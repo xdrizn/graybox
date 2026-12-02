@@ -21,6 +21,8 @@ pub mod lists;
 pub mod page;
 // Graybox: a frame with an outline of its own (G19), the `frame.shape.*` commands.
 pub mod frame_shape;
+// Graybox: Flatten effects (G22), `effect.flatten` and `effect.flattenToVector`.
+pub mod flatten_effects;
 // Graybox: nested pages (G9), the `page.nest|unnest|collapse|reveal|tree` commands.
 pub mod page_tree;
 // Graybox: painting (G18), the `paint.*` commands of paint layers.
@@ -126,6 +128,8 @@ fn registry() -> &'static Registry {
         list.extend(tilt::specs());
         // Graybox: a frame with an outline of its own (G19).
         list.extend(frame_shape::specs());
+        // Graybox: Flatten effects (G22).
+        list.extend(flatten_effects::specs());
         list.extend(game_share::specs());
         list.extend(audio::specs());
         list.extend(comment::specs());

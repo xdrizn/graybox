@@ -36,7 +36,8 @@ fn of_type_and_label() {
         assert!(matches!(e.kind, EffectKind::Crt(_)));
         assert_eq!(e.label(), "CRT");
     }
-    assert_eq!(Effect::TYPES.last(), Some(&("CRT", "crt")));
+    // After upstream's (G22's Paper comes after it).
+    assert_eq!(Effect::TYPES.iter().position(|t| *t == ("CRT", "crt")), Some(7));
     assert_eq!(Effect::crt(), Effect::of_type("crt").unwrap());
 }
 
