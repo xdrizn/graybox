@@ -568,6 +568,8 @@ fn empty_layers(doc: &Document, ids: &[NodeId]) -> Vec<NodeId> {
 pub fn end(s: &mut Session) -> Result<()> {
     // Graybox: the helper a frame's shape was edited through goes with the editor (G19).
     crate::cmd::frame_shape::ended(s);
+    // Graybox: nothing edited, the layers stay what they were (a line stays a line, G21).
+    crate::vector_untouched::restore(s);
     let empty = {
         let ds = s.ds()?;
         ds.vector_edit.as_ref().map(|ve| empty_layers(&ds.doc, &ve.parts().iter().map(|p| p.id).collect::<Vec<_>>())).unwrap_or_default()
@@ -617,10 +619,17 @@ pub fn escape(s: &mut Session) -> Result<()> {
     let ve = editing(s)?;
     if ve.anchor.is_some() {
         s.tool.overlay.rubber = None;
+        // Graybox: a path of one point (a single click) is dropped, as in Figma (G21).
+        crate::vector_untouched::drop_lone_point(s);
         return set_state(s, |ve| {
             ve.anchor = None;
             ve.pen_out = None;
         });
+    }
+    // Graybox: with another tool in hand (the pen after its path ended), Escape takes the Move
+    // tool first and the next one leaves, as in Figma (G21).
+    if ve.tool != VTool::Move {
+        return set_tool(s, VTool::Move);
     }
     end(s)
 }

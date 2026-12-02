@@ -535,18 +535,13 @@ impl Session {
             return self.scale_drag(ev, r, q, guides);
         }
         if is_line {
-            // Line end handles: move the end point freely (length + angle).
-            let (a, b) = match r.handle {
-                Handle::Corner(0) => (p, frame * Point::new(w0, 0.0)),
-                _ => (frame * Point::new(0.0, 0.0), p),
-            };
+            // Line end handles: move the end point freely (length + angle). Graybox: Shift keeps
+            // the line's angle and Alt moves both ends about the centre, as in Figma (G21).
+            let first = r.handle == Handle::Corner(0);
+            let (a, b) = crate::line_ends::dragged(frame, w0, first, p, ev.shift, ev.alt);
             let id = ids.first().copied().unwrap_or(NodeId(0));
             self.preview(|doc, _| {
-                let mut v = b - a;
-                if ev.shift {
-                    let ang = (v.atan2() / (std::f64::consts::PI / 4.0)).round() * std::f64::consts::PI / 4.0;
-                    v = Vec2::from_angle(ang) * v.hypot();
-                }
+                let v = b - a;
                 let len = v.hypot();
                 let world = Affine::translate(a.to_vec2()) * Affine::rotate(v.atan2());
                 doc.set_world_transform(id, world)?;

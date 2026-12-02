@@ -39,10 +39,11 @@ fn ring() -> VectorNetwork {
 
 /// A selected vector layer holding `network`.
 fn vector_layer(s: &mut Session, network: VectorNetwork) -> NodeId {
-    let id = s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 100, "height": 100})).unwrap()["id"].as_u64().unwrap();
+    // Graybox: a vector made directly, since opening a rectangle for editing and leaving with
+    // nothing edited keeps it a rectangle now, as in Figma (G21).
+    let square = json!({"points": [[0, 0], [100, 0], [100, 100], [0, 100]], "closed": true});
+    let id = s.execute("vector.create", &square).unwrap()["id"].as_u64().unwrap();
     let id = NodeId(id);
-    ex(s, "vector.edit.begin", json!({"id": id}));
-    ex(s, "vector.edit.end", json!({}));
     {
         let doc = s.doc_mut().unwrap();
         match &mut doc.get_mut(id).unwrap().kind {

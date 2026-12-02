@@ -334,7 +334,8 @@ fn selection_overlay(
         let is_line = sel.len() == 1 && matches!(sel.first().and_then(|i| doc.node(*i)).map(|n| &n.kind), Some(NodeKind::Line));
         // A selected connector's handles are its two ends (drag one onto another object).
         let connector = figcraft_engine::board::selected_connector_ends(doc, sel).map(|(_, ends)| ends);
-        let mut label = if is_line { fmt(w) } else { format!("{} × {}", fmt(w), fmt(h)) };
+        // Graybox: a line's label reads "length × 0", as Figma's does (G21).
+        let mut label = if is_line { format!("{} × 0", fmt(w)) } else { format!("{} × {}", fmt(w), fmt(h)) };
         let scale = app.session.tool.overlay.scale;
         if let Some(hint) = scale {
             label = format!("{label} · {}x", fmt(hint.factor.abs()));

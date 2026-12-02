@@ -324,6 +324,22 @@ make either the painting or the triangle bigger, never both.
   opacity, blend mode, alpha lock, clip, merge down).
 - [x] G20.4 The colour panel pinned in the right sidebar while painting, remembered.
 
+### G21 — Figma parity of tools, clicks and shortcuts (owner's request, 2026-12-02)
+Graybox must feel one to one like Figma on Windows. Audit, one row per behaviour:
+[`figma-parity-audit.md`](figma-parity-audit.md).
+- [x] G21.1 Lines and the pen: a line opened for editing and left untouched stays a line (any
+  shape does); a line's end dragged with Shift keeps its angle, with Alt moves both ends about the
+  centre, and so does a straight path's end in edit mode; the size label reads "length × 0"; two
+  pen clicks are two points; Esc after a pen path takes the Move tool, the next leaves.
+- [x] G21.2 Esc deselects at once (upstream selected the parent first); `]` and `[` bring to front
+  and send to back, Ctrl+Shift+P toggles Pixel preview, as Figma's Windows panel shows.
+- [x] G21.3 The audit written down: every shortcut of Figma's panel, the clicks of selection,
+  moving, resizing, text, zoom and pan, with whose gap each mismatch was.
+- [x] G21.4 The owner's screenshot, followed up: a single pen click after a path, then Esc, no
+  longer leaves a lone point in the layer (Figma drops it). His exact steps stay unknown; what was
+  tried is in the audit.
+- [ ] G21.5 Left over: the line's size label turned along the line; an Annotation tool (Y).
+
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
 export package for engines (assets + spec sheet, 9-slice), Godot scene export, Unity plugin,

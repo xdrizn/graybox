@@ -143,7 +143,8 @@ static ROWS: &[Row] = &[
     doc(View, "Snap to the pixel grid", &["Shift+Cmd+'"], &[], Bound("view.snapPixel"), ""),
     doc(View, "Layout guides", &["Ctrl+G", "Shift+G"], &["Ctrl+Shift+4", "Shift+G"], Bound("view.layoutGrids"), ""),
     doc(View, "Outline mode", &["Shift+Cmd+O"], &[], Bound("view.outlines"), ""),
-    doc(View, "Pixel preview", &["Ctrl+P"], &["Ctrl+Alt+P"], Bound("view.pixelPreview"), ""),
+    // Graybox: the Windows shortcuts panel shows Ctrl+Shift+P (G21).
+    doc(View, "Pixel preview", &["Ctrl+P"], &["Ctrl+Alt+P", "Ctrl+Shift+P"], Bound("view.pixelPreview"), ""),
     doc(View, "Others' cursors in a live session", &["Alt+Cmd+\\"], &["Ctrl+Alt+\\"], Bound("view.multiplayerCursors"), "new command"),
     doc(View, "Minimize the interface: the navigation bar and both sidebars", &["Shift+Cmd+\\"], &[], Bound("view.minimize"), "the toolbar stays; the right sidebar shows while something is selected"),
     doc(View, "Layers panel", &["Alt+1"], &["Alt+1", "Ctrl+1"], Bound("view.layers"), "one article writes Ctrl+1 for Windows, another Alt+1; both bound there"),
@@ -270,8 +271,9 @@ static ROWS: &[Row] = &[
     // Arrange
     doc(Arrange, "Bring forward", &["Cmd+]"], &[], Bound("arrange.forward"), ""),
     doc(Arrange, "Send backward", &["Cmd+["], &[], Bound("arrange.backward"), ""),
-    doc(Arrange, "Bring to front", &["Alt+Cmd+]"], &["Ctrl+Shift+]"], Bound("arrange.front"), "one layout table shows only the bracket"),
-    doc(Arrange, "Send to back", &["Alt+Cmd+["], &["Ctrl+Shift+["], Bound("arrange.back"), ""),
+    // Graybox: the Windows shortcuts panel shows the bracket alone (G21).
+    doc(Arrange, "Bring to front", &["Alt+Cmd+]"], &["Ctrl+Shift+]", "]"], Bound("arrange.front"), "one layout table shows only the bracket"),
+    doc(Arrange, "Send to back", &["Alt+Cmd+["], &["Ctrl+Shift+[", "["], Bound("arrange.back"), ""),
     doc(Arrange, "Align left", &["Alt+A"], &[], Bound("align.left"), ""),
     doc(Arrange, "Align horizontal centres", &["Alt+H"], &[], Bound("align.hcenter"), ""),
     doc(Arrange, "Align right", &["Alt+D"], &[], Bound("align.right"), ""),

@@ -893,6 +893,26 @@ impl Session {
                 if d.hypot() * ev.zoom < 1.0 {
                     return Ok(());
                 }
+                // Graybox: the end of a straight path dragged alone keeps its angle with Shift and
+                // moves about the segment's centre with Alt, as a line's end (G21).
+                if (ev.shift || ev.alt)
+                    && others.is_empty()
+                    && split.is_none()
+                    && let Some(end) = crate::line_ends::straight_end(&*self.gesture_doc()?, id, &verts)
+                    && (ev.shift || end.lone)
+                {
+                    let (e, h) = crate::line_ends::path_end(end.held, end.grabbed, end.grabbed + d, ev.shift, ev.alt && end.lone);
+                    let (dv, dh) = (to_local(e - end.grabbed), to_local(h - end.held));
+                    self.tool.overlay.guides.clear();
+                    self.preview(|doc, _| {
+                        edit(doc, id, |net| {
+                            ops::move_vertices(net, &[end.v], dv);
+                            ops::move_vertices(net, &[end.h], dh);
+                        })
+                    })?;
+                    self.vgesture(VGesture::Points { start, verts, others, split, moved: true, click_clears, snap });
+                    return Ok(());
+                }
                 // Shift: along the axis moved most.
                 let lock = ev.shift.then_some(d.x.abs() > d.y.abs());
                 match lock {

@@ -74,9 +74,12 @@ fn pen_extends_branches_and_closes_paths() {
     let n = net(&s, id);
     let corner = vertex_at(&n, 100.0, 100.0);
     assert_eq!(n.incident(corner).len(), 3, "a vector network branch");
-    // Escape ends the path but stays in edit mode; the next Escape leaves.
+    // Escape ends the path but stays in edit mode; Graybox: the next takes the Move tool and the
+    // third leaves, as in Figma (G21).
     s.escape().unwrap();
     assert!(ve(&s).anchor.is_none());
+    s.escape().unwrap();
+    assert_eq!(ve(&s).tool, VTool::Move);
     s.escape().unwrap();
     assert!(s.ds().unwrap().vector_edit.is_none());
 }
