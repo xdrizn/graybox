@@ -171,9 +171,9 @@ fn row_ui(app: &mut FigApp, ui: &mut Ui, st: &mut State, t: &Tokens, row: &Row, 
             st.renaming = None;
         }
     } else {
-        let shown = widgets::elide_font(ui, &name, text_rect.width(), regular(12.0));
         let color = if row.title.trim().is_empty() { t.text_tertiary } else { t.text };
-        ui.painter().text(pos2(text_rect.min.x, mid), Align2::LEFT_CENTER, shown, regular(12.0), color);
+        // Emoji in the title in colour (G24).
+        crate::game::color_emoji::paint_name(ui.painter(), pos2(text_rect.min.x, mid), &name, regular(12.0), color, text_rect.width());
     }
     // Clicks.
     let on_buttons = tree_list::on_buttons(ui, right);

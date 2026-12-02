@@ -7,7 +7,7 @@
 //! stay with the caller, which feeds it rows and acts on what it reports. Colours come from
 //! `theme::Tokens`.
 
-use egui::{Align2, Color32, CornerRadius, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::a11y::Tip;
 use crate::icons::{self, Icon};
@@ -104,12 +104,10 @@ pub(crate) fn paint_icon(ui: &Ui, f: &Frame, icon: Icon, ink: Color32) {
     icons::paint(ui.painter(), Rect::from_center_size(icon_centre(f), vec2(16.0, 16.0)), icon, ink);
 }
 
-/// The row's emoji or symbol in the icon column, or the built-in `fallback` when there is none or the
-/// fonts cannot draw it (never a box).
+/// The row's emoji or symbol in the icon column (in colour when the system has a colour emoji font),
+/// or the built-in `fallback` when there is none or nothing can draw it (never a box).
 pub(crate) fn paint_glyph_or(ui: &Ui, f: &Frame, glyph: &str, fallback: Icon, ink: Color32) {
-    if crate::game::emoji_picker::can_draw(ui.ctx(), glyph) {
-        ui.painter().text(icon_centre(f), Align2::CENTER_CENTER, glyph, regular(crate::game::emoji_picker::SIZE), ink);
-    } else {
+    if !crate::game::color_emoji::paint(ui.painter(), icon_centre(f), glyph, crate::game::emoji_picker::SIZE, ink) {
         paint_icon(ui, f, fallback, ink);
     }
 }

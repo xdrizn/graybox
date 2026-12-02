@@ -1,67 +1,92 @@
 //! The emoji picker shared by the Pages list and the Documents tree: a double-click on a row's icon
-//! opens it, the picked emoji replaces the icon. Emoji are drawn with the app's own fonts (egui's
-//! monochrome emoji font), so only the ones those fonts have are offered: never a box.
+//! opens it, the picked emoji replaces the icon. A search field on top finds emoji by English or
+//! Portuguese words; under it the groups of [`super::emoji_catalog`]. Emoji are drawn in colour with
+//! the system's emoji font ([`super::color_emoji`]); where there is none, with the app's own fonts,
+//! and only the ones those can draw are offered: never a box.
 
 use egui::{Align2, CornerRadius, Id, Rect, Response, Sense, Ui, vec2};
 
+use super::{color_emoji, emoji_catalog};
 use crate::a11y;
-use crate::i18n::{tr, tr_noop};
+use crate::i18n::tr;
 use crate::theme::{Tokens, regular, semibold};
 
-/// The emoji on offer, in groups (the group's name, a catalog key, then its emoji).
-pub(crate) const GROUPS: [(&str, &[&str]); 6] = [
-    (tr_noop("Pages"), &["📄", "📝", "📋", "📌", "📎", "📁", "📂", "📦", "📖", "📚", "🔖", "📐", "✏", "🖼", "📃", "🏷"]),
-    (tr_noop("Game"), &["🎮", "🕹", "🎯", "🏆", "🎲", "⚔", "🛡", "🗺", "👾", "💎", "🔦", "🏰", "🐉", "🔮", "🎵", "🎬"]),
-    (tr_noop("Work"), &["✅", "❌", "⚠", "💡", "🔒", "🔑", "🔧", "⚙", "🚀", "🔥", "📈", "📅", "❓", "❗", "💬", "🔔"]),
-    (tr_noop("People"), &["😀", "😎", "😴", "😍", "😢", "😡", "👍", "👎", "👀", "👥", "🙌", "👋", "💪", "❤", "💀", "👻"]),
-    (tr_noop("Nature"), &["🌱", "🌲", "🌊", "☀", "🌙", "🌋", "🍀", "🌸", "❄", "⚡", "🌍", "🍎", "🐱", "🐶", "🐼", "🐸"]),
-    (tr_noop("Shapes"), &["⭐", "★", "☆", "●", "○", "■", "□", "▲", "△", "◆", "◇", "♠", "♥", "♣", "♦", "♪"]),
-];
-
 /// Emoji per line of the grid.
-const COLS: usize = 8;
+const COLS: usize = 9;
 /// One cell of the grid.
-const CELL: f32 = 28.0;
-/// The size emoji are drawn at, in the grid and in the lists.
-pub(crate) const SIZE: f32 = 14.0;
+const CELL: f32 = 30.0;
+/// The size emoji are drawn at in the lists.
+pub(crate) const SIZE: f32 = 15.0;
+/// The size emoji are drawn at in the grid.
+const GRID_SIZE: f32 = 21.0;
 
-/// Whether the app's fonts can draw `glyph` (else it would show as a box).
+/// Whether `glyph` shows, in colour or with the app's fonts (else it would be a box).
 pub(crate) fn can_draw(ctx: &egui::Context, glyph: &str) -> bool {
-    !glyph.is_empty() && ctx.fonts_mut(|f| f.has_glyphs(&regular(SIZE), glyph))
+    color_emoji::can_show(ctx, glyph, SIZE)
 }
 
-/// The grid of emoji with a "Remove the icon" row when there is one; returns the pick (empty text:
-/// remove).
-pub(crate) fn grid(ui: &mut Ui, current: &str) -> Option<String> {
+/// One line of cells; returns the pick.
+fn cells(ui: &mut Ui, line: &[&str], current: &str) -> Option<String> {
     let t = Tokens::get(ui.ctx());
     let mut picked = None;
-    for (group, emoji) in GROUPS {
-        let shown: Vec<&str> = emoji.iter().copied().filter(|e| can_draw(ui.ctx(), e)).collect();
-        if shown.is_empty() {
-            continue;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        for e in line {
+            let (r, resp) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
+            a11y::button(&resp, e);
+            if !ui.is_rect_visible(r) {
+                continue;
+            }
+            if resp.hovered() {
+                ui.painter().rect_filled(r.shrink(1.0), CornerRadius::same(5), t.menu_hover);
+            } else if *e == current {
+                ui.painter().rect_filled(r.shrink(1.0), CornerRadius::same(5), t.selected_row);
+            }
+            let ink = if resp.hovered() { t.menu_text } else { t.text };
+            color_emoji::paint(ui.painter(), r.center(), e, GRID_SIZE, ink);
+            if resp.clicked() {
+                picked = Some((*e).to_string());
+            }
+        }
+    });
+    picked
+}
+
+/// A heading over a group of the grid.
+fn heading(ui: &mut Ui, text: &str) {
+    let t = Tokens::get(ui.ctx());
+    ui.add_space(4.0);
+    let (r, _) = ui.allocate_exact_size(vec2(CELL * COLS as f32, 18.0), Sense::hover());
+    ui.painter().text(r.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, text, semibold(11.0), t.text_secondary);
+}
+
+/// The grid of emoji: the matches of `query`, or every group when it is empty; then a "Remove the
+/// icon" row when there is an icon. Returns the pick (empty text: remove).
+pub(crate) fn grid(ui: &mut Ui, current: &str, query: &str) -> Option<String> {
+    let ctx = ui.ctx().clone();
+    let shows = |e: &&str| can_draw(&ctx, e);
+    let mut picked = None;
+    if query.trim().is_empty() {
+        for (group, entries) in emoji_catalog::GROUPS {
+            let shown: Vec<&str> = entries.iter().map(|(e, _, _)| *e).filter(shows).collect();
+            if shown.is_empty() {
+                continue;
+            }
+            heading(ui, tr(group));
+            for line in shown.chunks(COLS) {
+                picked = cells(ui, line, current).or(picked);
+            }
+        }
+    } else {
+        let found: Vec<&str> = emoji_catalog::search(query).into_iter().filter(shows).collect();
+        if found.is_empty() {
+            let t = Tokens::get(ui.ctx());
+            let (r, _) = ui.allocate_exact_size(vec2(CELL * COLS as f32, 40.0), Sense::hover());
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, tr("No emoji found"), regular(12.0), t.text_secondary);
         }
         ui.add_space(4.0);
-        let (r, _) = ui.allocate_exact_size(vec2(CELL * COLS as f32, 18.0), Sense::hover());
-        ui.painter().text(r.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, tr(group), semibold(11.0), t.text_secondary);
-        for line in shown.chunks(COLS) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                for e in line {
-                    let (r, resp) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
-                    a11y::button(&resp, e);
-                    let on = *e == current;
-                    if resp.hovered() {
-                        ui.painter().rect_filled(r.shrink(1.0), CornerRadius::same(5), t.menu_hover);
-                    } else if on {
-                        ui.painter().rect_filled(r.shrink(1.0), CornerRadius::same(5), t.selected_row);
-                    }
-                    let ink = if resp.hovered() { t.menu_text } else { t.text };
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, *e, regular(SIZE + 2.0), ink);
-                    if resp.clicked() {
-                        picked = Some((*e).to_string());
-                    }
-                }
-            });
+        for line in found.chunks(COLS) {
+            picked = cells(ui, line, current).or(picked);
         }
     }
     if !current.is_empty() {
@@ -106,6 +131,12 @@ pub(crate) fn request(ctx: &egui::Context, id: Id) {
 pub(crate) fn popup(ui: &Ui, anchor: &Response, id: Id, open: bool, current: &str) -> Option<String> {
     let asked = ui.ctx().data_mut(|d| d.remove_temp::<bool>(id.with("request"))).unwrap_or(false);
     let open = open || asked;
+    let query_id = id.with("query");
+    if open {
+        // A fresh search each time it opens, the field ready to type in.
+        ui.ctx().data_mut(|d| d.insert_temp(query_id, String::new()));
+        ui.ctx().data_mut(|d| d.insert_temp(id.with("focus"), true));
+    }
     let mut picked = None;
     egui::Popup::menu(anchor)
         .id(id)
@@ -114,9 +145,19 @@ pub(crate) fn popup(ui: &Ui, anchor: &Response, id: Id, open: bool, current: &st
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
         .show(|ui| {
-            egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
-                picked = grid(ui, current);
+            let mut query: String = ui.ctx().data_mut(|d| d.get_temp(query_id)).unwrap_or_default();
+            let field = ui.add(egui::TextEdit::singleline(&mut query).id(query_id).hint_text(tr("Search emoji")).desired_width(CELL * COLS as f32));
+            if ui.ctx().data_mut(|d| d.remove_temp::<bool>(id.with("focus"))).unwrap_or(false) {
+                field.request_focus();
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(query_id, query.clone()));
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                picked = grid(ui, current, &query);
             });
+            // Enter picks the first match.
+            if picked.is_none() && !query.trim().is_empty() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                picked = emoji_catalog::search(&query).into_iter().find(|e| can_draw(ui.ctx(), e)).map(str::to_string);
+            }
             if picked.is_some() {
                 ui.close();
             }

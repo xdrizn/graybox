@@ -55,6 +55,9 @@ pub(crate) mod tree_list;
 /// Platform hosts read these markers inside the browser's trusted input event, before egui's
 // Graybox: the emoji picker of page and document icons (G9, G13).
 pub(crate) mod emoji_picker;
+// Graybox: colour emoji from the system's emoji font and the picker's searchable catalog (G24).
+pub(crate) mod color_emoji;
+pub(crate) mod emoji_catalog;
 #[cfg(test)]
 mod page_icon_tests;
 /// next frame. Fullscreen and pointer lock cannot reliably be requested from that later frame.

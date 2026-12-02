@@ -5,7 +5,8 @@ use egui::{Event, Modifiers, PointerButton, Pos2, vec2};
 use figcraft_engine::Session;
 use serde_json::json;
 
-use super::emoji_picker::{GROUPS, can_draw};
+use super::emoji_catalog::GROUPS;
+use super::emoji_picker::can_draw;
 use crate::LeftTab;
 use crate::layers_drag_tests::Ui;
 use crate::live_tests::{flat, has_text, texts};
@@ -51,12 +52,41 @@ fn settle(u: &mut Ui) {
     }
 }
 
+/// Without a colour emoji font (tests, the browser) the picker offers what the app's own fonts
+/// draw (their emoji font is older and in one colour): most of the catalog, most quick picks for
+/// pages.
 #[test]
-fn every_emoji_on_offer_can_be_drawn_by_the_app() {
+fn without_a_colour_emoji_font_most_emoji_still_show() {
     let mut u = Ui::new(Session::new());
     settle(&mut u);
-    let missing: Vec<&str> = GROUPS.iter().flat_map(|(_, e)| e.iter().copied()).filter(|e| !can_draw(&u.ctx, e)).collect();
-    assert!(missing.is_empty(), "these would show as boxes: {missing:?}");
+    let all: Vec<&str> = GROUPS.iter().flat_map(|(_, e)| e.iter().map(|x| x.0)).collect();
+    let missing: Vec<&str> = all.iter().copied().filter(|e| !can_draw(&u.ctx, e)).collect();
+    assert!(missing.len() * 2 < all.len(), "too many would be left out: {missing:?}");
+    let pages: Vec<&str> = GROUPS[0].1.iter().map(|x| x.0).filter(|e| !can_draw(&u.ctx, e)).collect();
+    assert!(pages.len() * 4 <= GROUPS[0].1.len(), "{pages:?}");
+}
+
+#[test]
+fn the_picker_finds_emoji_by_a_typed_word() {
+    let mut s = Session::new();
+    s.execute("page.rename", &json!({"name": "Menus"})).unwrap();
+    let page = s.page().unwrap();
+    let mut u = Ui::new(s);
+    settle(&mut u);
+    let sh = shapes(&mut u);
+    let icon = icon_of(&sh, "Menus");
+    u.frame(vec![Event::PointerMoved(icon)]);
+    double_click(&mut u, icon);
+    // The search field has the focus: typing filters the grid.
+    u.frame(vec![Event::Text("controle".into())]);
+    let sh = shapes(&mut u);
+    assert!(!has_text(&sh, "Nature"), "the groups give way to the matches");
+    assert!(has_text(&sh, "🎮"));
+    assert!(!has_text(&sh, "🐶"));
+    // Enter picks the first match.
+    u.frame(vec![Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    settle(&mut u);
+    assert_eq!(u.app.session.doc().unwrap().page_icon(page), Some("🎮"));
 }
 
 #[test]
