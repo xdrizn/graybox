@@ -316,7 +316,7 @@ Texture effects he can rely on for organic lines and shapes: the old Texture mad
 - [x] G22.1 Texture rebuilt: edges torn by smooth noise (Size, Radius, Clip to shape, as the
   reference tool's), organic at every zoom and export scale, on fills and on lines; old files
   draw with it.
-- [ ] G22.2 Paper: a new effect for an aged, painted surface (lighter and darker, more and less
+- [x] G22.2 Paper: a new effect for an aged, painted surface (lighter and darker, more and less
   opaque in patches): scale, contrast, opacity range, colour variation, seed.
 - [ ] G22.3 Flatten effects: a layer's effects applied and turned into a vector (the textured
   outline as paths) or a painting or picture at 1×–8× or a typed quality; a command, the right

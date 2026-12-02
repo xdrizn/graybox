@@ -386,6 +386,10 @@ fn effect_settings(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], i: usize, e: &
                 one(app, ui, fld);
             }
         }
+        // Graybox: the Paper effect (G22).
+        EffectKind::Paper(p) => {
+            crate::game::paper_ui::fields(app, ui, i, p, &|app, ed, f| edit(app, ed, &|v| tweaked(e, |k| *k = EffectKind::Paper(f(v)))))
+        }
     }
 }
 

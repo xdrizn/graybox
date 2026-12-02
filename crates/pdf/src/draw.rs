@@ -270,7 +270,8 @@ impl<'a> Exporter<'a> {
         let back =
             if !as_mask && self.masking == 0 && self.tiling == 0 && figcraft_render::backdrop::has_effects(n) { self.backdrop(id) } else { None };
         // Graybox: PDF can't warp a layer turned in 3D either (G17).
-        if fx.iter().any(|k| matches!(k, EffectKind::LayerBlur { .. } | EffectKind::Noise(_) | EffectKind::Texture(_)))
+        // Graybox (G22): Paper changes every pixel too.
+        if fx.iter().any(|k| matches!(k, EffectKind::LayerBlur { .. } | EffectKind::Noise(_) | EffectKind::Texture(_) | EffectKind::Paper(_)))
             || figcraft_doc::tilt::local(n).is_some()
         {
             // Effects that change every pixel: the renderer draws the whole node.

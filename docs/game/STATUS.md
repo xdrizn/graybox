@@ -3,6 +3,25 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G22.2 (2026-12-02): **Paper**, a new effect for an aged paper or painted surface.
+  - **What he sees**: "Paper" in the effect type list (after CRT). It covers the layer with soft
+    organic patches: some lighter, some darker, some thinner (more see-through), with fine
+    mottling inside them. Its fields, two a row: **Scale** (how large the patches are, 48 by
+    default), **Contrast** (how much lighter and darker, 30%), **Opacity … to …** (the thinnest
+    and fullest patches, 55% to 100%), **Colour** (how far the patches' colour wanders from the
+    layer's own, 0%) and **Seed** (another seed draws other patches). It works on fills, strokes
+    and lines, and with Texture (in list order: Texture after Paper tears the patched layer).
+  - **How**: smooth noise in the layer's own coordinates (the same as Texture's, our
+    `crates/render/src/organic.rs`), lightly warped so patches wander like stains; drawn on the
+    layer's own pixels only (nothing past its edge), so it is the same at every zoom and scale.
+    Code: `crates/doc/src/paper.rs` (the settings), `crates/render/src/paper.rs` (drawing),
+    `crates/ui-egui/src/game/paper_ui.rs` (the fields).
+  - **Exports**: PNG and Unity sprites draw it; SVG and PDF embed the layer as a picture (as they
+    do for Texture); the Figma file export and Android vector drawables leave it out with a
+    warning (they have no such effect).
+  - **Tests**: `crates/doc/src/paper_tests.rs` (3), `crates/render/src/paper_tests.rs` (9: the
+    range, nothing past the layer, the same at every scale, seed, colour, with Texture, hostile
+    values), `crates/ui-egui/src/game/paper_ui_tests.rs` (the fields edit the effect).
 - G22.1 (2026-12-02): Texture rebuilt. The owner called the old one a hack: it made squares
   instead of organic shapes (one edge organic, the other blocky).
   - **What he sees**: the Texture effect (Size, Radius, Clip to shape, as before) tears the
@@ -1992,6 +2011,13 @@
   - **The reference tool was looked at only briefly**: the browser pane was hidden, so its canvas
     stopped redrawing after the first look (a rectangle with the default Texture at 174%: torn,
     organic edges with specks, no squares). The rest follows its public help.
+  - **Paper is its own effect, not a Texture option**: Texture moves edges, Paper changes the
+    inside; apart, they combine in either order like the other effects. The reference tool has
+    no such effect, so its fields are ours, named plainly.
+  - **Paper's pattern comes from its Seed only**, not from the layer: the same seed draws the same
+    patches on every layer (an instance matches its main); change the Seed for other patches.
+  - **Paper never paints past the layer's own pixels** and never makes them more opaque than they
+    were: lighter goes towards white, darker towards black, thinner towards transparent.
 - G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
   style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
   going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
@@ -2775,6 +2801,25 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G22.2 Paper (the settings, drawing and fields are ours: `crates/doc/src/paper.rs`,
+  `crates/render/src/paper.rs`, `crates/ui-egui/src/game/paper_ui.rs`, each with tests):
+  - `crates/doc/src/lib.rs`: `pub mod paper; pub use paper::Paper;` and `mod paper_tests;`.
+  - `crates/doc/src/props.rs`: `EffectKind::Paper`, a ninth `Effect::TYPES` row ("Paper",
+    "paper"), `Effect::paper()`, its `of_type` and `label` arms.
+  - `crates/doc/src/colors.rs` `for_each_color_mut`: Paper in the no-colour arm (fmt split the arm
+    over lines).
+  - `crates/render/src/lib.rs`: `pub mod paper;` and `mod paper_tests;`.
+  - `crates/render/src/draw.rs` `layer_effects`: the Paper arm; `draw_layer`: Paper counts as a
+    layer effect for drop shadows (fmt rewrapped that line).
+  - `crates/svg/src/lib.rs` `raster_whole` and `crates/pdf/src/draw.rs` (the raster condition):
+    Paper drawn by the renderer, like Texture.
+  - `crates/format/src/fig/export/paint.rs` `figma_effects` and `effect`: Paper left out with a
+    warning, like CRT. `crates/vectordrawable/src/warnings.rs` and `walk.rs`: `Warn::Paper`.
+  - `crates/engine/src/cmd/arrange.rs` (scaling: Paper's Scale scales),
+    `crates/engine/src/dev/devinspect.rs` (a Paper row), `crates/engine/src/effects_tests.rs`
+    (`effect_add_takes_every_type` lists Paper and counts `Effect::TYPES`).
+  - `crates/ui-egui/src/panels/right/effects.rs` `effect_settings`: the Paper arm calls
+    `game::paper_ui::fields`. `crates/ui-egui/src/game/mod.rs` (ours): the modules.
 - G22.1 Texture rebuilt (`crates/render/src/organic.rs` and `organic_tests.rs` are ours):
   - `crates/render/src/grain.rs` `texture`: rewritten as the owner asked; it calls
     `crate::organic::texture` (upstream's square-cell scatter is gone), and the module's first

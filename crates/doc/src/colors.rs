@@ -27,8 +27,12 @@ impl Effect {
                 f(&mut n.color);
                 f(&mut n.secondary);
             }
-            EffectKind::LayerBlur { .. } | EffectKind::BackgroundBlur { .. } | EffectKind::Texture(_) | EffectKind::Glass(_) | EffectKind::Crt(_) => {
-            }
+            EffectKind::LayerBlur { .. }
+            | EffectKind::BackgroundBlur { .. }
+            | EffectKind::Texture(_)
+            | EffectKind::Glass(_)
+            | EffectKind::Crt(_)
+            | EffectKind::Paper(_) => {}
         }
     }
 }

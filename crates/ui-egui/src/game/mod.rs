@@ -29,6 +29,10 @@ pub mod map;
 pub mod menu;
 pub(crate) mod nine_slice_nodes;
 pub(crate) mod nine_slice_ui;
+// G22: the Paper effect's fields and Flatten effects.
+pub(crate) mod paper_ui;
+#[cfg(test)]
+mod paper_ui_tests;
 pub mod proto_targets;
 pub(crate) mod pseudo_view;
 pub mod renderer;

@@ -472,6 +472,8 @@ pub fn scale_node(doc: &mut Document, id: NodeId, k: f64) -> Result<()> {
                 EffectKind::Crt(c) => {
                     c.line_size = (c.sanitized().line_size * k).clamp(figcraft_doc::Crt::MIN_LINE_SIZE, figcraft_doc::Crt::MAX_LINE_SIZE)
                 }
+                // Graybox (G22): the patches keep their look on the scaled layer.
+                EffectKind::Paper(p) => p.scale = (p.sanitized().scale * k).clamp(figcraft_doc::Paper::MIN_SCALE, figcraft_doc::Paper::MAX_SCALE),
             }
         }
         if let Some(l) = n.layout.as_mut() {

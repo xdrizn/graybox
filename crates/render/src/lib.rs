@@ -24,6 +24,7 @@ pub mod lod;
 mod nine_slice;
 // Graybox: organic Texture and the Paper effect (G22).
 pub mod organic;
+pub mod paper;
 // Graybox: tilted layers (3D rotation, G17).
 mod tilt;
 // Graybox: pixel layers drawn sharp (G16).
@@ -584,6 +585,8 @@ mod mask_bounds_tests;
 mod organic_tests;
 #[cfg(test)]
 mod paint_behaviour_tests;
+#[cfg(test)]
+mod paper_tests;
 #[cfg(test)]
 mod progressive_tests;
 #[cfg(test)]
