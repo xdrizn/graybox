@@ -1,5 +1,5 @@
-//! Grain effects: noise (grains over the layer's pixels) and texture (the layer's pixels scattered
-//! into a rough edge).
+//! Grain effects: noise (grains over the layer's pixels) and texture (the layer's edges torn by
+//! smooth noise: Graybox's `organic` module draws it).
 //!
 //! Grains are cells of the effect's size in the layer's own coordinates, each with a random value
 //! hashed from its position and the layer: they stay put when the canvas pans or renders in pieces,
@@ -109,45 +109,9 @@ pub fn grains(layer: &Pixmap, nz: &Noise, xf: Affine, seed: u32) -> Option<Pixma
     Some(grains)
 }
 
-/// Scatter `layer`'s pixels by up to the texture's radius (`scale` device pixels per unit), one
-/// random move per grain (twice the texture size across): edges turn rough and grainy. Clipped to
-/// the shape, the result stays within the layer's own pixels.
+/// The Texture effect: `layer`'s edges torn by smooth noise of the texture's size, up to its
+/// radius (`scale` device pixels a unit). Graybox (G22): drawn by [`crate::organic::texture`];
+/// upstream scattered the pixels by square cells, which showed as blocks once zoomed in.
 pub fn texture(layer: &mut Pixmap, t: &Texture, xf: Affine, scale: f64, seed: u32) {
-    let r = t.radius * scale;
-    if !(r.is_finite() && r >= 0.5) {
-        return;
-    }
-    let r = r.min(2048.0) as f32;
-    let (sx, sy) = t.grain();
-    let Some(cells) = Cells::new(xf, (sx * 2.0, sy * 2.0)) else { return };
-    let (w, h) = (layer.width(), layer.height());
-    let src = layer.data().to_vec();
-    let dst = layer.data_mut();
-    for y in 0..h {
-        for x in 0..w {
-            let (ix, iy) = cells.at(x, y);
-            let hv = hash(ix, iy, seed ^ 0x7E57_u32);
-            // A uniform point in the disc of radius r.
-            let (ang, dist) = (unit(hv, 0) * std::f32::consts::TAU, unit(hv, 16).sqrt() * r);
-            // The move in whole pixels, apart from `x` and `y`: the same pixel of the page moves
-            // the same way wherever the layer's pixels start.
-            let (mx, my) = ((0.5 + ang.cos() * dist).floor() as i64, (0.5 + ang.sin() * dist).floor() as i64);
-            let (fx, fy) = (i64::from(x) + mx, i64::from(y) + my);
-            let i = ((y * w + x) * 4) as usize;
-            let mut px = [0u8; 4];
-            if fx >= 0 && fy >= 0 && fx < i64::from(w) && fy < i64::from(h) {
-                let j = ((fy * i64::from(w) + fx) * 4) as usize;
-                if let Some(s) = src.get(j..j + 4) {
-                    px.copy_from_slice(s);
-                }
-            }
-            if t.clip_to_shape {
-                let keep = u32::from(src.get(i + 3).copied().unwrap_or(0));
-                px = px.map(|c| ((u32::from(c) * keep + 127) / 255) as u8);
-            }
-            if let Some(d) = dst.get_mut(i..i + 4) {
-                d.copy_from_slice(&px);
-            }
-        }
-    }
+    crate::organic::texture(layer, t, xf, scale, seed);
 }

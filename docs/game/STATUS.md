@@ -3,6 +3,23 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G22.1 (2026-12-02): Texture rebuilt. The owner called the old one a hack: it made squares
+  instead of organic shapes (one edge organic, the other blocky).
+  - **What he sees**: the Texture effect (Size, Radius, Clip to shape, as before) tears the
+    layer's edges like torn paper or dry ink, with specks past them, smooth at 100% and at 800%
+    and in a 4× export. It works on fills, strokes and lines (a line comes out wobbly and broken in
+    places). A new Texture starts at Size 4, Radius 4 (the reference tool's).
+  - **How**: smooth gradient noise in the layer's own coordinates, four octaves (the size, then
+    half, a quarter, an eighth), moves each pixel's colour by up to the radius, read between
+    pixels. Upstream moved square cells of pixels by whole pixels: zoomed in, each cell was a
+    block. Code: our `crates/render/src/organic.rs`; `grain::texture` calls it.
+  - **Old files** keep their Size and Radius and draw with the new texture: a small size (0.5,
+    the old default) is a fine organic spray where it was a scatter of pixels.
+  - **Speed**: tiles whose pixels within the radius are all the same are skipped, and bands run in
+    parallel on the desktop (a 4000 × 3000 layer is a test with a time limit).
+  - **Tests**: 5 in `crates/render/src/organic_tests.rs` (the edge a curve at 800% for sizes 0.5
+    to 8, which fails on upstream's squares; the same edge at 1× and 8×; a line textured; clipped
+    stays inside; a large layer quick); upstream's `grain_tests` pass unchanged.
 - G19.2 (2026-12-01): Turn into frame (the owner's P3).
   - **What he does**: right click on a rectangle, an ellipse, a polygon, a star, a closed vector
     or a boolean group, **Turn into frame** (under Frame selection). The layer looks as it did, in
@@ -1964,6 +1981,17 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G22 (2026-12-02), taken without the owner (he is away), Figma-like where there was a choice:
+  - **Texture keeps its fields** (Size, Radius, Clip to shape) and the file format: only how it
+    is drawn changed, so old files open and draw the new, organic texture with their own values.
+  - **Size is the size of the edge's largest bumps** (one lattice cell of the noise), the radius
+    the furthest a pixel moves. A new Texture is Size 4, Radius 4, as the reference tool's new
+    Texture (seen in the owner's scratch file); ours was 0.5, a speck.
+  - **The texture moves pixels, it doesn't erase them**: the inside of a flat fill stays flat, as
+    in the reference tool; Clip to shape keeps it within the layer's own pixels.
+  - **The reference tool was looked at only briefly**: the browser pane was hidden, so its canvas
+    stopped redrawing after the first look (a rectangle with the default Texture at 174%: torn,
+    organic edges with specks, no squares). The rest follows its public help.
 - G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
   style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
   going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
@@ -2747,6 +2775,14 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G22.1 Texture rebuilt (`crates/render/src/organic.rs` and `organic_tests.rs` are ours):
+  - `crates/render/src/grain.rs` `texture`: rewritten as the owner asked; it calls
+    `crate::organic::texture` (upstream's square-cell scatter is gone), and the module's first
+    doc line says so.
+  - `crates/render/src/lib.rs`: `pub mod organic;` and `mod organic_tests;`.
+  - `crates/doc/src/props.rs` `Texture::default`: size 4 (was 0.5).
+  - `crates/engine/src/effects_tests.rs` `scaling_scales_grain_and_glass`: a new texture's size
+    doubled is 8 (was 1).
 - G19.2 Turn into frame. The command is ours (`crates/engine/src/cmd/frame_shape/turn.rs` and
   `rule.rs`, modules of `cmd/frame_shape.rs`, registered in its `specs()`: no new line in
   `cmd.rs`).

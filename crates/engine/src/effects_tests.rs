@@ -90,7 +90,8 @@ fn scaling_scales_grain_and_glass() {
     let EffectKind::Texture(t) = &n.effects[1].kind else { panic!() };
     let EffectKind::Glass(g) = &n.effects[2].kind else { panic!() };
     let d = Glass::default();
-    assert_eq!((nz.size, t.size, t.radius, g.depth, g.frost), (1.0, 1.0, 8.0, d.depth * 2.0, d.frost * 2.0));
+    // Graybox (G22): a new texture is size 4.
+    assert_eq!((nz.size, t.size, t.radius, g.depth, g.frost), (1.0, 8.0, 8.0, d.depth * 2.0, d.frost * 2.0));
     // Unitless values stay.
     assert_eq!((g.refraction, nz.density), (d.refraction, 0.5));
 }

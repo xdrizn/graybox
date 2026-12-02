@@ -661,7 +661,8 @@ pub struct Texture {
 
 impl Default for Texture {
     fn default() -> Self {
-        Self { size: 0.5, size_y: None, radius: 4.0, clip_to_shape: false }
+        // Graybox (G22): size 4 as the reference tool's new texture (was 0.5, a speck).
+        Self { size: 4.0, size_y: None, radius: 4.0, clip_to_shape: false }
     }
 }
 
