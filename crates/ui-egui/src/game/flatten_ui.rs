@@ -64,7 +64,8 @@ pub(crate) fn panel(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId]) {
     let t = Tokens::get(ui.ctx());
     let mut c = choice(ui.ctx());
     row(ui, 32.0, |ui| {
-        let label = if c.open { "Flatten effects ▾" } else { "Flatten effects…" };
+        // (The UI font has no arrow glyphs: the same label open or closed.)
+        let label = "Flatten effects…";
         if widgets::button(ui, label, false, true)
             .on_hover_text("Apply the effects and make the layer a painting, a picture or a vector with that look")
             .clicked()
@@ -92,8 +93,9 @@ pub(crate) fn panel(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId]) {
         }
     });
     row(ui, 32.0, |ui| {
-        let half = widgets::col_width(ui.available_width());
-        let typed = widgets::number_field(ui, Id::unique("graybox_flatten_quality"), Lead::Text("Quality"), Some(c.quality), "×", half, 0.5);
+        // The whole row: half of it cuts "Quality".
+        let w = ui.available_width();
+        let typed = widgets::number_field(ui, Id::unique("graybox_flatten_quality"), Lead::Text("Quality"), Some(c.quality), "×", w, 0.5);
         if let Some(widgets::FieldEdit::Set(v) | widgets::FieldEdit::Scrub(v, _)) = typed
             && v.is_finite()
             && v > 0.0

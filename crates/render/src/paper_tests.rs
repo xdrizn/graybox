@@ -157,3 +157,21 @@ fn dump_pictures_when_asked() {
         save(&shot(&d, &ids, 4.0), &format!("{name}-400"));
     }
 }
+
+#[test]
+fn a_large_layer_is_quick() {
+    let mut d = Document::new("big");
+    let p = d.first_page().unwrap();
+    let r = d.create(p, NodeKind::Rectangle, "R", 0.0, 0.0, 4000.0, 3000.0).unwrap();
+    let n = d.get_mut(r).unwrap();
+    n.fills = vec![Paint::solid(Color::from_hex("c9a873").unwrap())];
+    n.effects = vec![Effect { kind: paper(|q| q.color_variation = 0.5), visible: true }];
+    let mut pix = Pixmap::new(4000, 3000).unwrap();
+    let t = std::time::Instant::now();
+    render_nodes_into(&d, &[r], &View { origin: (0.0, 0.0), scale: 1.0, width: 4000, height: 3000 }, &mut pix);
+    let ms = t.elapsed().as_millis();
+    println!("paper 4000 x 3000: {ms} ms");
+    // A debug build beside the whole suite only guards against one that never ends.
+    let limit = if cfg!(debug_assertions) { 30_000 } else { 2_000 };
+    assert!(ms < limit, "{ms} ms");
+}

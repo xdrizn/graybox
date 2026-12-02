@@ -3,6 +3,27 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G22.4 (2026-12-02): Texture, Paper and Flatten effects checked in the release app (a scratch
+  document, its own settings folder) and in every output.
+  - **Same look** on the canvas at 100% and 800%, in Present, in game Play (the UI over the
+    scene), in a PNG export at 4×, in SVG and PDF (the layers with Texture or Paper embedded as
+    pictures, the rest vectors) and in Unity sprites. The right click and the Design panel flatten
+    to a vector (the torn outline as paths, the same at 800%) and to a painting (the same look,
+    1600 × 600 pixels for a 400 × 150 layer at 4×).
+  - **Speed** (release build): a 4000 × 3000 layer takes about 0.85 s with Texture and the same
+    with Paper, once; the canvas draws only what is on screen and keeps it. Tests guard it
+    (`a_large_layer_is_quick` in `organic_tests` and `paper_tests`: 2 s in release).
+  - **Fixed while checking**: the Flatten effects button's arrow showed as an empty box (the UI
+    font has no arrow glyph) and the Quality field's label was cut ("Qual…"): now the label stays
+    "Flatten effects…" and Quality takes the whole row.
+  - **Known gap, not G22's to fix here: Unity sprites are cut at the layer's own box.** The export
+    draws each sprite over the layer's box (`unity_export.rs`, `world_bounds`), so whatever paints
+    past it is cut: a Texture's torn edge past the box comes out straight, a line is a sprite one
+    pixel tall, and (as before G22) drop shadows and outside strokes are cut too. The fix needs the
+    layout and the Live Link package (an image larger than its rect): a follow-up for the
+    `unity-livelink` agent.
+  - Browser build: `cargo xtask wasm` builds and lints it with Texture, Paper and Flatten in
+    (rows run in order there, not in parallel); not opened in a browser.
 - G22.3 (2026-12-02): **Flatten effects**: a layer's effects applied, the result a layer of its
   own in the same place, one undo step.
   - **What he sees**: right click on a layer with effects: **Flatten effects** (a painting at 4×)
@@ -37,7 +58,7 @@
     layer's own pixels only (nothing past its edge), so it is the same at every zoom and scale.
     Code: `crates/doc/src/paper.rs` (the settings), `crates/render/src/paper.rs` (drawing),
     `crates/ui-egui/src/game/paper_ui.rs` (the fields).
-  - **Exports**: PNG and Unity sprites draw it; SVG and PDF embed the layer as a picture (as they
+  - **Exports**: PNG and Unity sprites draw it (Unity cuts it at the layer's box: see G22.4); SVG and PDF embed the layer as a picture (as they
     do for Texture); the Figma file export and Android vector drawables leave it out with a
     warning (they have no such effect).
   - **Tests**: `crates/doc/src/paper_tests.rs` (3), `crates/render/src/paper_tests.rs` (9: the

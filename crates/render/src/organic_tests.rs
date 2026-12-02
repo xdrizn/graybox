@@ -148,6 +148,7 @@ fn a_large_layer_is_quick() {
     let t = std::time::Instant::now();
     render_nodes_into(&d, &[r], &View { origin: (-50.0, -50.0), scale: 1.0, width: 4100, height: 3100 }, &mut pix);
     let ms = t.elapsed().as_millis();
+    println!("texture 4000 x 3000: {ms} ms");
     // A debug build beside the whole test suite takes seconds (6.6 s seen): here it only guards
     // against a texture that never ends. A release build must be quick.
     let limit = if cfg!(debug_assertions) { 30_000 } else { 2_000 };

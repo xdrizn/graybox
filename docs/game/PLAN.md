@@ -321,8 +321,8 @@ Texture effects he can rely on for organic lines and shapes: the old Texture mad
 - [x] G22.3 Flatten effects: a layer's effects applied and turned into a vector (the textured
   outline as paths) or a painting or picture at 1×–8× or a typed quality; a command, the right
   click and the Design panel's Effects; one undo step.
-- [ ] G22.4 The same everywhere: canvas, Play, PNG, SVG, PDF, Unity, the browser build; quick on
-  large layers.
+- [x] G22.4 The same everywhere: canvas, Play, PNG, SVG, PDF, Unity, the browser build; quick on
+  large layers. (Unity sprites cut what paints past a layer's box, shadows included: a follow-up.)
 
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
