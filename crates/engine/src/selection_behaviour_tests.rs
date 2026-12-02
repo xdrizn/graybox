@@ -273,12 +273,11 @@ fn keyboard_selection() {
         ex(&mut s, cmd, json!({}));
         assert_eq!(sorted(s.selection()), sorted(after), "{why}");
     }
-    // Esc steps out to the parent, then deselects.
+    // Graybox: Esc deselects at once, nested or not, as Figma does (G21).
     ex(&mut s, "select.set", json!({"ids": [k.a]}));
     s.escape().unwrap();
-    assert_eq!(s.selection(), vec![k.g], "Esc selects the parent");
-    s.escape().unwrap();
-    assert_eq!(s.selection(), vec![k.f]);
+    assert_eq!(s.selection(), Vec::<NodeId>::new(), "Esc on a nested layer deselects");
+    ex(&mut s, "select.set", json!({"ids": [k.f]}));
     s.escape().unwrap();
     assert_eq!(s.selection(), Vec::<NodeId>::new(), "Esc on a top-level layer deselects");
 }

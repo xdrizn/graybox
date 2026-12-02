@@ -329,7 +329,7 @@ fn edit_delete_from_the_menu_removes_the_open_interaction_not_the_layer() {
 
 #[test]
 fn escape_closes_prototype_editor_without_deselecting_layer() {
-    let (s, a, _b, btn) = setup();
+    let (s, _a, _b, btn) = setup();
     let mut u = Ui::new(s);
     u.app.ui.right_tab = crate::RightTab::Prototype;
     u.run("select.set", json!({"ids": [btn]}));
@@ -344,13 +344,10 @@ fn escape_closes_prototype_editor_without_deselecting_layer() {
     assert_eq!(crate::proto_panel::editor(&u.ctx), None);
     assert_eq!(u.app.session.selection(), vec![btn], "layer remains selected");
 
-    // Second Escape steps out to parent frame.
+    // Second Escape deselects all (Graybox G21, as in Figma; upstream stepped out to the parent
+    // frame first).
     u.key(pos2(100.0, 100.0), egui::Key::Escape);
-    assert_eq!(u.app.session.selection(), vec![a], "steps out to parent frame");
-
-    // Third Escape deselects all.
-    u.key(pos2(100.0, 100.0), egui::Key::Escape);
-    assert!(u.app.session.selection().is_empty(), "selection cleared on third escape");
+    assert!(u.app.session.selection().is_empty(), "selection cleared on second escape");
 }
 
 /// After a click in the Pages list, Delete that removes an interaction ends the list's hold on the

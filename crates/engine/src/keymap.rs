@@ -208,7 +208,8 @@ pub static KEYS: &[Binding] = &[
     k(View, "view.layoutGrids", &["Shift+G", "Ctrl+G"]).win(&["Shift+G", "Ctrl+Shift+4"]),
     k(View, "view.rulers", &["Shift+R"]),
     k(View, "view.outlines", &["Shift+Cmd+O"]),
-    k(View, "view.pixelPreview", &["Ctrl+P"]).win(&["Ctrl+Alt+P"]),
+    // Graybox: Ctrl+Shift+P too, as Figma's Windows shortcuts panel shows (G21).
+    k(View, "view.pixelPreview", &["Ctrl+P"]).win(&["Ctrl+Alt+P", "Shift+Cmd+P"]),
     k(View, "view.comments", &["Shift+C"]),
     k(View, "view.multiplayerCursors", &["Alt+Cmd+\\"]),
     k(View, "view.snapPixel", &["Shift+Cmd+'"]),
@@ -321,10 +322,11 @@ pub static KEYS: &[Binding] = &[
     k(Transform, "object.resizeToFit", &["Alt+Shift+Cmd+R"]),
     k(Transform, "transform.rotationOrigin", &["Alt+R"]),
     // Arrange
-    k(Arrange, "arrange.front", &["Alt+Cmd+]"]).win(&["Shift+Cmd+]"]),
+    // Graybox: and the bracket alone, as Figma's Windows shortcuts panel shows (G21).
+    k(Arrange, "arrange.front", &["Alt+Cmd+]"]).win(&["Shift+Cmd+]", "]"]),
     k(Arrange, "arrange.forward", &["Cmd+]"]),
     k(Arrange, "arrange.backward", &["Cmd+["]),
-    k(Arrange, "arrange.back", &["Alt+Cmd+["]).win(&["Shift+Cmd+["]),
+    k(Arrange, "arrange.back", &["Alt+Cmd+["]).win(&["Shift+Cmd+[", "["]),
     k(Arrange, "align.left", &["Alt+A"]),
     k(Arrange, "align.hcenter", &["Alt+H"]),
     k(Arrange, "align.right", &["Alt+D"]),
