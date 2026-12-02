@@ -118,6 +118,13 @@ that scale: Export's + already adds the first row at the painting's resolution, 
 says so when a row is smaller ("Painted at 4×: export at 4x to keep every pixel"). A shape exports
 with what is painted inside it; Copy as PNG copies a painting at its resolution.
 
+**Layers while painting.** In Paint mode the Design panel starts with **Layers**: the paintings
+stacked in the same place as the open one, top first, each with a small picture, its name and an
+eye. **+** adds a clear painting right above the open one (same size, place and Resolution) and
+opens it. Click a row to paint on it, double-click its name to rename it, drag rows to reorder.
+Under the rows: the open painting's Opacity and Blend mode, **Duplicate**, **Merge down** (into the
+one below, as it shows) and **Delete**.
+
 **Moving a painted shape.** The painting goes with its shape when the shape is moved, turned, put in
 a frame or grouped. A click on the painted shape picks the *painting* (it is the layer on top), and
 dragging it then moves the paint inside the shape. To move the two together, select the shape in

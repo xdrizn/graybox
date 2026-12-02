@@ -3,6 +3,34 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.3 (2026-12-02): layers while painting. The owner wanted a layers panel like Photoshop's while
+  painting, for the paintings stacked on one shape, frame or part of the page.
+  - **What he sees**: in Paint mode the Design panel starts with a **Layers** section: one row per
+    painting in the same place as the open one (top first), each with a small picture of its paint,
+    its name, its opacity when under 100 %, a lock or clip mark, and an eye. The open painting's
+    row is lit. **+** in the section's title makes a new clear painting of the same size, place,
+    clip and Resolution right above the open one, named "Painting 2", 3…, and opens it (one undo
+    step). A click on a row opens that painting; a double click on its name renames it; dragging a
+    row above or below another reorders them; the eye hides or shows one. Under the rows, for the
+    open painting: Opacity, Blend mode, and **Duplicate** (a copy above it, opened), **Merge down**
+    (its paint goes into the painting below, as it shows: opacity, blend mode and clip; the one
+    below is then open) and **Delete** (the one below, or above, is then open). Alpha lock and clip
+    stay the buttons of the Painting section and the Paint bar. No + in the bottom bar; the left
+    Layers panel is as it was.
+  - Code: `crates/engine/src/cmd/paint_stack.rs` (new: `paint.stack`, `paint.above` "New paint
+    layer", `paint.merge` "Merge down"), `figcraft_render::paint_layer::merged` (the merged
+    pixels), `crates/ui-egui/src/game/paint/stack.rs` (the section). Hook in
+    `panels/right.rs` (`design`). The pixel panel's text buttons now have their name for screen
+    readers.
+  - Tests: 4 in `crates/engine/src/paint_stack_tests.rs` (the new layer: same box, clip,
+    place, name, one undo step; what is in a stack; merge down of a half-transparent layer; what is
+    refused), 2 in `crates/ui-egui/src/game/paint/stack_tests.rs` (+ and a row click, the eye,
+    Merge down and Delete, driven as a person would).
+  - Checked in the release app (scratch document, own APPDATA, off screen): a rectangle with a
+    painting, Paint mode: the Layers section at the top with its row; + made "Painting 2" above
+    and opened it (one undo step "New paint layer"); a double click renamed it "Shadow"; at 50 %
+    its row says so; Merge down left one painting that looks the same (the bar half see-through);
+    a row dragged below the other reordered them.
 - G20.2 (2026-12-02): sharp exports. The owner: "the export is coming out at very low resolution."
   - **The cause**: an export is drawn at its export scale, not at the painting's resolution. A
     painting in a 100 × 80 triangle exported at 1× is 100 × 80 pixels however finely it is painted
@@ -2027,6 +2055,20 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20.3 (2026-12-02), without the owner, Photoshop's and Procreate's way:
+  - **A stack is the paintings drawn in the same place**: next to each other in the layers, with
+    the same box (on the same shape, frame or part of the page). A pencil line drawn inside between
+    them does not break it; any other layer does. Why: a shape can hold paintings at different
+    places, and those are not layers of one picture.
+  - **A new layer is clear, above the open one, the same box, clip and Resolution**, named
+    "Painting N" (Procreate's "Layer N"), and opens.
+  - **Merge down merges as it shows** (the upper's opacity, blend mode and clip baked in); the one
+    below keeps its own opacity and blend mode. A hidden layer is not merged (refused; Photoshop
+    greys it out).
+  - **Delete is greyed out on the last layer of a stack** (Procreate keeps one layer); delete the
+    shape for that.
+  - **Alpha lock and clip are not repeated in the section**: they are already beside Resolution in
+    the Painting section and in the Paint bar; a row shows a mark when on.
 - G20.2 (2026-12-02), without the owner: a layer exports with what is drawn inside it (its
   clipped paintings and lines), as the canvas shows it (Figma exports a layer alone, but here a
   painting inside a shape is part of the shape, G20.1). The first export row of a layer with a
@@ -2831,6 +2873,9 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G20.3 layers while painting. `crates/ui-egui/src/panels/right.rs` `design`: after the header,
+  `game::paint::sidebar` (the Layers section in Paint mode), then a separator when it showed.
+  `crates/ui-egui/src/game/pixel/panel.rs` is ours (`text_button` now names itself for screen readers).
 - G20.2 sharp exports. `crates/engine/src/cmd/edit.rs` `export.add`: the first row of a layer with
   a painting is `paint_layer::export::first_setting`. `crates/engine/src/cmd/file/export.rs`:
   `drawn_layers` adds `export::with_riders`, `copy_png` copies at `export::copy_scale`.
@@ -3352,7 +3397,7 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - Dev machine (Arch): the web target comes from `pacman -S rust-wasm` (no rustup).
 
 ## Next
-- G20 (painting at any size, exports, layers and colour while painting): G20.1 done; G20.2 done; next G20.3 (layers while painting) and G20.4 (the colour panel pinned).
+- G20 (painting at any size, exports, layers and colour while painting): G20.1, G20.2 and G20.3 done; next G20.4 (the colour panel pinned).
 - G19 (frames that can do what shapes do; spec
   [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1
   and G19.2 are done. Next G19.3: Corner radius in the panel for a shaped frame, the vector

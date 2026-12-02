@@ -159,6 +159,7 @@ pub(crate) fn text_button(ui: &mut Ui, label: &str, tip: &str, t: &Tokens, enabl
     let font = crate::theme::regular(11.0);
     let w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.text).size().x + 14.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0), if enabled { Sense::click() } else { Sense::hover() });
+    crate::a11y::named_button(&resp, label);
     let fill = if enabled && resp.hovered() { t.hover } else { t.field };
     ui.painter().rect_filled(r, CornerRadius::same(4), fill);
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, if enabled { t.text } else { t.text_tertiary });

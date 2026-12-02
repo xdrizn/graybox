@@ -294,3 +294,48 @@ pub(crate) fn fill(ctx: &Ctx, pix: &mut Pixmap, path: &tiny_skia::Path, n: &Node
     }
     true
 }
+
+/// Painting `upper` merged down into painting `lower` (G20.3), on `lower`'s pixels: `upper` drawn
+/// over it as it shows (its opacity and blend mode, through `lower`'s alpha when clipped to it).
+/// The two share a parent. None when either is no painting or `upper` can't be placed on `lower`.
+pub fn merged(doc: &Document, upper: NodeId, lower: NodeId) -> Option<Raster> {
+    let (up, low) = (doc.node(upper)?, doc.node(lower)?);
+    let (low_paint, up_paint) = (PaintLayer::load(&low.plugin_data)?, PaintLayer::load(&up.plugin_data)?);
+    let base = low_paint.compose(low_paint.bounds(), |k| tile(doc, k))?;
+    let mut out = Pixmap::from_vec(base.premultiplied(), IntSize::from_wh(low_paint.width, low_paint.height)?)?;
+    let Some((_, pm)) = picture(doc, up) else { return Raster::from_premultiplied(out.width(), out.height(), out.data().to_vec()) };
+    // clipped to `lower`: only as much as it shows
+    let pm = match figcraft_doc::paint_tiles::clip(doc, up) {
+        Clip::By(by) if by == lower => {
+            let cover = clip_coverage(doc, upper)?;
+            let mut masked = (*pm).clone();
+            for (px, c) in masked.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(cover) {
+                for v in px.iter_mut() {
+                    *v = ((u32::from(*v) * u32::from(c) + 127) / 255) as u8;
+                }
+            }
+            Arc::new(masked)
+        }
+        _ => pm,
+    };
+    // `upper`'s pixels → its box → the parent → `lower`'s box → `lower`'s pixels
+    let to_lower = low.transform.inverse() * up.transform * Affine::scale(up_paint.scale());
+    let xf = Affine::scale(1.0 / low_paint.scale()) * to_lower;
+    if low.transform.determinant().abs() <= 1e-12 || !xf.as_coeffs().iter().all(|c| c.is_finite()) {
+        return None;
+    }
+    let [a, b, c, d, e, f] = xf.as_coeffs();
+    let aligned = (a - 1.0).abs() < 1e-9
+        && (d - 1.0).abs() < 1e-9
+        && b.abs() < 1e-9
+        && c.abs() < 1e-9
+        && (e - e.round()).abs() < 1e-6
+        && (f - f.round()).abs() < 1e-6;
+    let paint = tiny_skia::PixmapPaint {
+        opacity: up.opacity.clamp(0.0, 1.0),
+        blend_mode: crate::paint::ts_blend(up.blend),
+        quality: if aligned { FilterQuality::Nearest } else { FilterQuality::Bicubic },
+    };
+    out.draw_pixmap(0, 0, (*pm).as_ref(), &paint, ts_transform(xf), None);
+    Raster::from_premultiplied(out.width(), out.height(), out.data().to_vec())
+}

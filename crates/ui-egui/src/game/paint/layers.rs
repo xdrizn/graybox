@@ -39,7 +39,7 @@ fn grid(r: Rect) -> impl Fn(f32, f32) -> egui::Pos2 {
 
 /// The alpha lock's mark: a sheet half painted and half clear (a checker), with a padlock on its
 /// corner.
-fn lock_mark(painter: &egui::Painter, r: Rect, color: Color32) {
+pub(super) fn lock_mark(painter: &egui::Painter, r: Rect, color: Color32) {
     let at = grid(r);
     let sheet = Rect::from_two_pos(at(1.5, 2.0), at(10.5, 11.0));
     painter.rect_stroke(sheet, CornerRadius::same(1), Stroke::new(1.0, color.gamma_multiply(0.75)), egui::StrokeKind::Inside);
@@ -53,7 +53,7 @@ fn lock_mark(painter: &egui::Painter, r: Rect, color: Color32) {
 }
 
 /// The clipping mask's mark: an arrow turning down onto the layer below (a bar).
-fn clip_mark(painter: &egui::Painter, r: Rect, color: Color32) {
+pub(super) fn clip_mark(painter: &egui::Painter, r: Rect, color: Color32) {
     let at = grid(r);
     let pen = Stroke::new(1.4, color);
     painter.add(Shape::line(vec![at(2.5, 3.0), at(9.0, 3.0), at(9.0, 10.0)], pen));

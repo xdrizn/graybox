@@ -33,6 +33,7 @@ mod panel;
 mod pen;
 mod resolution;
 mod select;
+mod stack;
 mod steady;
 #[cfg(test)]
 mod tests;
@@ -1296,4 +1297,9 @@ fn paint_waiting(app: &mut FigApp) {
             app.paint.open = Some(open);
         }
     }
+}
+
+/// The top of the Design panel while painting (G20.3): the Layers of the open painting.
+pub(crate) fn sidebar(app: &mut FigApp, ui: &mut egui::Ui, doc: &Document) -> bool {
+    stack::section(app, ui, doc)
 }

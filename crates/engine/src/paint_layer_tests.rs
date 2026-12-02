@@ -35,6 +35,10 @@ mod stretch;
 #[path = "paint_export_tests.rs"]
 mod export;
 
+// (G20.3: the paintings stacked in one place, as layers)
+#[path = "paint_stack_tests.rs"]
+mod stack;
+
 use crate::cmd::file::{file_bytes, load_bytes};
 use crate::cmd::paint_layer::set_test_rasterizer;
 

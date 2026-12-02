@@ -31,6 +31,8 @@ use crate::layers_drag_tests::Ui;
 mod resolution;
 #[path = "select_tests.rs"]
 mod select;
+#[path = "stack_tests.rs"]
+mod stack;
 #[path = "vector_tests.rs"]
 mod vector;
 

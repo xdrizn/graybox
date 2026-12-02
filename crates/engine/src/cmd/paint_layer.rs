@@ -41,6 +41,10 @@ pub mod stretch;
 #[path = "paint_export.rs"]
 pub mod export;
 
+// (G20.3: the paintings stacked in one place, as layers)
+#[path = "paint_stack.rs"]
+pub mod stack;
+
 /// The size a paint layer is made with when none is given.
 const DEFAULT_SIDE: u32 = 1024;
 /// How far outside the layer a point may be given (pixels); further is brought in.
@@ -84,6 +88,7 @@ pub fn specs() -> Vec<CommandSpec> {
     let mut all = own_specs();
     all.extend(select::specs());
     all.extend(pencil::specs());
+    all.extend(stack::specs());
     all
 }
 

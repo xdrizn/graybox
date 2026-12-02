@@ -319,7 +319,7 @@ make either the painting or the triangle bigger, never both.
   their resolution; past 4096 pixels a side the resolution steps down and the Paint bar says so.
 - [x] G20.2 Sharp exports: every layer kind at 0.5× to 4× or a width/height, paintings with all their
   pixels, frames with their paintings, Copy as PNG the same.
-- [ ] G20.3 Layers while painting: a Layers section in the right sidebar in Paint mode for the
+- [x] G20.3 Layers while painting: a Layers section in the right sidebar in Paint mode for the
   paintings stacked in the same place (thumbnail, name, eye, new, delete, duplicate, rename, drag,
   opacity, blend mode, alpha lock, clip, merge down).
 - [ ] G20.4 The colour panel pinned in the right sidebar while painting, remembered.
