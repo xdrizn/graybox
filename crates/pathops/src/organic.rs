@@ -1,17 +1,20 @@
-//! Graybox: stretch brush shapes with a taper you can turn off or size, and organic brushes made
-//! in code (no brush images): a brush pen whose width varies like pen pressure, a dry brush that
-//! breaks into strands, chalk with rough edges and grain, and a chisel marker.
+//! Graybox: stretch brush shapes with a taper you can turn off or size, and brushes made in code
+//! (no brush images). The vector brushes of the Brush menu (G23: Smooth, Ink, Brush pen,
+//! Calligraphy, Pencil, Charcoal, Dry brush) are in [`kit`]; this file keeps what they share and the
+//! older shapes files may still use (Ribbon, Bristle, Chalk, Marker), drawn as they always were.
 //!
 //! A stretch shape spans x 0..1 along a subpath and y across it in stroke weights (y within
 //! [`figcraft_doc::Brush::SHAPE_REACH`]). Its texture is laid out by the subpath's length in
 //! stroke weights (`aspect`), so a long stroke gets more texture, not a stretched one.
+
+pub mod kit;
 
 use crate::width::Polyline;
 use figcraft_doc::Brush;
 use figcraft_geom::kurbo::{BezPath, Point};
 
 /// The most texture laid out along one subpath, in stroke weights (longer ones repeat coarser).
-const MAX_ASPECT: f64 = 2_000.0;
+pub(crate) const MAX_ASPECT: f64 = 2_000.0;
 
 /// A preset's own taper: the parts of the length its start and end thin over.
 pub fn default_taper(id: &str) -> (f64, f64) {
@@ -19,9 +22,11 @@ pub fn default_taper(id: &str) -> (f64, f64) {
         "taper" => (0.5, 0.5),
         "ink" => (0.04, 0.3),
         "bristle" => (0.08, 0.12),
-        "brushpen" => (0.08, 0.2),
+        "brushpen" => (0.15, 0.35),
         "dry" => (0.05, 0.2),
         "chalk" => (0.01, 0.03),
+        "pencil" => (0.03, 0.08),
+        "charcoal" => (0.02, 0.05),
         _ => (0.0, 0.0),
     }
 }
@@ -50,6 +55,34 @@ pub fn envelope(x: f64, (start, end): (f64, f64)) -> f64 {
     a * b
 }
 
+/// A width-profile scale `s` (pen pressure) after the brush's Pressure setting: its swing away
+/// from 1 stretched by the setting (0: an even width, 1: as drawn, 2: twice the swing).
+pub fn pressed(brush: &Brush, s: f64) -> f64 {
+    if !s.is_finite() {
+        return 1.0;
+    }
+    (1.0 + (s - 1.0) * brush.pressure_or_default()).max(0.0)
+}
+
+/// A closed subpath that starts where `brush` has its ends meet (its Seam setting, else halfway
+/// along the longest segment, so a stretch brush's two ends meet on a straight stretch, not at a
+/// corner). Open subpaths are returned as they are.
+pub fn seam(line: &Polyline, brush: &Brush) -> Polyline {
+    match brush.seam.filter(|v| v.is_finite()) {
+        Some(at) if line.closed && line.points.len() >= 3 => {
+            let s = at.rem_euclid(1.0) * line.length();
+            let i = line.lengths.partition_point(|l| *l <= s).clamp(1, line.points.len() - 1);
+            let (Some(a), Some(b), Some(la), Some(lb)) = (line.points.get(i - 1), line.points.get(i), line.lengths.get(i - 1), line.lengths.get(i))
+            else {
+                return line.clone();
+            };
+            let u = if lb - la > 1e-12 { ((s - la) / (lb - la)).clamp(0.0, 1.0) } else { 0.0 };
+            rotated(line, i - 1, a.lerp(*b, u))
+        }
+        _ => seam_on_a_side(line),
+    }
+}
+
 /// A closed subpath that starts halfway along its longest segment, so a stretch brush's two ends
 /// meet on a straight stretch, not at a corner. Open subpaths are returned as they are.
 pub fn seam_on_a_side(line: &Polyline) -> Polyline {
@@ -64,13 +97,17 @@ pub fn seam_on_a_side(line: &Polyline) -> Polyline {
         .fold((0, 0.0), |best, (i, l)| if l > best.1 { (i, l) } else { best });
     let i = longest.0;
     let (Some(a), Some(b)) = (line.points.get(i), line.points.get(i + 1)) else { return line.clone() };
-    let mid = a.midpoint(*b);
+    rotated(line, i, a.midpoint(*b))
+}
+
+/// Closed `line` started at `start`, a point on its segment `i` (from point `i` to `i + 1`).
+fn rotated(line: &Polyline, i: usize, start: Point) -> Polyline {
     // The points after the seam to the end (the end is the start again), then on from the second.
     let n = line.points.len();
-    let mut points = vec![mid];
-    points.extend(line.points.iter().skip(i + 1).take(n - 1 - i).copied());
+    let mut points = vec![start];
+    points.extend(line.points.iter().skip(i + 1).take(n.saturating_sub(1 + i)).copied());
     points.extend(line.points.iter().skip(1).take(i).copied());
-    points.push(mid);
+    points.push(start);
     let mut out = Polyline { points: Vec::with_capacity(points.len()), lengths: Vec::with_capacity(points.len()), closed: true };
     for p in points {
         match out.points.last() {
@@ -91,7 +128,7 @@ pub fn seam_on_a_side(line: &Polyline) -> Polyline {
 }
 
 /// A repeatable pseudo-random number in 0..1 for `i`, channel `k` (splitmix64).
-fn rand(seed: u32, i: u64, k: u64) -> f64 {
+pub(crate) fn rand(seed: u32, i: u64, k: u64) -> f64 {
     let mut z = u64::from(seed) ^ i.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x6A09_E667_F3BC_C908;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -111,7 +148,7 @@ fn noise(seed: u32, k: u64, x: f64) -> f64 {
 }
 
 /// A closed band over x `x0..x1` in `n` steps between edges `f(x) = (top, bottom)`.
-fn band(p: &mut BezPath, x0: f64, x1: f64, n: usize, f: impl Fn(f64) -> (f64, f64)) {
+pub(crate) fn band(p: &mut BezPath, x0: f64, x1: f64, n: usize, f: impl Fn(f64) -> (f64, f64)) {
     let n = n.max(1);
     let xs = (0..=n).map(|i| x0 + (x1 - x0) * i as f64 / n as f64);
     for (i, x) in xs.clone().enumerate() {
@@ -124,9 +161,14 @@ fn band(p: &mut BezPath, x0: f64, x1: f64, n: usize, f: impl Fn(f64) -> (f64, f6
     p.close_path();
 }
 
-/// The stretch shape of preset `id` for a subpath `aspect` stroke weights long (`None`: not a
-/// stretch preset). `closed`: the subpath is a loop, so a marker has no chisel cut at its seam.
-pub fn stretch_unit(id: &str, brush: &Brush, aspect: f64, closed: bool) -> Option<BezPath> {
+/// The stretch shape of preset `id` along subpath `line` (already started at its seam) drawn
+/// `width` wide (`None`: not a stretch preset).
+pub fn stretch_unit(id: &str, brush: &Brush, line: &Polyline, width: f64) -> Option<BezPath> {
+    if kit::handles(id) {
+        return kit::unit(id, brush, line, width);
+    }
+    let aspect = line.length() / width.abs().max(1e-9);
+    let closed = line.closed;
     let taper = taper_of(brush);
     let a = if aspect.is_finite() { aspect.clamp(1e-3, MAX_ASPECT) } else { 1.0 };
     // Samples along the length: about four per stroke weight.
@@ -135,12 +177,6 @@ pub fn stretch_unit(id: &str, brush: &Brush, aspect: f64, closed: bool) -> Optio
     let seed = brush.seed;
     let mut p = BezPath::new();
     match id {
-        "taper" => band(&mut p, 0.0, 1.0, n, |x| (-0.375 * env(x), 0.375 * env(x))),
-        // A blunt start, uneven edges and a long tail.
-        "ink" => band(&mut p, 0.0, 1.0, n, |x| {
-            let w = env(x);
-            (-0.5 * w + 0.04 * (9.0 * std::f64::consts::PI * x).sin() * w, 0.45 * w + 0.04 * (13.0 * std::f64::consts::PI * x + 1.0).sin() * w)
-        }),
         // Edges that cross three times: a twisting ribbon.
         "ribbon" => band(&mut p, 0.0, 1.0, n, |x| {
             let c = 0.5 * (3.0 * std::f64::consts::PI * x).cos() * env(x);
@@ -157,12 +193,6 @@ pub fn stretch_unit(id: &str, brush: &Brush, aspect: f64, closed: bool) -> Optio
                 });
             }
         }
-        // Width that swells and thins along the stroke, like pressure on a brush pen.
-        "brushpen" => band(&mut p, 0.0, 1.0, n, |x| {
-            let w = env(x) * (0.62 + 0.38 * noise(seed, 1, x * a / 5.0));
-            (-0.5 * w, (0.44 + 0.04 * noise(seed, 2, x * a / 3.0)) * w)
-        }),
-        "dry" => dry(&mut p, a, n, taper, seed),
         "chalk" => chalk(&mut p, a, n, taper, seed),
         // A chisel tip: flat, even and cut on a slant at both ends.
         "marker" => {
@@ -182,37 +212,6 @@ pub fn stretch_unit(id: &str, brush: &Brush, aspect: f64, closed: bool) -> Optio
         _ => return None,
     }
     Some(p)
-}
-
-/// Seven strands of uneven thickness that break up more and more towards the end, as a brush
-/// running out of paint does.
-fn dry(p: &mut BezPath, a: f64, n: usize, taper: (f64, f64), seed: u32) {
-    const STRANDS: u64 = 7;
-    for j in 0..STRANDS {
-        let y = -0.42 + 0.84 * j as f64 / (STRANDS - 1) as f64;
-        let h = 0.035 + 0.035 * rand(seed, j, 10);
-        let wobble = 0.03 * (rand(seed, j, 11) - 0.5);
-        // Walk along the strand in stroke weights: a run of paint, then a gap.
-        let mut pos = rand(seed, j, 12) * 0.6;
-        let mut k = 0u64;
-        while pos < a && k < 4_000 {
-            let t = pos / a;
-            let run = (1.5 + 7.0 * rand(seed, j * 4_096 + k, 13)) * (1.0 - 0.65 * t);
-            let end = (pos + run.max(0.3)).min(a);
-            let (x0, x1) = (pos / a, end / a);
-            let steps = (((x1 - x0) * n as f64).ceil() as usize).clamp(4, 256);
-            // Each run thins to its own ends over a fifth of a weight.
-            let fade = 0.2 / a;
-            band(p, x0, x1, steps, |x| {
-                let ends = ((x - x0) / fade).min((x1 - x) / fade).clamp(0.0, 1.0).sqrt();
-                let w = h * envelope(x, taper).sqrt() * ends;
-                (y + wobble - w, y + wobble + w)
-            });
-            let gap = (0.15 + 1.1 * rand(seed, j * 4_096 + k, 14)) * (0.4 + 1.6 * t);
-            pos = end + gap;
-            k += 1;
-        }
-    }
 }
 
 /// A band with rough edges and grain: small holes wound the other way, which the non-zero fill

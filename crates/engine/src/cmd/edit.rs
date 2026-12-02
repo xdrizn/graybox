@@ -399,7 +399,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "stroke.brush",
             "Brush",
-            "{ids?, preset (taper|ink|ribbon|bristle|brushpen|dry|chalk|marker: stretched along the path; dots|stars|confetti|leaves: scattered along it | null: plain), spacing? (× weight), sizeJitter? (0-1), rotationJitter? (0-1), scatter? (0-4 × weight), seed?, taper? (false: no thinning at the ends), taperStart? taperEnd? (0-1 of the length)}  layers without a stroke get a black one",
+            "{ids?, preset (taper (Smooth)|ink|brushpen|nib (Calligraphy)|pencil|charcoal|dry: the vector brushes; ribbon|bristle|chalk|marker: older stretched ones; dots|stars|confetti|leaves: scattered along it | null: plain), spacing? (× weight), sizeJitter? (0-1), rotationJitter? (0-1), scatter? (0-4 × weight), seed?, taper? (false: no thinning at the ends), taperStart? (0-1 of the length), taperEnd? (0-1 of the length), organic? (0 clean - 1 rough), grain? (0-1), pressure? (0-2; 1 as drawn), fadeStart? (0-1 of the length), fadeEnd? (0-1 of the length), loopEnds? (false: an even loop on a closed shape), seam? (0-1 along a closed shape), angle? (degrees: the Calligraphy nib)}  layers without a stroke get a black one",
             true,
             stroke_brush
         ),

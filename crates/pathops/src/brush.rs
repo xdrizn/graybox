@@ -24,7 +24,7 @@ pub struct Preset {
 
 /// The built-in brushes, stretch first.
 pub const PRESETS: &[Preset] = &[
-    Preset { id: "taper", label: "Taper", kind: BrushKind::Stretch },
+    Preset { id: "taper", label: "Smooth", kind: BrushKind::Stretch }, // Graybox: was "Taper", like the setting.
     Preset { id: "ink", label: "Ink", kind: BrushKind::Stretch },
     Preset { id: "ribbon", label: "Ribbon", kind: BrushKind::Stretch },
     Preset { id: "bristle", label: "Bristle", kind: BrushKind::Stretch },
@@ -33,6 +33,10 @@ pub const PRESETS: &[Preset] = &[
     Preset { id: "dry", label: "Dry brush", kind: BrushKind::Stretch },
     Preset { id: "chalk", label: "Chalk", kind: BrushKind::Stretch },
     Preset { id: "marker", label: "Marker", kind: BrushKind::Stretch },
+    // Graybox (G23): the vector brushes (`crate::organic::kit`).
+    Preset { id: "nib", label: "Calligraphy", kind: BrushKind::Stretch },
+    Preset { id: "pencil", label: "Pencil", kind: BrushKind::Stretch },
+    Preset { id: "charcoal", label: "Charcoal", kind: BrushKind::Stretch },
     Preset { id: "dots", label: "Dots", kind: BrushKind::Scatter },
     Preset { id: "stars", label: "Stars", kind: BrushKind::Scatter },
     Preset { id: "confetti", label: "Confetti", kind: BrushKind::Scatter },
@@ -139,15 +143,16 @@ pub fn outline(path: &BezPath, width: f64, props: &StrokeProps, brush: &Brush) -
     let lines = polylines(path)?;
     // Sanitized once: at most 64 points, so each sample's symmetry scan stays cheap.
     let profile = props.profile().map(|pr| pr.sanitized());
-    let scale = |t: f64| width * profile.as_ref().map_or(1.0, |pr| pr.scale_at(t));
+    // Graybox (G23): the brush's Pressure setting stretches the profile's swings.
+    let scale = |t: f64| width * profile.as_ref().map_or(1.0, |pr| crate::organic::pressed(brush, pr.scale_at(t)));
     let mut out = BezPath::new();
     match p.kind {
         BrushKind::Stretch => {
             let steps = (MAX_STRETCH_STEPS / lines.len().max(1)).clamp(8, STRETCH_STEPS);
             for line in &lines {
                 // Graybox: a loop's seam on a side, a shape laid out by the subpath's length.
-                let line = crate::organic::seam_on_a_side(line);
-                let unit = crate::organic::stretch_unit(p.id, brush, line.length() / width.abs().max(1e-9), line.closed)?;
+                let line = crate::organic::seam(line, brush);
+                let unit = crate::organic::stretch_unit(p.id, brush, &line, width)?;
                 stretch(&mut out, &unit, &line, steps, &scale);
             }
         }
