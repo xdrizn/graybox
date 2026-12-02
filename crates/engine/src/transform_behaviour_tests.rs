@@ -545,14 +545,15 @@ fn frames_resize_with_constraints_and_cmd_ignores_them() {
 #[test]
 fn lines_and_text() {
     let mut s = session();
-    // A line's ends set its length and angle; Shift keeps the angle to 45° steps.
+    // A line's ends set its length and angle; Shift keeps the line's own angle (Graybox G21, as
+    // in Figma; upstream snapped to 45° steps).
     let l = id(&ex(&mut s, "shape.line", json!({"x": 0, "y": 0, "width": 100})));
     ex(&mut s, "select.set", json!({"ids": [l]}));
     drag(&mut s, Point::new(100.0, 0.0), Point::new(60.0, 80.0), NONE);
     assert!(near(size(&s, l).0, 100.0) && near(rotation(&s, l).abs(), 53.13010235415598), "{} {}", size(&s, l).0, rotation(&s, l));
     ex(&mut s, "edit.undo", json!({}));
     drag(&mut s, Point::new(100.0, 0.0), Point::new(60.0, 80.0), SHIFT);
-    assert!(near(rotation(&s, l).abs(), 45.0), "{}", rotation(&s, l));
+    assert!(near(rotation(&s, l).abs(), 0.0) && near(size(&s, l).0, 60.0), "{} {}", size(&s, l).0, rotation(&s, l));
     // Text: a side handle makes auto-width text fixed width (auto height); another handle a fixed
     // box.
     let t = id(&ex(&mut s, "text.create", json!({"text": "Hello world", "x": 0, "y": 200})));

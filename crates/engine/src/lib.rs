@@ -34,6 +34,10 @@ mod pen_tests;
 mod design_eraser;
 #[cfg(test)]
 mod design_eraser_tests;
+// Graybox: dragging a line's ends as Figma does (G21).
+mod line_ends;
+#[cfg(test)]
+mod line_tool_tests;
 pub mod proto_run;
 pub mod pseudo;
 mod rect_to_frame;
@@ -41,6 +45,8 @@ mod selection;
 mod sharing;
 mod shift_select;
 mod unity_export;
+// Graybox: leaving vector edit with nothing edited keeps a line a line (G21).
+mod vector_untouched;
 mod weld;
 // Graybox: the page layout of a document version, shared by PDF, canvas card and web (G13.3).
 mod docs_page;

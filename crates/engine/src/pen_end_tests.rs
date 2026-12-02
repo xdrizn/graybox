@@ -52,11 +52,14 @@ fn escape_keeps_the_vector_in_edit_mode_with_the_pen() {
         click(&mut s, 200.0, 300.0);
         assert_eq!(layers(&s), 1, "no new layer");
         assert_eq!(shape(&s, id), (4, 2), "two separate paths in one vector network");
-        // Escape ends that path, the next one leaves edit mode.
+        // Escape ends that path; Graybox: the next takes the Move tool and the third leaves edit
+        // mode, as in Figma (G21).
         s.escape().unwrap();
         assert!(s.ds().unwrap().vector_edit.is_some());
         s.escape().unwrap();
-        assert!(s.ds().unwrap().vector_edit.is_none(), "the second Escape leaves edit mode");
+        assert_eq!(s.ds().unwrap().vector_edit.as_ref().map(|v| v.tool), Some(VTool::Move));
+        s.escape().unwrap();
+        assert!(s.ds().unwrap().vector_edit.is_none(), "the third Escape leaves edit mode");
         assert_eq!(s.ds().unwrap().selection, vec![id]);
     }
 }
