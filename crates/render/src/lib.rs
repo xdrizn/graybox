@@ -25,6 +25,8 @@ mod nine_slice;
 // Graybox: organic Texture and the Paper effect (G22).
 pub mod organic;
 pub mod paper;
+// Graybox: a layer's pixels traced into outlines (Flatten effects to vector, G22).
+pub mod trace;
 // Graybox: tilted layers (3D rotation, G17).
 mod tilt;
 // Graybox: pixel layers drawn sharp (G16).

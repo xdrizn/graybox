@@ -3,6 +3,27 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G22.3 (2026-12-02): **Flatten effects**: a layer's effects applied, the result a layer of its
+  own in the same place, one undo step.
+  - **What he sees**: right click on a layer with effects: **Flatten effects** (a painting at 4×)
+    and **Flatten effects to vector**, under Outline stroke. In the Design panel, under the
+    Effects list: **Flatten effects…** opens Painting / Picture / Vector, the quality (1×, 2×,
+    4×, 8× or a typed number, pixels a unit) and **Flatten**; a line under it says what happens
+    or why it can't (in red).
+  - **Painting**: a paint layer drawn with every effect (texture, Paper, shadows…), brushes go on
+    over it. **Picture**: a rectangle with the look as its image fill. **Vector**: the outline
+    torn by the Texture, traced into smooth editable paths and filled with the layer's own
+    paints (a stroke becomes a second vector); the other effects stay on.
+  - It keeps the layer's name, place among the layers, rotation, opacity, blend mode,
+    constraints, prototype links and export settings.
+  - Commands: `effect.flatten {ids?, to? painting|picture|vector, quality?}` and
+    `effect.flattenToVector {ids?, quality?}` (our `crates/engine/src/cmd/flatten_effects.rs`);
+    the outline tracing is our `crates/render/src/trace.rs`; the panel and menu are our
+    `crates/ui-egui/src/game/flatten_ui.rs`.
+  - **Tests**: `crates/engine/src/flatten_effects_tests.rs` (10: the same look as a painting, a
+    picture and a vector; fill and stroke; a line; a turned layer; a large layer; refusals that
+    change nothing; junk), `trace.rs`'s own (2), `crates/ui-egui/src/game/flatten_ui_tests.rs`
+    (the right click and the panel).
 - G22.2 (2026-12-02): **Paper**, a new effect for an aged paper or painted surface.
   - **What he sees**: "Paper" in the effect type list (after CRT). It covers the layer with soft
     organic patches: some lighter, some darker, some thinner (more see-through), with fine
@@ -2018,6 +2039,18 @@
     patches on every layer (an instance matches its main); change the Seed for other patches.
   - **Paper never paints past the layer's own pixels** and never makes them more opaque than they
     were: lighter goes towards white, darker towards black, thinner towards transparent.
+  - **Flatten effects makes a painting by default**, at 4 pixels a unit (sharp at 400%), so
+    brushes can go on over it; Picture (an image fill) and Vector are the other choices. The
+    reference tool has no such command (its Flatten joins vectors), so it is our own.
+  - **Flatten to vector takes only the Texture into the outline**; shadows, blurs, noise and Paper
+    stay on the new vector as effects (the look is kept, and they stay editable). A fill and a
+    stroke become two vectors ("Fill", "Stroke") in a group named like the layer; a line is one.
+    Layers that hold others (frames, groups), paintings and pixel art go to a painting or picture
+    instead: one outline can't keep their colours.
+  - **Backdrop effects (background blur, glass, CRT) stay as effects** on a painting or picture:
+    they read what is under the layer, which changes. Hidden effects are left out.
+  - **A layer too large for the quality lowers it to fit** (a painting is at most 4096 pixels a
+    side, a picture 8192); the command answers the quality it used.
 - G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
   style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
   going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
@@ -2801,6 +2834,17 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G22.3 Flatten effects (the command, tracing, panel and menu are ours:
+  `crates/engine/src/cmd/flatten_effects.rs`, `crates/render/src/trace.rs`,
+  `crates/ui-egui/src/game/flatten_ui.rs`, each with tests):
+  - `crates/engine/src/cmd.rs`: `pub mod flatten_effects;` and `list.extend(flatten_effects::specs());`.
+  - `crates/engine/src/lib.rs`: `mod flatten_effects_tests;`.
+  - `crates/engine/src/tests.rs` `every_command_survives_junk_params`: three junk rows.
+  - `crates/render/src/lib.rs`: `pub mod trace;`.
+  - `crates/ui-egui/src/panels/right/effects.rs` `effects`: last line calls
+    `game::flatten_ui::panel`.
+  - `crates/ui-egui/src/menus.rs`, the canvas context menu (6 lines, before our Turn into frame
+    hook): the two Flatten effects items after Outline stroke when `game::flatten_ui::offered`.
 - G22.2 Paper (the settings, drawing and fields are ours: `crates/doc/src/paper.rs`,
   `crates/render/src/paper.rs`, `crates/ui-egui/src/game/paper_ui.rs`, each with tests):
   - `crates/doc/src/lib.rs`: `pub mod paper; pub use paper::Paper;` and `mod paper_tests;`.

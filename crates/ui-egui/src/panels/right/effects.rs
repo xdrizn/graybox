@@ -96,6 +96,8 @@ pub(super) fn effects(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[Node
             }
         }
     }
+    // Graybox: Flatten effects under the list (G22).
+    crate::game::flatten_ui::panel(app, ui, &ids);
 }
 
 /// Salt of the flags that keep effect rows' settings open.

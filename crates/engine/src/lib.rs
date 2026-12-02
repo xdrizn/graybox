@@ -355,6 +355,7 @@ mod facilitate_tests;
 mod fig_export_assets_tests;
 #[cfg(test)]
 mod fig_export_tests;
+// Graybox: Flatten effects (G22).
 #[cfg(test)]
 mod fig_font_names_tests;
 #[cfg(test)]
@@ -363,6 +364,8 @@ mod fig_import_tests;
 mod fill_none_tests;
 #[cfg(test)]
 mod finite_geometry_tests;
+#[cfg(test)]
+mod flatten_effects_tests;
 #[cfg(test)]
 mod frame_guides_tests;
 #[cfg(test)]

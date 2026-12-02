@@ -318,7 +318,7 @@ Texture effects he can rely on for organic lines and shapes: the old Texture mad
   draw with it.
 - [x] G22.2 Paper: a new effect for an aged, painted surface (lighter and darker, more and less
   opaque in patches): scale, contrast, opacity range, colour variation, seed.
-- [ ] G22.3 Flatten effects: a layer's effects applied and turned into a vector (the textured
+- [x] G22.3 Flatten effects: a layer's effects applied and turned into a vector (the textured
   outline as paths) or a painting or picture at 1×–8× or a typed quality; a command, the right
   click and the Design panel's Effects; one undo step.
 - [ ] G22.4 The same everywhere: canvas, Play, PNG, SVG, PDF, Unity, the browser build; quick on
