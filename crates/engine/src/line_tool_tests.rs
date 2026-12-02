@@ -165,6 +165,39 @@ fn two_pen_clicks_make_two_points_straight_or_diagonal() {
 }
 
 #[test]
+fn a_single_pen_click_after_a_path_leaves_no_stray_point() {
+    let mut s = Session::new();
+    s.set_tool(ToolId::Pen);
+    click(&mut s, (110.0, 100.0));
+    click(&mut s, (110.0, 127.0));
+    s.escape().unwrap();
+    let id = s.ds().unwrap().vector_edit.as_ref().unwrap().id;
+    let steps = s.ds().unwrap().history.undo.len();
+    // Still the pen, in the same layer: one click, then Esc.
+    click(&mut s, (100.0, 115.0));
+    assert_eq!(shape(&s, id), (3, 1), "the click adds a point");
+    s.escape().unwrap();
+    assert_eq!(shape(&s, id), (2, 1), "a path of one point is dropped, as in Figma");
+    assert_eq!(s.ds().unwrap().history.undo.len(), steps, "and leaves no empty undo step");
+    for _ in 0..2 {
+        s.escape().unwrap();
+    }
+    assert!(s.ds().unwrap().vector_edit.is_none());
+    let n = s.doc().unwrap().node(id).unwrap().clone();
+    assert!(n.width.abs() < 1e-6 && (n.height - 27.0).abs() < 1e-6, "a tight box: {} × {}", n.width, n.height);
+    // A path of two points or more stays.
+    s.set_tool(ToolId::Pen);
+    click(&mut s, (300.0, 100.0));
+    click(&mut s, (300.0, 200.0));
+    s.escape().unwrap();
+    let id = s.ds().unwrap().vector_edit.as_ref().unwrap().id;
+    click(&mut s, (350.0, 100.0));
+    click(&mut s, (350.0, 200.0));
+    s.escape().unwrap();
+    assert_eq!(shape(&s, id), (4, 2));
+}
+
+#[test]
 fn a_path_end_keeps_its_segment_angle_with_shift() {
     let mut s = Session::new();
     s.set_tool(ToolId::Pen);

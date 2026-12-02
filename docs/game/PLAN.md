@@ -322,7 +322,10 @@ Graybox must feel one to one like Figma on Windows. Audit, one row per behaviour
   and send to back, Ctrl+Shift+P toggles Pixel preview, as Figma's Windows panel shows.
 - [x] G21.3 The audit written down: every shortcut of Figma's panel, the clicks of selection,
   moving, resizing, text, zoom and pan, with whose gap each mismatch was.
-- [ ] G21.4 Left over: the line's size label turned along the line; an Annotation tool (Y).
+- [x] G21.4 The owner's screenshot, followed up: a single pen click after a path, then Esc, no
+  longer leaves a lone point in the layer (Figma drops it). His exact steps stay unknown; what was
+  tried is in the audit.
+- [ ] G21.5 Left over: the line's size label turned along the line; an Annotation tool (Y).
 
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,

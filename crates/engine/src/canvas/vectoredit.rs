@@ -619,6 +619,8 @@ pub fn escape(s: &mut Session) -> Result<()> {
     let ve = editing(s)?;
     if ve.anchor.is_some() {
         s.tool.overlay.rubber = None;
+        // Graybox: a path of one point (a single click) is dropped, as in Figma (G21).
+        crate::vector_untouched::drop_lone_point(s);
         return set_state(s, |ve| {
             ve.anchor = None;
             ve.pen_out = None;

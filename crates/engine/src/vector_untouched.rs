@@ -6,7 +6,7 @@
 use figcraft_doc::NodeKind;
 
 use crate::Session;
-use crate::vectoredit::ensure_vector;
+use crate::vectoredit::{edit, ensure_vector, ops};
 
 /// The label `vectoredit::begin_many` gives the undo step that turned the layers into vectors.
 const CONVERTED: &str = "Edit vector";
@@ -35,5 +35,41 @@ pub(crate) fn restore(s: &mut Session) {
     let Ok(ds) = s.ds_mut() else { return };
     ds.doc = before;
     ds.history.undo.pop();
+    ds.revision += 1;
+}
+
+/// The pen's path ends on a point with no segment (a single click, then Esc): Figma drops that
+/// point, Graybox kept it in the layer, a stray point the layer's box could reach (G21). Removes
+/// it, taking back its undo step when that step only added it. Call before the anchor is cleared.
+pub(crate) fn drop_lone_point(s: &mut Session) {
+    let Ok(ds) = s.ds() else { return };
+    let Some(ve) = ds.vector_edit.as_ref() else { return };
+    let (id, Some(v)) = (ve.id, ve.anchor) else { return };
+    let Some(NodeKind::Vector { network }) = ds.doc.node(id).map(|n| &n.kind) else { return };
+    if v >= network.vertices.len() || network.segments.iter().any(|g| g.a == v || g.b == v) {
+        return;
+    }
+    // The last point of the layer stays: a layer with nothing left is the pen's own business.
+    if network.vertices.len() < 2 {
+        return;
+    }
+    let mut probe = (*ds.doc).clone();
+    if edit(&mut probe, id, |net| ops::delete_vertices(net, &[v], false)).is_err() {
+        return;
+    }
+    let undone = !s.live_doc(ds.uid) && ds.history.undo.last().is_some_and(|t| *t.doc == probe);
+    let Ok(ds) = s.ds_mut() else { return };
+    if undone {
+        ds.history.undo.pop();
+    }
+    ds.doc = std::sync::Arc::new(probe);
+    if let Some(ve) = ds.vector_edit.as_mut() {
+        ve.vertices.retain(|x| *x != v);
+        for x in &mut ve.vertices {
+            if *x > v {
+                *x -= 1;
+            }
+        }
+    }
     ds.revision += 1;
 }

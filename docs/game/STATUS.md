@@ -20,7 +20,16 @@
   - **The reported Line-tool bug**: not reproduced. The Line tool makes a line with two end handles
     by the control channel, by L and a mouse drag in the release app, and in the engine. What
     matches the report (a box "10.84 × 26.92" with four handles, a black bar when zoomed in) is a
-    line once opened for editing (it stayed a vector), fixed above.
+    line once opened for editing (it stayed a vector), fixed above. After his screenshot came
+    (G21.4): the box is axis-aligned, its four corner handles wide of the bar, which is drawn
+    only on the right edge, so the layer reaches left with nothing drawn there. Tried in the
+    release app and the engine, none of which gives that box: pen, two clean clicks vertical
+    and diagonal; a jittery second click; a dragged handle at either end; Enter or a
+    double-click to end; a single click and Esc; a horizontal line opened and one end dragged
+    straight down; a near-vertical line opened for editing; the paint pencil's closing rule
+    (only when the stroke ends where it began). Found on the way: a single pen click after a
+    path, then Esc, left a lone point in that layer (Figma drops it); fixed in G21.4. The exact
+    steps stay unknown.
   - **G21.2 Esc and three keys.** Esc on a selection selects nothing at once, nested or not (upstream
     went to the parent first; Shift+Enter or `\` does that). `]` and `[` bring to front and send to
     back, Ctrl+Shift+P toggles Pixel preview, as Figma's Windows panel shows (the old keys still
@@ -2804,7 +2813,7 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   - `crates/engine/src/canvas/vectoredit/pointer.rs` `vector_drag`, `VGesture::Points`: one end of a
     straight path dragged with Shift or Alt goes through `line_ends::straight_end`/`path_end`.
   - `crates/engine/src/canvas/vectoredit.rs` `end`: `vector_untouched::restore` first; `escape`:
-    the Move tool before leaving.
+    `vector_untouched::drop_lone_point` when a pen path ends (G21.4), the Move tool before leaving.
   - `crates/engine/src/canvas/tools/keys.rs` `escape`: selects nothing (was the parent first); the
     unused `Node` import dropped.
   - `crates/engine/src/keymap.rs`: `view.pixelPreview` also `Shift+Cmd+P`, `arrange.front`/`back`

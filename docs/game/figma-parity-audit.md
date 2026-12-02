@@ -24,6 +24,8 @@ How to read it:
 | Line size label | "length × 0" (seen) | "length" | no | upstream | G21.1 `172ad7ce` |
 | Pen: two clicks, then Esc | One straight segment, two points; diagonal too (seen) | Two points (engine tests); diagonal too | yes | — | G21.1 `172ad7ce` (tests pin it) |
 | Pen: Esc after the path | 1st Esc ends the path, pen still in hand; 2nd takes Move; 3rd leaves edit mode (seen) | 2nd Esc left edit mode | no | upstream | G21.1 `172ad7ce` |
+| Pen: after a path, one click, then Esc | The lone point goes; the box stays as it was (seen) | The lone point stayed in the layer (3 points) | no | upstream | G21.4 |
+| The owner's screenshot: an axis-aligned box "10.84 × 26.92", four corner handles, the bar only on its right edge | — | Not reproduced; exact steps unknown. Tried: pen (clean, jittery, dragged handles, Enter, double-click, one click and Esc), a line opened and an end dragged, a near-vertical line opened, the paint pencil's closing rule | — | — | causes found fixed in G21.1 and G21.4 |
 | A pen path's selection | A box with four handles (seen) | The same | yes | — | — |
 | Line end dragged | Follows the pointer (seen) | The same | yes | — | — |
 | Line end dragged with Shift | Slides along the line, keeping its angle (owner's description; Shift is Figma's "resize proportionally") | Snapped to 45° steps | no | upstream | G21.1 `172ad7ce` |
