@@ -3,6 +3,44 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G21 (2026-12-02): Figma parity of tools, clicks and shortcuts. The audit, one row per behaviour
+  with whose gap each mismatch was: [`figma-parity-audit.md`](figma-parity-audit.md). Figma was
+  watched in the owner's scratch file through the app's browser (screenshots in the gitignored
+  `plan/figma/screenshots/g21/`) and read in its Ctrl+Shift+? panel.
+  - **G21.1 Lines and the pen.** A line opened with Enter or a double-click and left with nothing
+    moved stays a line (end handles, "length × 0"); so does a rectangle, an ellipse, a polygon or a
+    star; no empty undo step is left (`crates/engine/src/vector_untouched.rs`). Moving one of its
+    points makes it a vector, as in Figma. A line's end dragged with Shift slides along the line
+    at its angle, with Alt the other end moves the opposite way about the centre, both together
+    about the centre at its angle (`line_ends.rs`); the end of a straight path in edit mode does
+    the same (Alt when the path is that one segment). The size label of a line reads "length × 0".
+    Pen: after a path, Esc keeps the pen (the next path joins the layer), the next Esc takes the
+    Move tool, the third leaves, as in Figma. Two pen clicks are two points, also diagonally (it was
+    so already; tests pin it). Tests: 8 in `line_tool_tests.rs`, 5 in `line_ends.rs`.
+  - **The reported Line-tool bug**: not reproduced. The Line tool makes a line with two end handles
+    by the control channel, by L and a mouse drag in the release app, and in the engine. What
+    matches the report (a box "10.84 × 26.92" with four handles, a black bar when zoomed in) is a
+    line once opened for editing (it stayed a vector), fixed above.
+  - **G21.2 Esc and three keys.** Esc on a selection selects nothing at once, nested or not (upstream
+    went to the parent first; Shift+Enter or `\` does that). `]` and `[` bring to front and send to
+    back, Ctrl+Shift+P toggles Pixel preview, as Figma's Windows panel shows (the old keys still
+    work).
+  - **Kept by choice**: Enter on a frame edits its shape (G19.1); a click on the empty background of
+    a top-level frame selects it (G9); Ctrl+Shift+S is Save as (Figma's browser app has it for
+    Convert to slot).
+  - **Checked in the release app** (scratch document, own APPDATA, control channel; screenshots in
+    the gitignored `plan/figma/screenshots/g21/graybox/`): a -30° line, "200 × 0"; its end dragged
+    with Shift off the line: 183.3 long, still -30°; with Alt: the other end mirrored about the
+    centre; Enter then Esc, and a double-click then Esc: still a LINE, no undo step left; two pen
+    clicks: one VECTOR, 2 points, 1 segment, diagonal; Esc 1 pen kept, Esc 2 Move, Esc 3 out; Esc on
+    a layer two levels deep: nothing selected; `[` / `]` send to back / bring to front; Ctrl+Shift+P
+    Pixel preview. Not checked by hand: the Shift / Alt end of a path in edit mode (engine tests
+    only), and Figma's own Shift / Alt on a line's end (the browser doesn't pass modifiers on a drag;
+    taken from the owner's description).
+  - **Gates**: fmt, clippy, layers, assets, docs, wasm pass; workspace tests (collab-net left out)
+    fail only the two known engine tests and `i18n::tests::every_key_in_the_code_is_in_the_english_catalog_and_no_other`,
+    whose catalog was baked by another worktree's build in the shared target dir (emoji keys
+    this branch doesn't have).
 - G19.2 (2026-12-01): Turn into frame (the owner's P3).
   - **What he does**: right click on a rectangle, an ellipse, a polygon, a star, a closed vector
     or a boolean group, **Turn into frame** (under Frame selection). The layer looks as it did, in
@@ -1964,6 +2002,18 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G21 (2026-12-02), taken without the owner, Figma-like:
+  - **Shift on a line's end keeps its angle** and **Alt moves both ends about the centre**, as the
+    owner described; Figma's panel names Shift "resize proportionally" and Alt "resize from
+    center", which for a line is the same. The 45° snap stays for drawing a line with Shift.
+  - **Any shape opened for editing and left untouched stays what it was** (not only lines): Figma
+    turns a shape into a vector on the first edit of a point, not on opening. This holds for the
+    `vector.edit.begin` / `vector.edit.end` commands too (an agent converting a shape uses
+    `vector.flatten`).
+  - **Esc deselects at once**: watched in Figma (a layer two levels deep, Esc: nothing selected).
+  - **The old keys stay** beside the new ones (Ctrl+Alt+P, Ctrl+Shift+] and [): nothing the owner
+    learned stops working.
+  - **Ctrl+Shift+S stays Save as**, not Convert to slot: a desktop app needs Save as.
 - G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
   style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
   going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
@@ -2747,6 +2797,26 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G21 Figma parity. Our modules: `crates/engine/src/line_ends.rs`, `vector_untouched.rs`,
+  `line_tool_tests.rs` (three `mod` lines in `crates/engine/src/lib.rs`).
+  - `crates/engine/src/canvas/tools/drag.rs` `resize_drag`: a line's end handles go through
+    `line_ends::dragged` (Shift keeps the angle, Alt about the centre; was a 45° snap).
+  - `crates/engine/src/canvas/vectoredit/pointer.rs` `vector_drag`, `VGesture::Points`: one end of a
+    straight path dragged with Shift or Alt goes through `line_ends::straight_end`/`path_end`.
+  - `crates/engine/src/canvas/vectoredit.rs` `end`: `vector_untouched::restore` first; `escape`:
+    the Move tool before leaving.
+  - `crates/engine/src/canvas/tools/keys.rs` `escape`: selects nothing (was the parent first); the
+    unused `Node` import dropped.
+  - `crates/engine/src/keymap.rs`: `view.pixelPreview` also `Shift+Cmd+P`, `arrange.front`/`back`
+    also `]`/`[` (Windows).
+  - `crates/ui-egui/src/canvas/overlays.rs` `selection_overlay`: a line's label "length × 0".
+  - Upstream tests changed to match: `shortcut_parity_tests.rs` (three rows),
+    `selection_behaviour_tests.rs` (the Esc row), `pen_end_tests.rs` and
+    `canvas/vectoredit/tests.rs` (the third Esc), `devfocus_tests.rs` (Esc in the focus view
+    selects nothing, then leaves), `crates/ui-egui/src/proto_editor_tests.rs` (the second Esc
+    selects nothing), `transform_behaviour_tests.rs` `lines_and_text` (Shift keeps the
+    angle), `vector_fill_rule_tests.rs` `vector_layer` (makes its vector with `vector.create`:
+    opening a rectangle and leaving no longer converts it).
 - G19.2 Turn into frame. The command is ours (`crates/engine/src/cmd/frame_shape/turn.rs` and
   `rule.rs`, modules of `cmd/frame_shape.rs`, registered in its `specs()`: no new line in
   `cmd.rs`).
