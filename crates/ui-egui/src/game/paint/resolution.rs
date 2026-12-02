@@ -490,3 +490,17 @@ pub(super) fn in_panel(app: &mut FigApp, ui: &mut Ui, id: NodeId, paint: &PaintL
         set(app, id, d);
     }
 }
+
+/// Under the Export section's rows (G20.2): when the selection exports a painting at a smaller
+/// scale than it is painted at, the scale that keeps every one of its pixels.
+pub(crate) fn export_hint(ui: &mut Ui, doc: &figcraft_doc::Document, sel: &[NodeId], list: &[figcraft_doc::ExportSetting]) {
+    let Some(d) = figcraft_engine::cmd::paint_layer::export::finest(doc, sel) else { return };
+    let d = d.min(8.0);
+    let smaller = list.iter().any(|e| e.format.is_raster() && matches!(e.size, figcraft_doc::ExportSize::Scale { value } if value + 1e-6 < d));
+    if d <= 1.0 + 1e-9 || !smaller {
+        return;
+    }
+    let t = Tokens::get(ui.ctx());
+    let n = said(d);
+    crate::widgets::note(ui, &format!("Painted at {n}: export at {}x to keep every pixel", n.trim_end_matches('×')), t.text_secondary);
+}

@@ -456,8 +456,10 @@ pub fn specs() -> Vec<CommandSpec> {
                 // Check the setting once before touching any layer.
                 let given = setting.map(|v| super::file::export_setting(cmd, ExportSetting::default(), v)).transpose()?;
                 for id in req_targets(cmd, s, p)? {
+                    // Graybox: a layer with a painting first exports at its resolution, every pixel kept (G20.2).
+                    let first = crate::cmd::paint_layer::export::first_setting(s.doc()?, id);
                     let n = s.doc_mut()?.get_mut(id)?;
-                    let e = given.clone().unwrap_or_else(|| ExportSetting::next_after(n.exports.last()));
+                    let e = given.clone().or(first.filter(|_| n.exports.is_empty())).unwrap_or_else(|| ExportSetting::next_after(n.exports.last()));
                     n.exports.push(e);
                 }
                 ok()

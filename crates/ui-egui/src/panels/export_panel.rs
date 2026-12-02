@@ -72,6 +72,8 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
     for (i, e) in list.iter().enumerate() {
         setting_row(app, ui, &ids, i, e, text, doc.color_profile);
     }
+    // Graybox: a painting exported smaller than it is painted says the scale that keeps its pixels (G20.2).
+    crate::game::paint::export_hint(ui, doc, sel, &list);
     let Some(first) = first else { return };
     preview(app, ui, doc, first);
     let label = match (layers.len(), name) {

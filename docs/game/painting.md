@@ -112,6 +112,12 @@ painting's own resolution (twice as large, twice the pixels each way). Past 4096
 resolution steps down, and the Resolution tag says so ("lowered from 4×"); made smaller again, the
 painting gets its own back.
 
+**Exporting sharp.** An export is drawn at its export scale: a 100-unit shape at 1× is 100
+pixels, however finely it is painted. Paint at the Resolution you need (2×, 4×, 8×), then export at
+that scale: Export's + already adds the first row at the painting's resolution, and the section
+says so when a row is smaller ("Painted at 4×: export at 4x to keep every pixel"). A shape exports
+with what is painted inside it; Copy as PNG copies a painting at its resolution.
+
 **Moving a painted shape.** The painting goes with its shape when the shape is moved, turned, put in
 a frame or grouped. A click on the painted shape picks the *painting* (it is the layer on top), and
 dragging it then moves the paint inside the shape. To move the two together, select the shape in

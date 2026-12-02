@@ -37,6 +37,10 @@ pub mod resolution;
 #[path = "paint_stretch.rs"]
 pub mod stretch;
 
+// (G20.2: exports keep a painting's pixels)
+#[path = "paint_export.rs"]
+pub mod export;
+
 /// The size a paint layer is made with when none is given.
 const DEFAULT_SIDE: u32 = 1024;
 /// How far outside the layer a point may be given (pixels); further is brought in.

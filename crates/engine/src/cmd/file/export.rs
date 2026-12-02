@@ -51,6 +51,8 @@ pub fn drawn_layers(doc: &Document, ids: &[NodeId], setting: &ExportSetting) -> 
             None => return page.children.clone(),
         }
     }
+    // Graybox: a layer exports with what is drawn inside it, its paintings and lines (G20.2).
+    crate::cmd::paint_layer::export::with_riders(doc, &mut own);
     own.sort_unstable();
     own.dedup();
     crate::cmd::edit::z_sorted(doc, &crate::cmd::edit::roots(doc, &own))
@@ -72,7 +74,9 @@ pub fn export_bytes_with(doc: &Document, ids: &[NodeId], setting: &ExportSetting
 /// profile; the clipboard wants sRGB).
 pub fn copy_png(doc: &Document, ids: &[NodeId]) -> Option<figcraft_render::Pixmap> {
     let area = export_area(doc, ids, &ExportSetting::default())?;
-    figcraft_render::render_area(doc, &crate::cmd::edit::z_sorted(doc, ids), area, 2.0)
+    // Graybox: a painting finer than 2x is copied at its resolution, every pixel kept (G20.2).
+    let scale = crate::cmd::paint_layer::export::copy_scale(doc, ids, area.width().max(area.height()));
+    figcraft_render::render_area(doc, &crate::cmd::edit::z_sorted(doc, ids), area, scale)
 }
 
 pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {

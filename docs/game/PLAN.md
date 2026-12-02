@@ -317,7 +317,7 @@ make either the painting or the triangle bigger, never both.
 - [x] G20.1 A painting and the pencil lines drawn inside a layer grow and shrink with it (handles, the
   Scale tool, W/H, a frame's constraints, several layers together; a shape turned into a frame), at
   their resolution; past 4096 pixels a side the resolution steps down and the Paint bar says so.
-- [ ] G20.2 Sharp exports: every layer kind at 0.5× to 4× or a width/height, paintings with all their
+- [x] G20.2 Sharp exports: every layer kind at 0.5× to 4× or a width/height, paintings with all their
   pixels, frames with their paintings, Copy as PNG the same.
 - [ ] G20.3 Layers while painting: a Layers section in the right sidebar in Paint mode for the
   paintings stacked in the same place (thumbnail, name, eye, new, delete, duplicate, rename, drag,

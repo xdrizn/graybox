@@ -12,19 +12,29 @@ use serde_json::{Value, json};
 use crate::Session;
 
 // (G18.7: the selection)
+#[path = "paint_select_tests.rs"]
+mod select;
+
+// (G18.8: the vector pencil)
 #[path = "paint_pencil_tests.rs"]
 mod pencil;
+
 // (G18.10: the pencil drawing inside a layer)
 #[path = "paint_inside_tests.rs"]
 mod inside;
+
 // (G18.11: a painting's resolution)
 #[path = "paint_resolution_tests.rs"]
 mod resolution;
+
 // (G20.1: a painting grows and shrinks with what it is drawn inside)
-#[path = "paint_select_tests.rs"]
-mod select;
 #[path = "paint_stretch_tests.rs"]
 mod stretch;
+
+// (G20.2: exports keep a painting's pixels)
+#[path = "paint_export_tests.rs"]
+mod export;
+
 use crate::cmd::file::{file_bytes, load_bytes};
 use crate::cmd::paint_layer::set_test_rasterizer;
 

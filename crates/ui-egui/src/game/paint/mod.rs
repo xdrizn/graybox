@@ -43,6 +43,7 @@ pub(crate) use draw::draw;
 pub(crate) use input::{input, key, off_canvas};
 pub(crate) use layers::{is_painting, row_mark};
 pub(crate) use panel::{section, toolbar};
+pub(crate) use resolution::export_hint;
 pub(crate) use select::{copied, forget_copy, paste_events};
 
 /// The inks a brush starts with, before a colour is chosen.

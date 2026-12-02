@@ -3,6 +3,37 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.2 (2026-12-02): sharp exports. The owner: "the export is coming out at very low resolution."
+  - **The cause**: an export is drawn at its export scale, not at the painting's resolution. A
+    painting in a 100 × 80 triangle exported at 1× is 100 × 80 pixels however finely it is painted
+    (Paint inside paints at 2× at least), and a painting drawn smaller than its pixels took one pixel
+    in four (fine paint came out jagged and shimmering, not just small). And a shape exported alone
+    left its painting out.
+  - **What he sees now**: Export's + on a painting, on a shape with a painting inside, or on a frame
+    holding one, adds a first row at the painting's resolution (painted at 4×: "4x", every pixel
+    kept; plain layers still get 1x). Under the rows, when one exports a painting smaller than it is
+    painted: "Painted at 4×: export at 4x to keep every pixel". A painting exported at its
+    resolution is pixel for pixel; smaller, every pixel is the average of the ones it covers
+    (smooth); larger, smoothed as pictures are. A shape exports with what is drawn inside it.
+    Frames export with their paintings. Copy as PNG copies a painting at its resolution (at least
+    2× as before). Vectors and text are drawn at the export scale, sharp at any.
+  - **How to export sharp** (for the owner): 1. choose the painting's Resolution before painting
+    (2×, 4×, 8× in the Painting section or the Paint bar's tag); 2. export at that scale (the first
+    row now is); a 100-unit shape at 4× gives 400 pixels. Making the shape larger keeps the
+    resolution (G20.1), so more pixels.
+  - Code: `crates/render/src/paint_layer.rs` (`exported`: how an export draws a painting;
+    `shrunk`), `crates/engine/src/cmd/paint_export.rs` (new: `finest`, `first_setting`,
+    `copy_scale`, `with_riders`), the hint in `game/paint/resolution.rs`. Hooks in
+    `cmd/edit.rs` (`export.add`), `cmd/file/export.rs` (`drawn_layers`, `copy_png`) and
+    `panels/export_panel.rs`.
+  - Tests: 3 in `crates/engine/src/paint_export_tests.rs` (a 4× painting of 1-pixel checks
+    exported at 4× pixel for pixel, alone, with its shape, the shape alone and in a frame; at 1×,
+    0.5× every pixel a quarter red, from a red column in four; the first export row and Copy as
+    PNG).
+  - Checked in the release app (scratch document, own APPDATA, off screen): a triangle with a
+    painting at 4×, Export's + gives "4x"; set to 1x, the hint shows under the row; the file at 4x is
+    400 × 320 with every fine line, at 1x 100 × 80 and smooth. Not checked in the app: Copy as PNG
+    (the clipboard was left alone; tested).
 - G20.1 (2026-12-02): a painting grows and shrinks with what it is drawn inside. The owner: "I drew
   inside a triangle, it came out very small; I could make the painting or the triangle bigger,
   never both. Let me, without changing the resolution."
@@ -1996,6 +2027,11 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20.2 (2026-12-02), without the owner: a layer exports with what is drawn inside it (its
+  clipped paintings and lines), as the canvas shows it (Figma exports a layer alone, but here a
+  painting inside a shape is part of the shape, G20.1). The first export row of a layer with a
+  painting is at the painting's resolution, not 1× (Procreate exports a canvas at its own pixels).
+  Copy as PNG: 2× as Figma, or the painting's resolution when finer.
 - G20 (2026-12-02), taken without the owner (he is away and trusts our calls), Procreate's and
   Photoshop's way where there was a choice:
   - **What is drawn inside a shape scales with it as a picture**: the painting's pixels and the
@@ -2795,6 +2831,10 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G20.2 sharp exports. `crates/engine/src/cmd/edit.rs` `export.add`: the first row of a layer with
+  a painting is `paint_layer::export::first_setting`. `crates/engine/src/cmd/file/export.rs`:
+  `drawn_layers` adds `export::with_riders`, `copy_png` copies at `export::copy_scale`.
+  `crates/ui-egui/src/panels/export_panel.rs` `section`: `game::paint::export_hint` under the rows.
 - G20.1 a painting grows with its shape. `crates/engine/src/session/undo.rs`: `preview` settles a
   drag's preview inside `paint_layer::stretch::previewing` (a painting is only drawn stretched
   then), and `commit_interaction` calls `stretch::bake` (it is made on its new pixels as the
@@ -3312,8 +3352,7 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - Dev machine (Arch): the web target comes from `pacman -S rust-wasm` (no rustup).
 
 ## Next
-- G20 (painting at any size, exports, layers and colour while painting): G20.1 done; next G20.2
-  (sharp exports), then G20.3 (layers while painting) and G20.4 (the colour panel pinned).
+- G20 (painting at any size, exports, layers and colour while painting): G20.1 done; G20.2 done; next G20.3 (layers while painting) and G20.4 (the colour panel pinned).
 - G19 (frames that can do what shapes do; spec
   [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1
   and G19.2 are done. Next G19.3: Corner radius in the panel for a shaped frame, the vector

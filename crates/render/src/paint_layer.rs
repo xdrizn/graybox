@@ -205,6 +205,68 @@ fn alpha_of(doc: &Document, by: &Node, size: (u32, u32), xf: Affine) -> Option<V
     Some(mask.pixels().iter().map(|p| p.alpha()).collect())
 }
 
+/// How an export (no level of detail) draws picture `pm` of painting `src`, `s` page units a pixel,
+/// through `xf` (G20.2): shown smaller than its pixels, from a copy averaged down to the pixels it
+/// covers (drawing every fourth pixel instead made fine paint shimmer and jag); shown at its own
+/// pixels, square on the grid, pixel for pixel; shown larger, smoothed as pictures are. The picture,
+/// its filter and the page units a pixel of it takes each way.
+fn exported(src: &Node, pm: Arc<Pixmap>, s: f64, xf: Affine) -> (Arc<Pixmap>, FilterQuality, (f64, f64)) {
+    let [a, b, c, d, e, f] = xf.as_coeffs();
+    // device pixels a painted pixel takes along each of its sides
+    let (kx, ky) = (a.hypot(b) * s, c.hypot(d) * s);
+    if !(kx.is_finite() && ky.is_finite()) || kx <= 0.0 || ky <= 0.0 {
+        return (pm, FilterQuality::Bilinear, (s, s));
+    }
+    if kx < 1.0 - 1e-6 || ky < 1.0 - 1e-6 {
+        let (w, h) = (pm.width(), pm.height());
+        let side = |n: u32, k: f64| ((f64::from(n) * k.min(1.0)) - 1e-6).ceil().clamp(1.0, f64::from(n)) as u32;
+        let (sw, sh) = (side(w, kx), side(h, ky));
+        let ratio = (f64::from(w) / f64::from(sw), f64::from(h) / f64::from(sh));
+        if let Some(small) = shrunk(src, &pm, (sw, sh), ratio) {
+            return (small, FilterQuality::Bilinear, (s * ratio.0, s * ratio.1));
+        }
+        return (pm, FilterQuality::Bilinear, (s, s));
+    }
+    let whole = |v: f64| (v - v.round()).abs() < 1e-4;
+    let on_grid = (kx - 1.0).abs() < 1e-6 && (ky - 1.0).abs() < 1e-6 && b.abs() < 1e-9 && c.abs() < 1e-9 && whole(e) && whole(f);
+    let quality = if on_grid {
+        FilterQuality::Nearest
+    } else if kx > 1.0 + 1e-6 || ky > 1.0 + 1e-6 {
+        FilterQuality::Bicubic
+    } else {
+        FilterQuality::Bilinear
+    };
+    (pm, quality, (s, s))
+}
+
+/// Picture `pm` of painting `src` averaged down to `size` pixels, each taking `ratio` of its own
+/// (kept with the pictures while the painting is unchanged).
+fn shrunk(src: &Node, pm: &Pixmap, size: (u32, u32), ratio: (f64, f64)) -> Option<Arc<Pixmap>> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    src.plugin_data.get(layer::KEY).hash(&mut h);
+    size.hash(&mut h);
+    let key = h.finish();
+    if let Ok(c) = cache().lock()
+        && let Some(p) = c.pictures.get(&key)
+    {
+        return Some(p.clone());
+    }
+    let picture = Raster::from_premultiplied(pm.width(), pm.height(), pm.data().to_vec())?;
+    let small = figcraft_paint::resample::stretched(&picture, ratio, size.0, size.1)?;
+    let out = Arc::new(Pixmap::from_vec(small.premultiplied(), IntSize::from_wh(size.0, size.1)?)?);
+    if let Ok(mut c) = cache().lock() {
+        let bytes = out.data().len();
+        if c.picture_bytes + bytes > MAX_PICTURE_BYTES {
+            c.pictures.clear();
+            c.picture_bytes = 0;
+        }
+        c.picture_bytes += bytes;
+        c.pictures.insert(key, out.clone());
+    }
+    Some(out)
+}
+
 /// Draws paint layer `n` inside `path`: its fills as usual, then its painting from its top left at
 /// its own scale. The painting is never stretched: a box of another size than the painting's (an
 /// instance made bigger, say) shows more or less of it. False (and nothing drawn) for any other
@@ -215,8 +277,13 @@ pub(crate) fn fill(ctx: &Ctx, pix: &mut Pixmap, path: &tiny_skia::Path, n: &Node
     let Some((paint, pm)) = picture(ctx.doc, src) else { return true };
     let s = paint.scale();
     let shown_at = xf.determinant().abs().sqrt() * s;
-    let quality = if ctx.magnified_image_pixels && shown_at >= PIXELS_SHOWN_FROM { FilterQuality::Nearest } else { FilterQuality::Bilinear };
-    let pattern = Pattern::new((*pm).as_ref(), SpreadMode::Pad, quality, 1.0, Transform::from_scale(s as f32, s as f32));
+    let (pm, quality, (sx, sy)) = if ctx.lod {
+        let quality = if ctx.magnified_image_pixels && shown_at >= PIXELS_SHOWN_FROM { FilterQuality::Nearest } else { FilterQuality::Bilinear };
+        (pm, quality, (s, s))
+    } else {
+        exported(src, pm, s, xf)
+    };
+    let pattern = Pattern::new((*pm).as_ref(), SpreadMode::Pad, quality, 1.0, Transform::from_scale(sx as f32, sy as f32));
     let ink = tiny_skia::Paint { shader: pattern, anti_alias: true, ..Default::default() };
     let (pw, ph) = paint.page_size();
     if n.width <= pw + 1e-6 && n.height <= ph + 1e-6 {
