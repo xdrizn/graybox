@@ -365,6 +365,17 @@ Texture effects he can rely on for organic lines and shapes: the old Texture mad
 - [x] G22.4 The same everywhere: canvas, Play, PNG, SVG, PDF, Unity, the browser build; quick on
   large layers. (Unity sprites cut what paints past a layer's box, shadows included: a follow-up.)
 
+### G23 — Vector brushes for strokes (owner's request, 2026-12-02)
+A few brushes for strokes (pen, pencil, line and shape strokes), each of real quality, organic and
+adjustable, in place of today's set. His verdict: width profiles such as "eye" stay as they are;
+Ribbon, Marker, Dots, Stars, Confetti and Chalk go; Bristle and Dry brush were weak; Ink was fixed.
+- [x] G23.1 Seven brushes made in code (Smooth, Ink, Brush pen, Calligraphy, Pencil, Charcoal, Dry
+  brush), with Organic, Grain, Pressure, Seed, Thin the ends (taper), Fade start / end, the nib's
+  angle and, on closed shapes, the ends shown where he chooses or an even loop. One drawing for
+  canvas, Play, PNG, SVG, PDF, Unity and the browser. The older brushes still open and draw.
+- [x] G23.2 The settings in Stroke ▸ Brush; the menu offers only the seven.
+- [x] G23.3 Checked in the release app (sheet of every brush at 100% and 400%), guide in STATUS.
+
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
 export package for engines (assets + spec sheet, 9-slice), Godot scene export, Unity plugin,

@@ -86,7 +86,8 @@ pub(crate) fn brush_art(painter: &egui::Painter, rect: Rect, preset: &str, col: 
     let mut line = figcraft_geom::BezPath::new();
     line.move_to((0.0, 0.0));
     line.line_to((f64::from(rect.width()), 0.0));
-    let brush = Brush::new(preset);
+    // Graybox (G23): no grain holes in the outlined preview (they would draw as rings).
+    let brush = Brush { grain: Some(0.0), ..Brush::new(preset) };
     let props = StrokeProps { weight: f64::from(rect.height()), align: StrokeAlign::Center, brush: Some(brush.clone()), ..Default::default() };
     let Some(out) = figcraft_pathops::brush::outline(&line, props.weight, &props, &brush) else { return };
     for sub in figcraft_geom::split_subpaths(&out) {
@@ -96,7 +97,14 @@ pub(crate) fn brush_art(painter: &egui::Painter, rect: Rect, preset: &str, col: 
                 pts.push(pos2(rect.min.x + p.x as f32, rect.center().y + p.y as f32));
             }
         });
-        painter.add(egui::Shape::closed_line(pts, Stroke::new(1.0, col)));
+        // Graybox (G23): loose segments, not a joined line: the dry brush's hair-thin bristles
+        // would draw as long miter spikes.
+        if let Some(&first) = pts.first() {
+            pts.push(first);
+        }
+        for w in pts.windows(2) {
+            painter.line_segment([w[0], w[1]], Stroke::new(1.0, col));
+        }
     }
 }
 
@@ -127,7 +135,8 @@ fn brush_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], brush: Option<Option
                 app.run("stroke.brush", json!({"ids": ids, "preset": null}));
                 ui.close();
             }
-            for p in PRESETS {
+            // Graybox (G23): only the vector brushes are offered; older ones still draw.
+            for p in PRESETS.iter().filter(|p| figcraft_pathops::organic::kit::handles(p.id)) {
                 let art = |pt: &egui::Painter, r: Rect, col: Color32| {
                     brush_art(
                         pt,

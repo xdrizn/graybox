@@ -127,6 +127,34 @@ pub struct Brush {
     /// Graybox: how much of the length the end taper takes, 0..1 (`None`: the preset's own).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taper_end: Option<f64>,
+    // Graybox (G23): the vector brushes' settings (`figcraft_pathops::organic::kit`). `None`: the
+    // brush's own.
+    /// How rough and uneven the stroke is, 0 (clean, straight edges) to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organic: Option<f64>,
+    /// How much paper grain (or, on the dry brush, how many gaps) shows, 0..1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grain: Option<f64>,
+    /// How much the width follows pen pressure (the width profile) and the brush's own swell, 0..2
+    /// (1: as drawn).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pressure: Option<f64>,
+    /// How much of the length the start fades over (breaks up into ever finer grain), 0..1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fade_start: Option<f64>,
+    /// How much of the length the end fades over, 0..1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fade_end: Option<f64>,
+    /// On a closed path: whether the ends (taper, fade) show where they meet (off: an even loop).
+    #[serde(skip_serializing_if = "is_true")]
+    pub loop_ends: bool,
+    /// On a closed path: where the ends meet, 0..1 of the length from the path's start (`None`:
+    /// halfway along its longest side).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seam: Option<f64>,
+    /// The calligraphy nib's angle on the page, in degrees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
 }
 
 impl Default for Brush {
@@ -141,6 +169,14 @@ impl Default for Brush {
             taper: true,
             taper_start: None,
             taper_end: None,
+            organic: None,
+            grain: None,
+            pressure: None,
+            fade_start: None,
+            fade_end: None,
+            loop_ends: true,
+            seam: None,
+            angle: None,
         }
     }
 }
@@ -165,7 +201,36 @@ impl Brush {
             // NaN: the preset's own.
             taper_start: self.taper_start.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)),
             taper_end: self.taper_end.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)),
+            // Graybox (G23): NaN is the brush's own.
+            organic: self.organic.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)),
+            grain: self.grain.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)),
+            pressure: self.pressure.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 2.0)),
+            fade_start: self.fade_start.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)),
+            fade_end: self.fade_end.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)),
+            loop_ends: self.loop_ends,
+            seam: self.seam.filter(|v| v.is_finite()).map(|v| v.rem_euclid(1.0)),
+            angle: self.angle.filter(|v| v.is_finite()).map(|v| v.rem_euclid(360.0)),
         }
+    }
+
+    /// Graybox (G23): the settings the vector brushes add, as bits for a cache key.
+    pub fn graybox_bits(&self) -> [u64; 8] {
+        let o = |v: Option<f64>| v.map_or(u64::MAX, f64::to_bits);
+        [
+            o(self.organic),
+            o(self.grain),
+            o(self.pressure),
+            o(self.fade_start),
+            o(self.fade_end),
+            u64::from(self.loop_ends),
+            o(self.seam),
+            o(self.angle),
+        ]
+    }
+
+    /// Graybox (G23): the pen-pressure setting (1: the width profile as drawn).
+    pub fn pressure_or_default(&self) -> f64 {
+        self.pressure.filter(|v| v.is_finite()).map_or(1.0, |v| v.clamp(0.0, 2.0))
     }
 
     /// The farthest a built-in brush shape reaches from the path, in stroke weights: the ink
@@ -177,6 +242,8 @@ impl Brush {
     /// which it doesn't.
     pub fn reach_factor(&self, scale: f64) -> f64 {
         let b = self.sanitized();
+        // Graybox (G23): the Pressure setting stretches the profile's swings away from 1.
+        let scale = (1.0 + (scale - 1.0) * b.pressure_or_default()).max(0.0);
         2.0 * Self::SHAPE_REACH * (1.0 + b.size_jitter) * scale + 2.0 * b.scatter
     }
 }

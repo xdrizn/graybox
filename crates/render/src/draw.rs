@@ -301,6 +301,7 @@ fn cached_stroke_outline(n: &Node, path: &BezPath, closed: bool) -> Arc<BezPath>
         (&b.preset, b.spacing.to_bits(), b.size_jitter.to_bits(), b.rotation_jitter.to_bits(), b.scatter.to_bits(), b.seed).hash(&mut h);
         // Graybox: the taper settings.
         (b.taper, b.taper_start.map(f64::to_bits), b.taper_end.map(f64::to_bits)).hash(&mut h);
+        b.graybox_bits().hash(&mut h); // Graybox (G23): the vector brushes' settings.
     }
     let key = h.finish();
     if let Some(p) = locked(stroke_cache()).get(key) {

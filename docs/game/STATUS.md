@@ -291,6 +291,40 @@
   - **Tests**: 5 in `crates/render/src/organic_tests.rs` (the edge a curve at 800% for sizes 0.5
     to 8, which fails on upstream's squares; the same edge at 1× and 8×; a line textured; clipped
     stays inside; a large layer quick); upstream's `grain_tests` pass unchanged.
+
+- G23 (2026-12-02): vector brushes for strokes (the owner's request; decisions under
+  "Decisions", hooks under "Upstream hooks").
+  - **What he sees**: Stroke settings (the ⋯ beside the stroke weight) ▸ **Brush** offers seven
+    brushes, each with a preview: **Smooth** (the old Taper, renamed), **Ink**, **Brush pen**,
+    **Dry brush**, **Calligraphy**, **Pencil**, **Charcoal**. They work on any stroke: pen, pencil,
+    line, rectangle, ellipse, polygon, star, vector. Width profiles (the "eye" too) still shape them.
+  - **The settings under the menu**, on every one of the seven: **Organic** (0% clean and straight,
+    100% rough and wavering), **Grain** (holes of paper texture inside the stroke, never outside),
+    **Pressure** (how much the width profile swings: 0% even, 100% as drawn, 200% stronger),
+    **Seed** (another version of the same brush), **Thin the ends (taper)** with **Thin start** and
+    **Thin end**, **Fade start** and **Fade end** (the end dissolves into finer and finer dots),
+    and for Calligraphy the **Nib angle**. With a closed shape selected: **Closed shapes: show the
+    ends** (off: the loop is even all round, no ends) and **Ends meet at** (empty: on the longest
+    side; else a percent of the way round).
+  - **Old files**: every brush id still opens and draws as before (Ribbon, Marker, Dots, Stars,
+    Confetti, Leaves, Chalk, Bristle…); they are only left out of the menu. A file saved before G23
+    gets the new settings at their defaults; unset settings are not written to the file.
+  - **Same result everywhere**: the brush is an outline computed once (`crates/pathops`) and every
+    output draws that outline: canvas, Play, PNG/JPG, SVG, PDF, Unity sprites, the browser build.
+  - **Checked** (pictures in the gitignored `plan/g23/`): the sheet of every brush and variants on a
+    straight line, an S curve and a circle at 100% and 400% (`brushes-100.png`,
+    `brushes-400-*.png`, from `crates/render/tests/g23_brush_sheet.rs`); in the release app on a
+    scratch SVG with its own APPDATA: all seven plus legacy Chalk on canvas (`app-100-fit.png`),
+    Charcoal at 340% (`app-400-charcoal-s.png`), the Stroke settings with every row
+    (`app-stroke-settings.png`), Fade end typed in the panel and drawn (`app-fade-end-40.png`), the
+    menu (`app-brush-menu.png`), Play (`app-play.png`); PNG export, and the SVG export opened in
+    Edge, look the same as the canvas. Speed: moving 24 brush strokes about 1 ms of UI and 9 ms of
+    drawing a frame; stretching a Charcoal S curve (its outline redone every frame) under 1.5 ms.
+    Found and fixed in the check: the Dry brush's menu preview drew long spikes.
+  - **Not checked**: the PDF export by eye (written, 0.8 MB; no PDF viewer here); a Unity import
+    (sprites come from the same renderer; the cut-at-the-box limit found in G18.8 applies to brush
+    strokes too); the browser build running (it builds); a real tablet's pen pressure; Figma's
+    brushes side by side (not opened).
 - G19.2 (2026-12-01): Turn into frame (the owner's P3).
   - **What he does**: right click on a rectangle, an ellipse, a polygon, a star, a closed vector
     or a boolean group, **Turn into frame** (under Frame selection). The layer looks as it did, in
@@ -2367,6 +2401,40 @@
     they read what is under the layer, which changes. Hidden effects are left out.
   - **A layer too large for the quality lowers it to fit** (a painting is at most 4096 pixels a
     side, a picture 8192); the command answers the quality it used.
+
+- G23 (2026-12-02), vector brushes. Taken without the owner (he is away and trusts our calls):
+  - **Seven brushes**: Smooth, Ink, Brush pen, Calligraphy, Pencil, Charcoal, Dry brush. Chosen for
+    game UI and illustration: clean lines (Smooth, Ink), lettering and icons (Brush pen,
+    Calligraphy), sketchy and textured looks (Pencil, Charcoal, Dry brush).
+  - **No watercolour.** A wet edge is a darker rim over a lighter wash: it needs transparency
+    inside one stroke, which a vector stroke (one shape, one colour) does not have.
+  - **Fade is a dissolve, not transparency.** Real transparency along a stroke would need a
+    change in every renderer and exporter (canvas, PNG, SVG, PDF, Unity), and overlapping
+    partly transparent pieces leave visible seams. Instead the faded end breaks up into dots
+    about one page unit apart, as large as the fade is strong: at 100% it reads as the stroke
+    getting lighter, close up as fine stipple, and it is the same shape in every output.
+  - **The older brushes stay in files, out of the menu.** Ribbon, Bristle, Chalk, Marker, Dots,
+    Stars, Confetti and Leaves (not judged, but as plain as the others) still open and draw
+    exactly as before; the menu offers only the seven, and picking one replaces them. Ink, Brush
+    pen and Dry brush keep their ids, so files that use them get the new drawing.
+  - **The Taper brush is now called Smooth** (same id `taper`, the same drawing at its default
+    settings): the brush and the setting both said "Taper". The setting reads **Thin the ends
+    (taper)**, with Thin start and Thin end.
+  - **Pressure scales the width profile's swing** (and the brush's own swell): 100% is the
+    profile as drawn, so an "eye" profile looks exactly as before unless Pressure is changed;
+    0% an even width, 200% twice the swing.
+  - **Settings stay unset until changed** (`None`: the brush's own), so a later tuning of a
+    brush's look reaches every stroke that never touched that setting.
+  - **Closed shapes** keep G9's default (the ends meet halfway along the longest side, thinned or
+    faded there). "Closed shapes: show the ends" off makes an even loop (the texture wraps, so
+    there is no seam); "Ends meet at" (0–100% along the shape) moves the meeting point.
+  - **Grain** is holes the non-zero fill leaves empty, laid on a grid a part of the weight wide but
+    0.5–8 page units (paper tooth), never touching each other or an edge, at most 6000 per
+    subpath; on the dry brush, Grain is how dry it gets.
+  - **Calligraphy's nib angle** is on the page (40° rising to the right by default), so a turned
+    layer turns its nib with it.
+  - Figma's Draw brushes were not opened for this: the look comes from how real tools behave
+    (pressure, bristles, paper tooth), and nothing of theirs was used.
 - G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
   style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
   going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
@@ -3235,6 +3303,22 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   - `crates/doc/src/props.rs` `Texture::default`: size 4 (was 0.5).
   - `crates/engine/src/effects_tests.rs` `scaling_scales_grain_and_glass`: a new texture's size
     doubled is 8 (was 1).
+
+- G23 vector brushes. The brushes are ours (`crates/pathops/src/organic.rs`,
+  `organic/kit.rs`, `organic/kit/tests.rs`, `crates/ui-egui/src/game/brush_taper.rs`,
+  `crates/render/tests/g23_brush_sheet.rs`); upstream is touched at:
+  - `crates/doc/src/props.rs` `Brush`: fields `organic`, `grain`, `pressure`, `fade_start`,
+    `fade_end`, `loop_ends`, `seam`, `angle` (Default, `sanitized`), `graybox_bits`,
+    `pressure_or_default`; `reach_factor` takes Pressure into account.
+  - `crates/pathops/src/brush.rs`: `PRESETS` (`taper` labelled Smooth; `nib`, `pencil`,
+    `charcoal`), `outline` (`organic::pressed` in `scale`, `organic::seam`,
+    `organic::stretch_unit(id, brush, &line, width)`).
+  - `crates/render/src/draw.rs` `cached_stroke_outline`: hashes `graybox_bits`.
+  - `crates/engine/src/cmd/props.rs` `BRUSH_HELP` and `cmd/edit.rs` `stroke.brush` doc.
+  - `crates/engine/src/brush_tests.rs`: `vector_brush_settings_through_commands`.
+  - `crates/ui-egui/src/panels/right/stroke.rs`: `brush_art` (no grain in the preview, drawn as loose segments),
+    `brush_row` (the menu filtered by `organic::kit::handles`).
+  - Locales `en.toml`, `pt-BR.toml`: Calligraphy, Charcoal, Smooth.
 - G19.2 Turn into frame. The command is ours (`crates/engine/src/cmd/frame_shape/turn.rs` and
   `rule.rs`, modules of `cmd/frame_shape.rs`, registered in its `specs()`: no new line in
   `cmd.rs`).
@@ -3753,6 +3837,10 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - G24 (window and colour emoji) is done. For the owner to try: the window after a restart with
   two monitors (only one was here), and Win + . in his own text fields. Not built, should he ask:
   colour emoji inside every text field (see Decisions).
+
+- G23 (vector brushes) is done. For the owner: try the seven brushes with his tablet (pressure)
+  and say which look still feels wrong; real alpha fades (not dots) would mean changing every
+  renderer and exporter, so only if he asks.
 - G19 (frames that can do what shapes do; spec
   [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1
   and G19.2 are done. Next G19.3: Corner radius in the panel for a shaped frame, the vector

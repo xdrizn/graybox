@@ -239,3 +239,28 @@ fn taper_off_through_commands_redraws_the_ends() {
         s.execute("stroke.brush", &json!({"ids": [v], "preset": p})).unwrap();
     }
 }
+
+/// Graybox (G23): the vector brushes' settings go through `stroke.brush` and `node.set`, come back
+/// from `node.get`, and redraw the canvas (they are part of the stroke cache's key). Brushes saved
+/// before G23, the older ones included, open and draw as they did.
+#[test]
+fn vector_brush_settings_through_commands() {
+    let mut s = Session::new();
+    let v = line(&mut s);
+    s.execute("stroke.brush", &json!({"ids": [v], "preset": "ink", "taper": false})).unwrap();
+    assert_eq!(alpha(&s, 196.0, 0.0), 255, "solid to the end");
+    s.execute("stroke.brush", &json!({"ids": [v], "preset": "ink", "taper": false, "fadeEnd": 0.5, "organic": 0.2, "grain": 0.1, "pressure": 1.5, "seed": 4, "angle": 30, "seam": 0.5, "loopEnds": false})).unwrap();
+    assert!(alpha(&s, 196.0, 0.0) < 255 || alpha(&s, 197.0, 1.0) < 255, "faded at the end");
+    let b = s.execute("node.get", &json!({"id": v})).unwrap()["brush"].clone();
+    assert_eq!(b["fadeEnd"].as_f64(), Some(0.5), "{b}");
+    assert_eq!((b["organic"].as_f64(), b["grain"].as_f64(), b["pressure"].as_f64()), (Some(0.2), Some(0.1), Some(1.5)), "{b}");
+    assert_eq!((b["angle"].as_f64(), b["seam"].as_f64(), b["loopEnds"].as_bool()), (Some(30.0), Some(0.5), Some(false)), "{b}");
+    s.execute("node.set", &json!({"id": v, "props": {"brush": {"preset": "ink", "taper": false}}})).unwrap();
+    assert_eq!(alpha(&s, 196.0, 0.0), 255, "the fade gone again");
+    // New brushes by id, and what files saved before still have.
+    for p in ["nib", "pencil", "charcoal", "dry", "brushpen", "taper", "ribbon", "bristle", "chalk", "marker", "dots", "stars", "confetti", "leaves"]
+    {
+        s.execute("node.set", &json!({"id": v, "props": {"brush": {"preset": p, "spacing": 1.5, "seed": 0, "taper": true}}})).unwrap();
+        assert!(alpha(&s, 97.5, 0.0) > 0, "{p} draws");
+    }
+}
