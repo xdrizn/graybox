@@ -25,6 +25,9 @@ craft-settings = { workspace = true }
 egui = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "clipboard", "wayland", "x11"] }
 serde_json = { workspace = true }
+# Graybox: the monitors and the hidden window, to open it as it was left (`window_state.rs`).
+# The same egui-winit (and its winit) eframe uses; its features come from eframe's.
+egui-winit = { version = "0.37", default-features = false }
 log = { workspace = true }
 rfd = { workspace = true }
 arboard = { workspace = true, features = ["image-data", "wayland-data-control"] }
