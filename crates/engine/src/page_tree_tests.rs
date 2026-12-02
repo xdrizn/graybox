@@ -277,3 +277,37 @@ fn a_duplicated_page_keeps_its_icon_and_bad_icons_are_refused() {
     assert!(refused(&mut s, "page.set_icon", json!({"id": ids[0], "icon": "x".repeat(40)})).contains("icon"));
     assert!(refused(&mut s, "page.set_icon", json!({"id": 999_999, "icon": "x"})).contains("not a page"));
 }
+
+/// G24: colour emoji typed into page names (the Windows emoji panel) and picked as icons — joined
+/// sequences, flags, skin tones, variation selectors — come back whole from a saved file and from
+/// a .fig export opened again (where only the names go: .fig has no page icons).
+#[test]
+fn emoji_in_page_names_and_icons_survive_saving_and_fig_export() {
+    let (mut s, ids) = five();
+    let names_in = ["🎮 Menu principal", "Inventário 👨‍👩‍👧 ❤️", "🇧🇷 Loja 👍🏽", "1️⃣ HUD"];
+    for (id, name) in ids.iter().zip(names_in) {
+        ex(&mut s, "page.rename", json!({"id": id, "name": name}));
+    }
+    ex(&mut s, "page.set_icon", json!({"id": ids[0], "icon": "🧑‍💻"}));
+    ex(&mut s, "page.set_icon", json!({"id": ids[1], "icon": "❤️"}));
+    // Saved and opened again: names and icons whole.
+    let bytes = file_bytes(s.ds().unwrap()).unwrap();
+    let (back, _) = load_bytes(&bytes, "emoji.figcraft").unwrap();
+    let back_names: Vec<String> = back.pages.iter().map(|p| back.node(*p).unwrap().name.clone()).collect();
+    assert_eq!(&back_names[..4], &names_in);
+    assert_eq!(back.page_icon(figcraft_doc::NodeId(ids[0])), Some("🧑‍💻"));
+    assert_eq!(back.page_icon(figcraft_doc::NodeId(ids[1])), Some("❤️"));
+    // A .fig export opened again keeps the names.
+    let dir = std::env::temp_dir().join(format!("graybox-g24-emoji-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fig = dir.join("emoji.fig");
+    ex(&mut s, "file.save", json!({"path": fig.to_string_lossy()}));
+    let mut t = Session::new();
+    ex(&mut t, "file.open", json!({"path": fig.to_string_lossy()}));
+    let doc = t.doc().unwrap();
+    let fig_names: Vec<String> = doc.pages.iter().map(|p| doc.node(*p).unwrap().name.clone()).collect();
+    for name in names_in {
+        assert!(fig_names.iter().any(|n| n == name), "{name} in {fig_names:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

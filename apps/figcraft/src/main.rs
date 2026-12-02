@@ -31,6 +31,8 @@ mod graphics;
 mod recovery;
 mod services;
 mod startup;
+// Graybox: the window opens as it was left (maximised the first time).
+mod window_state;
 
 #[cfg(all(test, target_os = "macos"))]
 mod apple_events_tests;
@@ -68,6 +70,8 @@ struct App {
     /// Documents and quit requests from Finder, the Dock and Open With.
     #[cfg(target_os = "macos")]
     apple_events: fmv_macos_events::Inbox,
+    /// Graybox: how the window is, kept when the app quits (none with `--control`).
+    window: Option<window_state::Tracker>,
 }
 
 impl eframe::App for App {
@@ -93,6 +97,10 @@ impl eframe::App for App {
             // Closing the window asks about unsaved changes (and keeps the app running while other
             // windows are open).
             figcraft_ui_egui::windows::on_close_request(fig, ctx);
+            // Graybox: follow the window's state (not while Play or a presentation fills the screen).
+            if let Some(w) = &mut self.window {
+                w.observe(ctx, fig.ui.present.is_some());
+            }
             fig.title()
         });
         // Window title follows the document.
@@ -128,6 +136,10 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        // Graybox: the next start opens the window as it is now.
+        if let Some(w) = &self.window {
+            w.save();
+        }
         // With the app out of reach (busy), its recovery copies stay for the next start.
         let copies = recovery::lock(&self.recovery).take();
         with_app(|fig| {
@@ -301,6 +313,12 @@ fn main() -> eframe::Result {
     let apple_events = apple_events::AppleEvents::install();
     #[cfg(target_os = "macos")]
     let apple_events = &apple_events;
+    // Graybox: the window opens as it was left, placed while still hidden; a run with --control
+    // (tests, automation) opens as before and is not remembered.
+    let window_placer = port.is_none().then(|| window_state::Placer::new(window_state::load(services::config_dir().as_deref())));
+    if let Some(p) = &window_placer {
+        options.viewport_hooks = Some(p.clone() as Arc<dyn eframe::ViewportHooks>);
+    }
     let result = eframe::run_native(
         "FigCraft",
         options,
@@ -326,6 +344,8 @@ fn main() -> eframe::Result {
                 recovery,
                 #[cfg(target_os = "macos")]
                 apple_events: apple_events.connect(&cc.egui_ctx),
+                // Graybox: follows the window placed by `window_placer`.
+                window: window_placer.map(|p| window_state::Tracker::new(p, services::config_dir())),
             }))
         }),
     );

@@ -620,9 +620,7 @@ fn mark(app: &mut FigApp, ui: &Ui, t: &Tokens, doc: DocId, v: &View, at: egui::P
         }
         Look::Callout(icon) => {
             let c = pos2(at.x + 22.0, at.y);
-            if !icon.is_empty() && crate::game::emoji_picker::can_draw(ui.ctx(), icon) {
-                p.text(c, Align2::CENTER_CENTER, icon, regular(size * 1.15), t.text);
-            } else {
+            if !crate::game::color_emoji::paint(p, c, icon, size * 1.25, t.text) {
                 // No icon of its own: an "i" in a ring, drawn.
                 let ink = Stroke::new(1.5, t.icon_secondary);
                 p.circle_stroke(c, 8.0, ink);

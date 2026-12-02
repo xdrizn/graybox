@@ -279,7 +279,8 @@ fn row_ui(app: &mut FigApp, ui: &mut Ui, c: &RowCtx, row: &Row, out: &mut Out) -
         }
     } else if !divider {
         let font = if is_cur { semibold(12.0) } else { regular(12.0) };
-        crate::bidi::paint_name(ui.painter(), pos2(name_rect.min.x, f.mid), &row.name, font, t.text, name_rect.width());
+        // Emoji in the name in colour (G24); other names as before.
+        crate::game::color_emoji::paint_name(ui.painter(), pos2(name_rect.min.x, f.mid), &row.name, font, t.text, name_rect.width());
     }
     // Clicks.
     let on_buttons = tree_list::on_buttons(ui, right);
