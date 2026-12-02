@@ -208,3 +208,17 @@ fn junk_settings_draw_safely() {
         let _ = outline(&line(100.0), 1e-9, &props(1e-9, &b), &b);
     }
 }
+
+#[test]
+fn short_fat_strokes_stay_inside_their_box() {
+    // The brush menu's previews: a short line as tall as the row.
+    for id in MENU {
+        let b = Brush::new(*id);
+        for (len, weight) in [(56.0, 10.0), (30.0, 14.0), (14.0, 14.0)] {
+            let p = props(weight, &b);
+            let reach = p.max_weight() / 2.0;
+            let bb = outline(&line(len), weight, &p, &b).unwrap().bounding_box();
+            assert!(bb.x0 >= -reach && bb.x1 <= len + reach && bb.y0 >= -reach && bb.y1 <= reach, "{id} {len}x{weight}: {bb:?}");
+        }
+    }
+}

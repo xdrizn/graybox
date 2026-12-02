@@ -97,7 +97,14 @@ pub(crate) fn brush_art(painter: &egui::Painter, rect: Rect, preset: &str, col: 
                 pts.push(pos2(rect.min.x + p.x as f32, rect.center().y + p.y as f32));
             }
         });
-        painter.add(egui::Shape::closed_line(pts, Stroke::new(1.0, col)));
+        // Graybox (G23): loose segments, not a joined line: the dry brush's hair-thin bristles
+        // would draw as long miter spikes.
+        if let Some(&first) = pts.first() {
+            pts.push(first);
+        }
+        for w in pts.windows(2) {
+            painter.line_segment([w[0], w[1]], Stroke::new(1.0, col));
+        }
     }
 }
 
