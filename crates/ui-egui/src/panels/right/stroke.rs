@@ -86,7 +86,8 @@ pub(crate) fn brush_art(painter: &egui::Painter, rect: Rect, preset: &str, col: 
     let mut line = figcraft_geom::BezPath::new();
     line.move_to((0.0, 0.0));
     line.line_to((f64::from(rect.width()), 0.0));
-    let brush = Brush::new(preset);
+    // Graybox (G23): no grain holes in the outlined preview (they would draw as rings).
+    let brush = Brush { grain: Some(0.0), ..Brush::new(preset) };
     let props = StrokeProps { weight: f64::from(rect.height()), align: StrokeAlign::Center, brush: Some(brush.clone()), ..Default::default() };
     let Some(out) = figcraft_pathops::brush::outline(&line, props.weight, &props, &brush) else { return };
     for sub in figcraft_geom::split_subpaths(&out) {
@@ -127,7 +128,8 @@ fn brush_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], brush: Option<Option
                 app.run("stroke.brush", json!({"ids": ids, "preset": null}));
                 ui.close();
             }
-            for p in PRESETS {
+            // Graybox (G23): only the vector brushes are offered; older ones still draw.
+            for p in PRESETS.iter().filter(|p| figcraft_pathops::organic::kit::handles(p.id)) {
                 let art = |pt: &egui::Painter, r: Rect, col: Color32| {
                     brush_art(
                         pt,
