@@ -311,6 +311,18 @@ them out and cuts them by its outline.
   (a painting inside one is cut by the outline already), instances with a shape of their own, the
   Unity mask.
 
+### G24 — The window and colour emoji (owner's request, 2026-12-02)
+- [x] G24.1 The window opens maximised the first time (the taskbar still shows), then as it was
+  left: maximised, fullscreen, or a window with its size and place. A place on no monitor (one
+  unplugged, a position off every screen) opens maximised on the main monitor. Runs with
+  `--control` open as before. The browser build is unchanged.
+- [x] G24.2 Colour emoji for page and document icons, drawn with the system's colour emoji font
+  (Segoe UI Emoji on Windows; never shipped with the app), in the Pages list, the Documents tree and
+  emoji inside page names; a picker with a search (English or Portuguese words) over a catalog of
+  about 560 emoji. Where there is no colour font (the browser) the emoji are drawn in one colour.
+- [x] G24.3 Typing emoji with the Windows emoji panel (Win + .) into page names and other text
+  fields; emoji in names kept by save, reopen and .fig export.
+
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
 export package for engines (assets + spec sheet, 9-slice), Godot scene export, Unity plugin,

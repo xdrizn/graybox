@@ -3,6 +3,54 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G24.3 (2026-12-02): typing emoji with the Windows emoji panel, and emoji kept by the files.
+  - **What he does**: renaming a page (double click), Win + . opens Windows' emoji panel and the
+    emoji he picks goes into the name; after Enter the name shows it in colour. Checked in the
+    release app: a page renamed this way got 🙉, drawn in colour in the Pages list. The same works
+    in any text field (it is the system's text input), but there the emoji is drawn in one colour
+    (see Decisions).
+  - **Kept**: emoji in page names and page icons (people with skin tones, families joined with
+    ZWJ, flags, keycaps, ❤️ with its variation selector) survive saving and reopening a .figcraft
+    file; page names keep them through .fig save and open (a .fig has no page icons).
+  - Test: `page_tree_tests::emoji_in_page_names_and_icons_survive_saving_and_fig_export`.
+- G24.2 (2026-12-02): colour emoji for page and document icons.
+  - **What he sees**: page icons, emoji in page names (Pages list) and in document titles (Docs
+    tree), and the callout icon in a document, drawn in full colour with Windows' own emoji
+    (Segoe UI Emoji), like a chat app; before they were one faded colour. The picker (click a
+    page's icon) shows them in colour, in groups (Pages, Game, Work, Smileys, People, Nature, Food,
+    Places, Objects, Symbols; about 560), with a search field on top: English or Portuguese words,
+    accents optional ("coracao" finds ❤️, "controle" and "controller" 🎮); Enter picks the first
+    match. The icons he chose before are the same emoji, now in colour.
+  - **How**: `crates/ui-egui/src/game/color_emoji.rs` (ours) finds the colour emoji font among the
+    system fonts the app already scans (Segoe UI Emoji, Apple Color Emoji or Noto Color Emoji),
+    draws each emoji once with our own text engine (its colour layers) into a small picture, and
+    keeps it (at most 24 new ones a frame, 1500 in all). No emoji font or picture is shipped.
+    `emoji_catalog.rs` is the list with its words; `emoji_picker.rs` the picker.
+  - **Where there is no colour font** (the browser build, a system without one), the emoji are
+    drawn in one colour by the app's own font, as before; the picker offers only those it can draw.
+  - Tests: `color_emoji::tests` (names split into text and emoji, what counts as an emoji, the
+    crop), `emoji_catalog::tests` (search in both languages, every emoji listed once),
+    `page_icon_tests` (most emoji still show without a colour font; typing "controle" in the
+    picker shows 🎮 and Enter picks it).
+- G24.1 (2026-12-02): the window opens as it was left.
+  - **What he sees**: the first time Graybox opens maximised, the Windows taskbar still showing.
+    After that it opens the way he left it: maximised, fullscreen (F11 / View), or a window with
+    its size and place, on the same monitor. A place no monitor shows any more (a monitor
+    unplugged, a position off every screen) opens maximised on the main monitor.
+  - **How**: `apps/figcraft/src/window_state.rs` (ours). eframe's viewport hook `window_created`
+    places the main window while it is still hidden (the monitors are asked there): size and
+    place, then maximised (egui-winit's flash-free way) or fullscreen. Each frame the window's
+    state is read from egui (not while Play or a presentation fills the screen, nor while
+    minimised), and kept in `window.json` in the settings folder when the app quits.
+  - Checked in the release app with its own settings folder: first launch maximised with the
+    taskbar showing; a 1200 × 800 window at 300, 200 came back exactly; fullscreen came back
+    fullscreen; a position 6000 px off screen opened maximised on the main monitor; a `--control`
+    run launched minimised stayed minimised at 1440 × 900 and saved nothing.
+  - Runs with `--control` (tests, automation) are left exactly as before: 1440 × 900, not placed,
+    not remembered (so a minimised test run never grows over Adriel's apps). The browser build is
+    unchanged (the file is in the desktop app only).
+  - Tests: `window_state::tests` (first launch, each mode back, a second monitor, a monitor gone,
+    positions off screen, a too-large window, the file and junk in it).
 - G19.2 (2026-12-01): Turn into frame (the owner's P3).
   - **What he does**: right click on a rectangle, an ellipse, a polygon, a star, a closed vector
     or a boolean group, **Turn into frame** (under Frame selection). The layer looks as it did, in
@@ -1964,6 +2012,31 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G24 (2026-12-02), taken without the owner (he asked us not to wait):
+  - **The window's state is its own file** (`window.json` in the settings folder), not a field of
+    upstream's `state.json`: upstream rewrites that file whole, so a field of ours would be lost
+    or need a hook in its writer.
+  - **Placed before it shows** (eframe's `window_created` hook), so the window does not open small
+    and then jump. egui-winit's own maximise is used (the one that does not flash).
+  - **`--control` runs are not touched**: they are tests and automation, often launched minimised;
+    placing them would grow a window over Adriel's apps. They neither read nor write the file.
+  - **Play and presentations filling the screen are not remembered** (the window state is not read
+    while they run), else quitting from Play would reopen Graybox fullscreen.
+  - **Text fields keep the app's one-colour emoji**: giving the whole interface the 13 MB colour
+    font costs memory and start time for every text, and egui draws a font's colour layers in one
+    colour anyway. Colour is drawn where icons and names are painted by our code (Pages list, Docs
+    tree, callouts, the picker). The file tabs show the file's name, not page icons (a
+    presentation's title, file and page name, is plain text: emoji there in one colour); exported images
+    contain the canvas, not the page list, so there is no page icon to draw there.
+  - **No country flags in the picker**: Windows' emoji font has none (it shows two letters, 🇧🇷 is
+    "B R"). A flag typed into a name is drawn as those letters, at its own width.
+  - **Joined emoji are drawn as Windows draws them**: one picture where Segoe UI Emoji has one
+    (👨‍👩‍👧, 🧑‍💻), else their signs side by side, as wide as they are. A glyph that is only a
+    variation selector or a joiner (drawing nothing) does not make an emoji count as one-colour.
+  - **Words in two languages** in the catalog (English and Portuguese, accents optional), so the
+    search works whichever language the interface is in.
+  - **The browser keeps one-colour emoji** (no system colour font there, and shipping one is not
+    allowed); the picker offers only emoji the app's own font can draw.
 - G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
   style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
   going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
@@ -2747,6 +2820,16 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G24.1 The window as it was left (logic in our `apps/figcraft/src/window_state.rs`):
+  - `apps/figcraft/src/main.rs`: `mod window_state;`; a `window` field on `App`; in `logic`, one
+    line `w.observe(...)` (not while presenting); in `on_exit`, `w.save()` first; before
+    `run_native`, the placer set as `options.viewport_hooks` only when not `--control`.
+  - `apps/figcraft/Cargo.toml`: `egui-winit` (same version eframe uses, no default features) for
+    its flash-free maximise.
+- G24.2 Colour emoji (our files under `crates/ui-egui/src/game/`: `color_emoji.rs`,
+  `emoji_catalog.rs`, `emoji_picker.rs`, and our `tree_list.rs`, `page_list.rs`, `docs/`):
+  - `crates/ui-egui/locales/en.toml` and `pt-BR.toml`: the picker's group names and search
+    strings, in the nested pages block beside the G13.6 picker strings.
 - G19.2 Turn into frame. The command is ours (`crates/engine/src/cmd/frame_shape/turn.rs` and
   `rule.rs`, modules of `cmd/frame_shape.rs`, registered in its `specs()`: no new line in
   `cmd.rs`).
@@ -3260,6 +3343,9 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - Dev machine (Arch): the web target comes from `pacman -S rust-wasm` (no rustup).
 
 ## Next
+- G24 (window and colour emoji) is done. For the owner to try: the window after a restart with
+  two monitors (only one was here), and Win + . in his own text fields. Not built, should he ask:
+  colour emoji inside every text field (see Decisions).
 - G19 (frames that can do what shapes do; spec
   [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1
   and G19.2 are done. Next G19.3: Corner radius in the panel for a shaped frame, the vector
