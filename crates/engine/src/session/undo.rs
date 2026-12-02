@@ -73,7 +73,8 @@ impl Session {
         let res = f(&mut doc, &mut sel);
         if res.is_ok() {
             cmd::styles::detach_edited(&mut doc, &before);
-            normalize(&mut doc, &it.doc);
+            // Graybox: a painting a drag resizes is drawn stretched until the drag ends (G20.1).
+            crate::cmd::paint_layer::stretch::previewing(|| normalize(&mut doc, &it.doc));
             // The same preview again (a handle held still) keeps the document: a new one would
             // re-render the canvas for nothing.
             if doc == *ds.doc && sel == ds.selection {
@@ -91,6 +92,8 @@ impl Session {
     pub fn commit_interaction(&mut self) -> Result<()> {
         let ds = self.ds_mut()?;
         let Some(it) = ds.interaction.take() else { return Ok(()) };
+        // Graybox: the paintings the drag stretched are made on their new pixels (G20.1).
+        crate::cmd::paint_layer::stretch::bake(&mut ds.doc);
         let (uid, page) = (ds.uid, ds.page);
         ds.revision += 1;
         if !Arc::ptr_eq(&it.doc, &ds.doc) && *it.doc != *ds.doc {

@@ -33,6 +33,9 @@ pub mod inside;
 // (G18.11: a painting's resolution)
 #[path = "paint_resolution.rs"]
 pub mod resolution;
+// (G20.1: a painting and its lines grow and shrink with what they are drawn inside)
+#[path = "paint_stretch.rs"]
+pub mod stretch;
 
 /// The size a paint layer is made with when none is given.
 const DEFAULT_SIDE: u32 = 1024;
@@ -368,10 +371,11 @@ pub(crate) fn base_when_selected(doc: &Document, hit: NodeId, sel: &[NodeId]) ->
 /// A painting made inside a layer that isn't a frame or a group (G18.6) is a layer of its own
 /// right over it, clipped to it. When an edit moves or turns that layer, or puts it in another
 /// parent, the paintings clipped to it go with it: they stay where they were over the layer
-/// (G18.9). A layer made larger or smaller is not followed (it then shows more or less of the
-/// painting, as `paint.inside` says), and neither is a painting the same edit moved itself (both
-/// dragged together: each already went). Called as an edit is settled, before its layout
-/// ([`crate::derived::normalize`]); what it moves is added to `touched`.
+/// (G18.9), and when it is made larger or smaller they are too, the same way (G20.1,
+/// [`stretch`]). A painting the same edit moved itself is not followed (both dragged together:
+/// each already went); one it resized with its layer is stretched as resized, not cut. Called as an
+/// edit is settled, before its layout ([`crate::derived::normalize`]); what it moves is added to
+/// `touched`.
 pub(crate) fn follow(doc: &mut Document, before: &Document, touched: &mut BTreeSet<NodeId>) {
     // (the clipped paintings of a parent, as they were: found once a parent, and only for one
     // with a child that moved)
@@ -380,18 +384,21 @@ pub(crate) fn follow(doc: &mut Document, before: &Document, touched: &mut BTreeS
     for base in bases {
         let (Some(now), Some(was)) = (doc.node(base), before.node(base)) else { continue };
         let reparented = now.parent != was.parent;
-        if !(reparented || now.transform != was.transform) || layer::is_clipped(&was.plugin_data) {
+        let carried = now.width == was.width && now.height == was.height;
+        if !(reparented || now.transform != was.transform || !carried) || layer::is_clipped(&was.plugin_data) {
             continue;
         }
         let (Some(old_parent), Some(new_parent)) = (was.parent, now.parent) else { continue };
         let Some(mine) = riders.entry(old_parent).or_insert_with(|| clipped_to(before, old_parent)).get(&base).cloned() else { continue };
-        let carried = now.width == was.width && now.height == was.height;
+        let map = if carried { None } else { stretch::change(doc, before, base) };
         let (base_was, base_now) = (was.transform, now.transform);
         let (from, to) = (before.world_transform(base), doc.world_transform(base));
         let stacked = doc.node(new_parent).is_some_and(|p| p.layout.as_ref().is_none_or(|l| !l.reverse_z));
         for (i, id) in mine.into_iter().enumerate() {
             let (Some(n), Some(b)) = (doc.node(id), before.node(id)) else { continue };
-            if n.transform != b.transform || n.parent != b.parent {
+            // (with its layer resized, where it goes is the layer's to say, whatever its own
+            // constraints did)
+            if n.parent != b.parent || (n.transform != b.transform && map.is_none()) {
                 continue;
             }
             let (rode, world) = (b.transform, before.world_transform(id));
@@ -403,6 +410,9 @@ pub(crate) fn follow(doc: &mut Document, before: &Document, touched: &mut BTreeS
                 }
             }
             if !carried {
+                if let Some((target, w, h)) = map.and_then(|m| stretch::target(doc, before, id, m)) {
+                    stretch::ride(doc, id, target, w, h);
+                }
                 continue;
             }
             // In the same parent the layer's own change is the painting's (a move is then exact);
@@ -425,6 +435,10 @@ pub(crate) fn follow(doc: &mut Document, before: &Document, touched: &mut BTreeS
             }
         }
     }
+    stretch::scaled_by_frames(doc, before, touched);
+    touched.extend(doc.take_dirty());
+    // (made on their new pixels now, or when a drag ends)
+    stretch::bake_these(doc, touched.iter().copied().collect::<Vec<_>>());
     touched.extend(doc.take_dirty());
 }
 

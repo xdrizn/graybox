@@ -143,5 +143,7 @@ pub(super) fn resolution(s: &mut Session, p: &Value) -> Result<Value> {
     let_go(doc, were.difference(&now).cloned().collect());
     // (its selection follows the pixels it was on)
     select::put(cmd, doc, id, mask.as_ref());
+    // (chosen now: what it had before it was made too large is forgotten, G20.1)
+    doc.get_mut(id)?.plugin_data.remove(super::stretch::WANTED_KEY);
     Ok(reply(id, &next, true))
 }

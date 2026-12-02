@@ -311,6 +311,19 @@ them out and cuts them by its outline.
   (a painting inside one is cut by the outline already), instances with a shape of their own, the
   Unity mask.
 
+### G20 — Painting at any size, sharp exports, layers and colour while painting (owner's request, 2026-12-02)
+Adriel drew inside a triangle, the painting came out small and blurry in the export, and he could
+make either the painting or the triangle bigger, never both.
+- [x] G20.1 A painting and the pencil lines drawn inside a layer grow and shrink with it (handles, the
+  Scale tool, W/H, a frame's constraints, several layers together; a shape turned into a frame), at
+  their resolution; past 4096 pixels a side the resolution steps down and the Paint bar says so.
+- [ ] G20.2 Sharp exports: every layer kind at 0.5× to 4× or a width/height, paintings with all their
+  pixels, frames with their paintings, Copy as PNG the same.
+- [ ] G20.3 Layers while painting: a Layers section in the right sidebar in Paint mode for the
+  paintings stacked in the same place (thumbnail, name, eye, new, delete, duplicate, rename, drag,
+  opacity, blend mode, alpha lock, clip, merge down).
+- [ ] G20.4 The colour panel pinned in the right sidebar while painting, remembered.
+
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
 export package for engines (assets + spec sheet, 9-slice), Godot scene export, Unity plugin,

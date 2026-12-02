@@ -117,8 +117,9 @@ pub(crate) fn set(app: &mut FigApp, id: NodeId, density: f64) {
 /// What the tag and its panel are about now.
 #[derive(Clone, Copy)]
 enum About {
-    /// The open painting: its pixels a page unit, its pixels, and its box on the page.
-    Open { id: NodeId, density: f64, pixels: (u32, u32), page: (f64, f64) },
+    /// The open painting: its pixels a page unit, its pixels, its box on the page, and the
+    /// resolution it had before it was made too large for it (G20.1).
+    Open { id: NodeId, density: f64, pixels: (u32, u32), page: (f64, f64), lowered_from: Option<f64> },
     /// The paintings to come: the resolution chosen for them (none: Auto), and what Auto gives now.
     Fresh { chosen: Option<f64>, auto: f64 },
 }
@@ -128,7 +129,10 @@ fn about(app: &FigApp) -> Option<About> {
         Mode::Edit(id) => {
             let paint = layer_of(app, id)?;
             let n = app.session.doc().ok()?.node(id)?;
-            Some(About::Open { id, density: of(&paint), pixels: (paint.width, paint.height), page: (n.width, n.height) })
+            let density = of(&paint);
+            let wanted = figcraft_engine::cmd::paint_layer::stretch::wanted(n, &paint);
+            let lowered_from = (wanted > density * (1.0 + 1e-9)).then_some(wanted);
+            Some(About::Open { id, density, pixels: (paint.width, paint.height), page: (n.width, n.height), lowered_from })
         }
         Mode::New => {
             let zoom = app.session.ds().map(|ds| ds.view.zoom).unwrap_or(1.0);
@@ -244,10 +248,20 @@ fn mark(painter: &egui::Painter, r: Rect, color: Color32) {
 /// What the tag says: its name with the resolution, then what that comes to.
 fn tag_text(about: About) -> (String, String) {
     match about {
+        About::Open { density, pixels, lowered_from: Some(was), .. } => (
+            format!("{BUTTON} {}", said(density)),
+            format!("{} × {} px, lowered from {} (at most {} px a side)", pixels.0, pixels.1, said(was), figcraft_paint::raster::MAX_SIDE),
+        ),
         About::Open { density, pixels, .. } => (format!("{BUTTON} {}", said(density)), format!("{} × {} px", pixels.0, pixels.1)),
         About::Fresh { chosen: Some(d), .. } => (format!("{BUTTON} {}", said(d)), "new paintings".into()),
         About::Fresh { chosen: None, auto } => (format!("{BUTTON} Auto"), format!("{} at this zoom", said(auto))),
     }
+}
+
+/// What the tag says now (tests read it).
+#[cfg(test)]
+pub(crate) fn tag_now(app: &FigApp) -> Option<(String, String)> {
+    about(app).map(tag_text)
 }
 
 /// Where the tag is for texts `lead_w` and `rest_w` wide: over the switch at `switch`, within

@@ -215,3 +215,21 @@ fn the_design_panel_offers_the_selected_paintings_resolution() {
     assert_eq!(layer(&u, id), (1200, 600, 0.5));
     assert_eq!(stored(&u, id, 60, 60), [200, 30, 30, 255]);
 }
+
+#[test]
+fn the_tag_says_when_a_painting_made_larger_had_its_resolution_lowered() {
+    let mut s = Session::new();
+    let r = s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 600, "height": 400})).unwrap()["id"].as_u64().unwrap();
+    let id = NodeId(s.execute("paint.inside", &json!({"id": r, "density": 4})).unwrap()["id"].as_u64().unwrap());
+    s.execute("node.set", &json!({"id": r, "props": {"width": 1500, "height": 1000}})).unwrap();
+    let (mut u, _) = app_on(s);
+    // (asked of the mode, not drawn: the test GPU shows no painting over 2048 pixels a side)
+    u.app.run("paint.mode", json!({"id": id.0}));
+    assert_eq!(u.app.paint.mode, Mode::Edit(id));
+    let (lead, rest) = resolution::tag_now(&u.app).unwrap();
+    assert_eq!(lead, "Resolution 2×");
+    assert_eq!(rest, "3000 × 2000 px, lowered from 4× (at most 4096 px a side)");
+    // chosen by hand: that is the painting's own
+    u.app.run("paint.resolution", json!({"id": id.0, "density": 1}));
+    assert_eq!(resolution::tag_now(&u.app).unwrap().1, "1500 × 1000 px");
+}

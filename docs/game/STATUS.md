@@ -3,6 +3,38 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.1 (2026-12-02): a painting grows and shrinks with what it is drawn inside. The owner: "I drew
+  inside a triangle, it came out very small; I could make the painting or the triangle bigger,
+  never both. Let me, without changing the resolution."
+  - **What he sees**: a shape made larger or smaller, whatever the way (its handles, the Scale tool
+    K, W and H, a frame's constraints, the shape and its painting selected together), takes its
+    painting and the pencil lines drawn inside it along: they cover the same part of the shape.
+    While the handle is dragged the painting is drawn stretched; when it is let go it is made on
+    its new pixels, at its own resolution (2× stays 2×: twice as large is twice the pixels each
+    way). One Ctrl+Z puts both back.
+  - **Past 4096 pixels a side** the painting gets the largest of 1×, 2×, 4×, 8× that fits under
+    the one it had (or as many as fit), and the Paint bar's tag says so ("3000 × 2000 px, lowered
+    from 4× (at most 4096 px a side)"). Made smaller again, it gets its own back. Choosing a
+    resolution by hand forgets the old one.
+  - **A shape turned into a frame** (G19.2) and a frame resized with Scale constraints do the same:
+    what Turn into frame moves into the frame gets Scale constraints, set as by hand.
+  - **Unchanged**: a painting resized alone by its handles still gains or loses pixels at its sides
+    and is not stretched (G18.1); Scale in the Painting section still keeps every pixel.
+  - Code: `crates/engine/src/cmd/paint_stretch.rs` (new), `paint_layer.rs` `follow`,
+    `crates/paint/src/resample.rs` (`stretched`: each side its own ratio), the tag in
+    `game/paint/resolution.rs`, `frame_shape/turn.rs` (Scale constraints). Two hooks in
+    `session/undo.rs`.
+  - Tests: 8 in `crates/engine/src/paint_stretch_tests.rs` (W/H, a handle drag before and after it
+    is let go, the Scale tool, the shape and its painting together, a painting alone, a frame's
+    constraints, the 4096 cap and back, a line and its stroke, a turned frame), 1 in
+    `resample.rs`, 1 in `game/paint/resolution_tests.rs` (the tag). The G18.9 test that said
+    "made larger: the painting stays" now says it grows.
+  - Checked in the release app (scratch document, own APPDATA, off screen): a checker painted at 2×
+    inside a 100 × 80 triangle, its bottom right handle dragged to 200 × 160: stretched while
+    dragged, 400 × 320 pixels after, the same look and sharp, one undo step; the Scale tool back to
+    200 × 160 pixels; W 300 widens it; a 600 × 400 rectangle at 4× made 1500 × 1000 gets 3000 ×
+    2000 pixels at 2× and the tag says "lowered from 4×". Not checked: a frame's constraints and a
+    turned frame in the app (tests only).
 - G19.2 (2026-12-01): Turn into frame (the owner's P3).
   - **What he does**: right click on a rectangle, an ellipse, a polygon, a star, a closed vector
     or a boolean group, **Turn into frame** (under Frame selection). The layer looks as it did, in
@@ -1964,6 +1996,22 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20 (2026-12-02), taken without the owner (he is away and trusts our calls), Procreate's and
+  Photoshop's way where there was a choice:
+  - **What is drawn inside a shape scales with it as a picture**: the painting's pixels and the
+    pencil lines with their stroke (as a transform in Procreate scales a layer). Not: the lines'
+    stroke kept as it was (what Figma's handles do), which would make painted and drawn strokes
+    differ.
+  - **A painting resized alone still adds or crops canvas** (G18.1): only what holds it scales it.
+  - **Resolution is kept, not pixels**: a painting made twice as large has twice the pixels each
+    way, its paint drawn once more on them (smooth, not new detail). Past 4096 pixels a side it
+    steps down to the next of 1×, 2×, 4×, 8× that fits (Procreate also caps a canvas), remembers
+    the one it had and gets it back when made smaller.
+  - **Not made again at every move of a drag**: drawn stretched while dragged, made once when let
+    go. Why: a large painting made again 60 times a second would stall the drag.
+  - **In a frame its constraints decide** (Scale scales the painting); what Turn into frame moves in
+    gets Scale. Other frames keep their constraints: a painting in a screen frame does not grow
+    with the screen unless set to Scale.
 - G19 (2026-11-27). Decided with the owner (he accepted the four as recommended): P1 the Corner
   style picker always shown; P2 Enter or Edit shape edits a frame's outline, a double click keeps
   going into the content; P3 Turn into frame on shapes; P4 auto layout arranges by the box, the
@@ -2747,6 +2795,10 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G20.1 a painting grows with its shape. `crates/engine/src/session/undo.rs`: `preview` settles a
+  drag's preview inside `paint_layer::stretch::previewing` (a painting is only drawn stretched
+  then), and `commit_interaction` calls `stretch::bake` (it is made on its new pixels as the
+  drag ends). The rest is in our files (`cmd/paint_stretch.rs`, `paint_layer.rs` `follow`).
 - G19.2 Turn into frame. The command is ours (`crates/engine/src/cmd/frame_shape/turn.rs` and
   `rule.rs`, modules of `cmd/frame_shape.rs`, registered in its `specs()`: no new line in
   `cmd.rs`).
@@ -3260,6 +3312,8 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
 - Dev machine (Arch): the web target comes from `pacman -S rust-wasm` (no rustup).
 
 ## Next
+- G20 (painting at any size, exports, layers and colour while painting): G20.1 done; next G20.2
+  (sharp exports), then G20.3 (layers while painting) and G20.4 (the colour panel pinned).
 - G19 (frames that can do what shapes do; spec
   [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1
   and G19.2 are done. Next G19.3: Corner radius in the panel for a shaped frame, the vector

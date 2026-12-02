@@ -105,8 +105,12 @@ painting is made inside it, as large as its box:
 - **On any other layer**: a painting right above it, **clipped to it**, so the paint shows only on
   the shape. The Layers panel marks it with a small arrow.
 
-Selecting the same layer and clicking Paint again opens the same painting. Making the shape larger
-or smaller does not stretch the paint: the shape shows more or less of it.
+Selecting the same layer and clicking Paint again opens the same painting. **Making the shape
+larger or smaller takes the painting and the lines drawn inside it along**, whatever the way (its
+handles, the Scale tool K, W and H, a frame's constraints): they cover the same part of it, at the
+painting's own resolution (twice as large, twice the pixels each way). Past 4096 pixels a side the
+resolution steps down, and the Resolution tag says so ("lowered from 4×"); made smaller again, the
+painting gets its own back.
 
 **Moving a painted shape.** The painting goes with its shape when the shape is moved, turned, put in
 a frame or grouped. A click on the painted shape picks the *painting* (it is the layer on top), and

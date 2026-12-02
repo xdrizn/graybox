@@ -5,6 +5,9 @@
 //! nothing shimmers and a flat colour stays flat); with more, the old ones are joined by a smooth
 //! curve (Catmull-Rom), which keeps a soft edge soft and a sharp one in its place. Colour is
 //! worked premultiplied, so a soft edge keeps its colour.
+//!
+//! A painting made larger or smaller with what it is drawn inside (G20.1) is the same picture on
+//! another number of pixels each way: its two sides may take different ratios ([`stretched`]).
 
 use crate::{Mask, Raster, raster::MAX_SIDE};
 
@@ -16,6 +19,8 @@ const MAX_RATIO: f64 = 4096.0;
 /// of the `taps` after it. Old pixels past the side count as the last one when more pixels are
 /// made (an edge stays as opaque as it was), and for nothing when fewer are.
 struct Side {
+    /// Whether it gets more pixels than it had (they are joined by a curve), not fewer.
+    grows: bool,
     taps: usize,
     first: Vec<i64>,
     weights: Vec<f32>,
@@ -52,12 +57,13 @@ impl Side {
                 }
             }
         }
-        Side { taps, first, weights, last: i64::from(old) - 1 }
+        Side { grows, taps, first, weights, last: i64::from(old) - 1 }
     }
 
     /// The old pixels new pixel `i` is made from, with how much of each. Nothing for a pixel the
     /// side doesn't have.
-    fn of(&self, i: usize, grows: bool) -> impl Iterator<Item = (usize, f32)> + '_ {
+    fn of(&self, i: usize) -> impl Iterator<Item = (usize, f32)> + '_ {
+        let grows = self.grows;
         let first = self.first.get(i).copied().unwrap_or(0);
         let weights = self.weights.get(i * self.taps..(i + 1) * self.taps).unwrap_or(&[]);
         let last = self.last;
@@ -72,28 +78,27 @@ impl Side {
 }
 
 /// `data` (`channels` bytes a pixel, `old.0` × `old.1`, rows top to bottom) as `new.0` × `new.1`
-/// pixels, each taking `ratio` of the old ones a side.
-fn scaled(data: &[u8], old: (u32, u32), channels: usize, new: (u32, u32), ratio: f64) -> Option<Vec<u8>> {
+/// pixels, each taking `ratio.0` of the old ones across and `ratio.1` down.
+fn scaled(data: &[u8], old: (u32, u32), channels: usize, new: (u32, u32), ratio: (f64, f64)) -> Option<Vec<u8>> {
     let ch = channels.clamp(1, 4);
     let (ow, oh) = (old.0 as usize, old.1 as usize);
     if ow == 0 || oh == 0 || new.0 == 0 || new.1 == 0 || new.0 > MAX_SIDE || new.1 > MAX_SIDE || data.len() != ow.checked_mul(oh)?.checked_mul(ch)? {
         return None;
     }
-    if !(ratio.is_finite() && (MIN_RATIO..=MAX_RATIO).contains(&ratio)) {
+    if ![ratio.0, ratio.1].iter().all(|r| r.is_finite() && (MIN_RATIO..=MAX_RATIO).contains(r)) {
         return None;
     }
-    let grows = ratio <= 1.0;
-    let (across, down) = (Side::new(old.0, new.0, ratio), Side::new(old.1, new.1, ratio));
+    let (across, down) = (Side::new(old.0, new.0, ratio.0), Side::new(old.1, new.1, ratio.1));
     let row_len = new.0 as usize * ch;
     let mut out = vec![0u8; row_len.checked_mul(new.1 as usize)?];
     crate::place::rows(&mut out, row_len, |y, row| {
         // (the old rows this one is made from, each first brought to the new width)
         let mut sums = vec![0f32; row_len];
-        for (sy, wy) in down.of(y, grows) {
+        for (sy, wy) in down.of(y) {
             let Some(line) = data.get(sy * ow * ch..(sy + 1) * ow * ch) else { continue };
             for (x, sum) in sums.chunks_exact_mut(ch).enumerate() {
                 let mut along = [0f32; 4];
-                for (sx, wx) in across.of(x, grows) {
+                for (sx, wx) in across.of(x) {
                     let Some(px) = line.get(sx * ch..(sx + 1) * ch) else { continue };
                     for (s, &c) in along.iter_mut().zip(px) {
                         *s += wx * f32::from(c);
@@ -118,7 +123,13 @@ fn scaled(data: &[u8], old: (u32, u32), channels: usize, new: (u32, u32), ratio:
 /// new size has past the old picture's end is clear, and what it lacks is cut off. None for a size
 /// no painting can have.
 pub fn raster(picture: &Raster, ratio: f64, width: u32, height: u32) -> Option<Raster> {
-    if ratio == 1.0 && (width, height) == (picture.width(), picture.height()) {
+    stretched(picture, (ratio, ratio), width, height)
+}
+
+/// `picture` as `width` × `height` pixels, each taking `ratio.0` of the old ones across and
+/// `ratio.1` down, as [`raster`] does with one ratio.
+pub fn stretched(picture: &Raster, ratio: (f64, f64), width: u32, height: u32) -> Option<Raster> {
+    if ratio == (1.0, 1.0) && (width, height) == (picture.width(), picture.height()) {
         return Some(picture.clone());
     }
     let mut pixels = scaled(&picture.premultiplied(), (picture.width(), picture.height()), 4, (width, height), ratio)?;
@@ -134,7 +145,12 @@ pub fn raster(picture: &Raster, ratio: f64, width: u32, height: u32) -> Option<R
 
 /// The selection `mask` as `width` × `height` pixels, as [`raster`] brings the pixels under it.
 pub fn mask(mask: &Mask, ratio: f64, width: u32, height: u32) -> Option<Mask> {
-    if ratio == 1.0 && (width, height) == (mask.width(), mask.height()) {
+    stretched_mask(mask, (ratio, ratio), width, height)
+}
+
+/// The selection `mask` as `width` × `height` pixels, as [`stretched`] brings the pixels under it.
+pub fn stretched_mask(mask: &Mask, ratio: (f64, f64), width: u32, height: u32) -> Option<Mask> {
+    if ratio == (1.0, 1.0) && (width, height) == (mask.width(), mask.height()) {
         return Some(mask.clone());
     }
     Mask::from_data(width, height, scaled(mask.data(), (mask.width(), mask.height()), 1, (width, height), ratio)?)
@@ -157,6 +173,22 @@ mod tests {
     const RED: [u8; 4] = [255, 0, 0, 255];
     const BLUE: [u8; 4] = [0, 0, 255, 255];
     const CLEAR: [u8; 4] = [0; 4];
+
+    #[test]
+    fn each_side_takes_its_own_ratio() {
+        // a 4 × 4 picture, red on the left half, blue on the right, on twice the pixels across and
+        // half of them down
+        let halves = picture(4, 4, |x, _| if x < 2 { RED } else { BLUE });
+        let out = stretched(&halves, (0.5, 2.0), 8, 2).unwrap();
+        assert_eq!((out.width(), out.height()), (8, 2));
+        for y in 0..2 {
+            assert_eq!(out.pixel(1, y), RED);
+            assert_eq!(out.pixel(6, y), BLUE);
+        }
+        assert_eq!(stretched(&halves, (1.0, 1.0), 4, 4).unwrap(), halves);
+        assert!(stretched(&halves, (f64::NAN, 1.0), 4, 4).is_none());
+        assert!(stretched(&halves, (1.0, 0.0), 4, 4).is_none());
+    }
 
     #[test]
     fn a_flat_colour_stays_flat_on_more_pixels_and_on_fewer() {

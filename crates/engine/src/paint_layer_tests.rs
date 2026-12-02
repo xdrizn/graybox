@@ -20,8 +20,11 @@ mod inside;
 // (G18.11: a painting's resolution)
 #[path = "paint_resolution_tests.rs"]
 mod resolution;
+// (G20.1: a painting grows and shrinks with what it is drawn inside)
 #[path = "paint_select_tests.rs"]
 mod select;
+#[path = "paint_stretch_tests.rs"]
+mod stretch;
 use crate::cmd::file::{file_bytes, load_bytes};
 use crate::cmd::paint_layer::set_test_rasterizer;
 
@@ -1016,9 +1019,9 @@ fn a_painting_inside_a_shape_goes_with_it() {
         assert!(a[1].abs() > 0.9, "the shape is turned: {a:?}");
     }
     assert!(s.undo().unwrap());
-    // made larger: the painting stays, the shape shows more of it
+    // made larger: the painting grows with it (G20.1; it stayed as it was until then)
     ex(&mut s, "node.set", json!({"id": disc, "props": {"x": 130, "y": 140, "width": 200, "height": 100}}));
-    assert_eq!((at(&s, disc), at(&s, p)), ((130.0, 140.0, 200.0, 100.0), (150.0, 140.0, 80.0, 60.0)));
+    assert_eq!((at(&s, disc), at(&s, p)), ((130.0, 140.0, 200.0, 100.0), (130.0, 140.0, 200.0, 100.0)));
     assert!(s.undo().unwrap());
     // both selected and moved: each goes once
     ex(&mut s, "node.set", json!({"ids": [disc, p], "props": {"x": 400, "y": 300}}));

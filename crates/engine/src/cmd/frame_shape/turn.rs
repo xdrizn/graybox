@@ -10,7 +10,7 @@
 use figcraft_doc::frame_shape::{self, FrameShape};
 use figcraft_doc::nine_slice::NineSlice;
 use figcraft_doc::paint_tiles::{Clip, clip};
-use figcraft_doc::{Corners, Document, Node, NodeId, NodeKind, VectorNetwork, WindingRule};
+use figcraft_doc::{Constraints, Corners, Document, HConstraint, Node, NodeId, NodeKind, VConstraint, VectorNetwork, WindingRule};
 use figcraft_geom::kurbo::PathEl;
 use figcraft_paint::layer;
 use figcraft_pixel::store;
@@ -233,6 +233,9 @@ fn turn(doc: &mut Document, id: NodeId) -> Result<()> {
         let line = doc.get_mut(k)?;
         line.plugin_data.remove(layer::CLIP_KEY);
         line.child_layout.absolute = false;
+        // (they grow and shrink with the frame, as they did with the shape: G20.1)
+        line.constraints = Constraints { horizontal: HConstraint::Scale, vertical: VConstraint::Scale };
+        doc.game.anchored.insert(k);
     }
     Ok(())
 }
