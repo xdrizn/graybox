@@ -106,9 +106,52 @@ fn sprite_scale(doc: &Document, n: &Node, b: Rect, scale: f64) -> f64 {
     own.min(f64::from(figcraft_paint::raster::MAX_SIDE) / side).max(scale)
 }
 
-/// A sprite of `id` (only its own look unless `with_layers`), over page box `b`, written as
-/// `sprites/<id>.png`. Returns its file name.
-fn sprite(doc: &Document, id: NodeId, b: Rect, with_layers: bool, sprites: &std::path::Path, scale: f64) -> Result<Option<String>> {
+/// Which page area a sprite covers.
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    /// The layer's box (a 9-slice's base, the screen, a pixel layer).
+    Box,
+    /// Everything the layer's own look paints, past its box (strokes, texture, shadows, blur).
+    Own,
+    /// Everything a whole vector or boolean group paints.
+    Whole,
+}
+
+/// The area a sprite covers: `b` grown to take in `painted`, with each side moved out by whole
+/// pixels at `scale`, so the PNG (`render_area` makes `ceil(w * scale)` pixels from the top-left)
+/// is exactly the rect's size. `None` when nothing grows or the result is not usable.
+fn grown_area(b: Rect, painted: Rect, scale: f64) -> Option<Rect> {
+    const EPS: f64 = 1e-6;
+    if !(painted.is_finite() && b.is_finite() && scale.is_finite() && scale > 0.0) {
+        return None;
+    }
+    let px = |v: f64| (v * scale - EPS).ceil().max(0.0);
+    let (left, top) = (px(b.x0 - painted.x0), px(b.y0 - painted.y0));
+    let (right, bottom) = (px(painted.x1 - b.x1), px(painted.y1 - b.y1));
+    if left + top + right + bottom == 0.0 {
+        return None;
+    }
+    let w = left + (b.width() * scale - EPS).ceil().max(1.0) + right;
+    let h = top + (b.height() * scale - EPS).ceil().max(1.0) + bottom;
+    if !(w <= 16_384.0 && h <= 16_384.0) {
+        return None;
+    }
+    let (x0, y0) = (b.x0 - left / scale, b.y0 - top / scale);
+    Some(Rect::new(x0, y0, x0 + w / scale, y0 + h / scale))
+}
+
+/// A sprite of `id` (only its own look unless `with_layers`), written as `sprites/<id>.png`. It
+/// covers page box `b`, or more when `reach` says the layer paints past it. Returns its file name
+/// and the page area it covers.
+fn sprite(
+    doc: &Document,
+    id: NodeId,
+    b: Rect,
+    reach: Reach,
+    with_layers: bool,
+    sprites: &std::path::Path,
+    scale: f64,
+) -> Result<Option<(String, Rect)>> {
     let mut d = doc.clone();
     if let Some(n) = d.node_mut(id) {
         if !with_layers {
@@ -120,11 +163,29 @@ fn sprite(doc: &Document, id: NodeId, b: Rect, with_layers: bool, sprites: &std:
         // Its 3D rotation too: Unity turns the RectTransform (G17).
         n.plugin_data.remove(figcraft_doc::tilt::KEY);
     }
-    let Some(pix) = figcraft_render::render_area(&d, &[id], b, scale) else { return Ok(None) };
+    // What it paints past its box, measured on the copy (drawn flat, children dropped).
+    let painted = match reach {
+        Reach::Box => None,
+        Reach::Own => d.node(id).map(|n| n.own_paint_bounds(d.world_transform(id))),
+        Reach::Whole => figcraft_render::paint_bounds(&d, id),
+    };
+    let area = painted.and_then(|p| grown_area(b, p, scale)).unwrap_or(b);
+    let Some(pix) = figcraft_render::render_area(&d, &[id], area, scale) else {
+        // Too big to draw past its box: keep the sprite over the box.
+        if area != b
+            && let Some(pix) = figcraft_render::render_area(&d, &[id], b, scale)
+        {
+            let png = figcraft_render::encode_png(&pix).map_err(EngineError::Other)?;
+            let file = format!("{}.png", id.0);
+            file_access::write(sprites.join(&file), &png)?;
+            return Ok(Some((format!("sprites/{file}"), b)));
+        }
+        return Ok(None);
+    };
     let png = figcraft_render::encode_png(&pix).map_err(EngineError::Other)?;
     let file = format!("{}.png", id.0);
     file_access::write(sprites.join(&file), &png)?;
-    Ok(Some(format!("sprites/{file}")))
+    Ok(Some((format!("sprites/{file}"), area)))
 }
 
 /// `v` and the layers inside it, top first, each without its children and with `parent` (0 for
@@ -211,7 +272,7 @@ fn node_json(
                     m.plugin_data.remove(figcraft_doc::nine_slice::KEY);
                 }
                 let base_box = Rect::new(b.x0, b.y0, b.x0 + bw, b.y0 + bh);
-                if let Some(file) = sprite(&base_doc, n.id, base_box, !pixel, sprites, scale)? {
+                if let Some((file, _)) = sprite(&base_doc, n.id, base_box, Reach::Box, !pixel, sprites, scale)? {
                     *written += 1;
                     let [t, r, btm, l] = slice.insets;
                     v["sprite"] = json!(file);
@@ -226,9 +287,27 @@ fn node_json(
                 let whole = matches!(n.kind, NodeKind::BooleanOp { .. } | NodeKind::Vector { .. }) || n.children.is_empty();
                 // Its own look (or a whole vector or boolean group, drawn as one).
                 let wants = paints(doc, n) || (whole && !n.children.is_empty() && !is_root);
-                if wants && let Some(file) = sprite(doc, n.id, b, whole, sprites, sprite_scale(doc, n, b, scale))? {
+                // Past its box too, so a torn edge, an outside stroke or a shadow is not cut. Not the
+                // screen (its box is the canvas) and not pixel art (sharp, on its own grid).
+                let reach = if is_root || figcraft_render::pixel::source(doc, n).is_some() {
+                    Reach::Box
+                } else if whole {
+                    Reach::Whole
+                } else {
+                    Reach::Own
+                };
+                if wants && let Some((file, area)) = sprite(doc, n.id, b, reach, whole, sprites, sprite_scale(doc, n, b, scale))? {
                     *written += 1;
                     v["sprite"] = json!(file);
+                    if area != b {
+                        // Relative to the layer's own rect, top-left origin, y down.
+                        v["spriteRect"] = json!({
+                            "x": area.x0 - b.x0,
+                            "y": area.y0 - b.y0,
+                            "width": area.width(),
+                            "height": area.height(),
+                        });
+                    }
                 }
                 if !whole {
                     for c in n.children.iter().filter_map(|c| doc.node(*c)).filter(|c| c.visible && !c.is_mask) {
@@ -320,6 +399,88 @@ mod tests {
         assert_eq!(node(label)["text"]["autoResize"], json!("widthAndHeight"));
         assert_eq!(node(wrapped)["text"]["autoResize"], json!("height"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Export a one-layer screen made by `make` (given the session and the screen id, it returns the
+    /// layer) at `scale`; returns that layer's node and the sprite's pixel size.
+    fn export_one(tag: &str, scale: f64, make: impl FnOnce(&mut Session, u64) -> u64) -> (serde_json::Value, (u32, u32)) {
+        let dir = std::env::temp_dir().join(format!("graybox-unity-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = Session::new();
+        let screen =
+            s.execute("frame.create", &json!({"x": 0, "y": 0, "width": 400, "height": 300, "name": "Reach"})).unwrap()["id"].as_u64().unwrap();
+        let layer = make(&mut s, screen);
+        let out = s.execute("game.unity.export", &json!({"frame": screen, "dir": dir.to_string_lossy(), "scale": scale})).unwrap();
+        let folder = std::path::PathBuf::from(out["screens"][0]["folder"].as_str().unwrap());
+        let layout: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("layout.json")).unwrap()).unwrap();
+        let node = layout["nodes"].as_array().unwrap().iter().find(|n| n["id"] == json!(layer)).unwrap().clone();
+        let png = std::fs::read(folder.join(node["sprite"].as_str().unwrap())).unwrap();
+        let pix = figcraft_render::images::decode(&png).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        (node, (pix.width(), pix.height()))
+    }
+
+    fn rect(s: &mut Session, screen: u64) -> u64 {
+        s.execute("shape.rectangle", &json!({"parent": screen, "x": 100, "y": 100, "width": 80, "height": 40})).unwrap()["id"].as_u64().unwrap()
+    }
+
+    fn assert_sprite_matches_rect(node: &serde_json::Value, px: (u32, u32), scale: f64) {
+        let r = &node["spriteRect"];
+        let f = |k: &str| r[k].as_f64().unwrap();
+        assert_eq!(f64::from(px.0), f("width") * scale, "PNG width is spriteRect width x scale");
+        assert_eq!(f64::from(px.1), f("height") * scale, "PNG height is spriteRect height x scale");
+        let whole = |v: f64| (v * scale - (v * scale).round()).abs() < 1e-9;
+        assert!(whole(f("x")) && whole(f("y")), "offsets are whole pixels");
+    }
+
+    /// A Texture effect tears the edge past the layer's box: the sprite is bigger and says where.
+    #[test]
+    fn a_textured_layer_exports_room_for_its_torn_edge() {
+        let (node, px) = export_one("tex", 2.0, |s, screen| {
+            let r = rect(s, screen);
+            s.execute("effect.add", &json!({"ids": [r], "effect": {"type": "texture", "size": 4, "radius": 6}})).unwrap();
+            r
+        });
+        assert_eq!((node["x"].as_f64(), node["width"].as_f64()), (Some(100.0), Some(80.0)), "the layer's own rect stays");
+        assert!(node["spriteRect"]["x"].as_f64().unwrap() < 0.0 && node["spriteRect"]["y"].as_f64().unwrap() < 0.0);
+        assert!(node["spriteRect"]["width"].as_f64().unwrap() > 80.0);
+        assert_sprite_matches_rect(&node, px, 2.0);
+    }
+
+    /// A line has no height of its own; its stroke gives its sprite one.
+    #[test]
+    fn a_line_exports_a_sprite_as_thick_as_its_stroke() {
+        let (node, px) = export_one("line", 1.0, |s, screen| {
+            let l = s.execute("shape.line", &json!({"parent": screen, "x": 20, "y": 50, "width": 100})).unwrap()["id"].as_u64().unwrap();
+            s.execute("node.set", &json!({"ids": [l], "props": {"stroke": "#ff0000", "strokeWeight": 8}})).unwrap();
+            l
+        });
+        assert_eq!(node["height"].as_f64(), Some(0.0));
+        assert!(px.1 >= 8, "sprite is {} px tall", px.1);
+        assert!(node["spriteRect"]["y"].as_f64().unwrap() < 0.0);
+        assert_sprite_matches_rect(&node, px, 1.0);
+    }
+
+    /// A shadow falling down adds room below the layer.
+    #[test]
+    fn a_shadow_adds_room_on_its_side() {
+        let (node, px) = export_one("shadow", 1.0, |s, screen| {
+            let r = rect(s, screen);
+            s.execute("effect.add", &json!({"ids": [r], "effect": {"type": "dropShadow", "offset": [0, 12], "radius": 4}})).unwrap();
+            r
+        });
+        let sr = &node["spriteRect"];
+        assert!(sr["y"].as_f64().unwrap() <= 0.0);
+        assert!(sr["y"].as_f64().unwrap() + sr["height"].as_f64().unwrap() >= 40.0 + 12.0, "room below: {sr}");
+        assert_sprite_matches_rect(&node, px, 1.0);
+    }
+
+    /// A plain rectangle paints inside its box: no spriteRect, the sprite is its box.
+    #[test]
+    fn a_plain_layer_has_no_sprite_rect() {
+        let (node, px) = export_one("plain", 1.0, rect);
+        assert!(node.get("spriteRect").is_none());
+        assert_eq!(px, (80, 40));
     }
 
     /// A tilted health bar (G17) exports Unity's X and Y rotation, and its sprite is drawn flat

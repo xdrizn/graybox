@@ -19,6 +19,16 @@ one), so letters are a little wider or narrower than in Graybox. Change the font
 it stays on the next import. With TextMeshPro, import its essentials once per project
 (Window → TextMeshPro → Import TMP Essential Resources), or texts have no font.
 
+**Sprites that reach past the layer:** a Texture effect's torn edge, a centred or outside stroke, a
+drop shadow, a layer blur, or a line's thickness paint outside the layer's box. Such a layer carries
+`"spriteRect": {"x", "y", "width", "height"}` in `layout.json`: where its sprite sits, in page units,
+relative to the layer's own rect (top-left origin, y down; the PNG is exactly `width` x `height` times
+the export scale). Live Link then puts the Image on a first child named `Graybox Sprite` that stretches
+with the layer (offsets from `spriteRect`), so the layer's own rect, anchors and children do not move.
+Without `spriteRect` (older exports, plain layers, 9-sliced and pixel layers) the Image stays on the
+layer and fills its rect. Moving between the two on re-import removes the old Image; an Image you
+added yourself stays. The child catches clicks (raycast target) over the whole sprite.
+
 **3D tilt:** a layer tilted in Graybox carries an optional `"rotation3d": {"x": deg, "y": deg,
 "perspective": n}` in `layout.json` (in `nodes`, and in `root`). Live Link sets the RectTransform's
 `localEulerAngles` to `(x, y, 0)` (Unity's `Quaternion.Euler` convention: +X tips the top away, +Y

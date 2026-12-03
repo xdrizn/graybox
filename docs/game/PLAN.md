@@ -363,7 +363,10 @@ Texture effects he can rely on for organic lines and shapes: the old Texture mad
   outline as paths) or a painting or picture at 1×–8× or a typed quality; a command, the right
   click and the Design panel's Effects; one undo step.
 - [x] G22.4 The same everywhere: canvas, Play, PNG, SVG, PDF, Unity, the browser build; quick on
-  large layers. (Unity sprites cut what paints past a layer's box, shadows included: a follow-up.)
+  large layers. (Unity sprites cut what paints past a layer's box, shadows included: G22.5.)
+- [x] G22.5 Unity sprites take in everything a layer paints past its box (a Texture's torn edge,
+  centred and outside strokes, a line's thickness, shadows, blur); older layout.json files still
+  import.
 
 ### G23 — Vector brushes for strokes (owner's request, 2026-12-02)
 A few brushes for strokes (pen, pencil, line and shape strokes), each of real quality, organic and
