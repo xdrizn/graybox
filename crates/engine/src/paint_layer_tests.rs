@@ -136,7 +136,7 @@ fn a_new_paint_layer_is_a_clear_layer_of_its_size() {
     let doc = s.doc().unwrap();
     let n = doc.node(NodeId(id)).unwrap();
     assert_eq!((n.width, n.height), (600.0, 300.0));
-    assert_eq!(n.name, "Painting 600×300");
+    assert_eq!(n.name, "Painting 1", "named without its size (G20.5)");
     assert!(n.fills.is_empty() && n.strokes.is_empty());
     assert!(crate::cmd::paint_layer::is_paint(doc, NodeId(id)));
     assert!(doc.images.is_empty(), "a clear layer stores no picture");

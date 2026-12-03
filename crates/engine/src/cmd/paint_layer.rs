@@ -478,6 +478,8 @@ pub(crate) fn settle(doc: &mut Document, before: &Document, touched: &BTreeSet<N
         // (a size it can't take leaves it as it was: the renderer then shows what there is)
         let _ = resize("paint.canvas", doc, id, &paint, left, top, w, h);
     }
+    // (G20.5: a painting named by the size it no longer has is named again)
+    stack::rename_resized(doc, touched.iter().copied());
 }
 
 /// Makes the pixels at `x`, `y` of paint layer `id` those of `patch`: stores the tiles that change
@@ -523,7 +525,10 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let (pw, ph) = paint.page_size();
     let parent = opt_id(cmd, p, "parent")?;
-    let name = get(p, "name").and_then(Value::as_str).map_or_else(|| format!("Painting {w}×{h}"), str::to_string);
+    let name = match get(p, "name").and_then(Value::as_str) {
+        Some(name) => name.to_string(),
+        None => stack::new_name(s.doc()?),
+    };
     let mut params = json!({
         "type": "rectangle",
         "x": num(p, "x").filter(|f| f.is_finite()).unwrap_or(0.0).round(),

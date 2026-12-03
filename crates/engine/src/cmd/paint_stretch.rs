@@ -148,7 +148,10 @@ pub(super) fn bake_these(doc: &mut Document, ids: impl IntoIterator<Item = NodeI
         if !layer::is_paint(&n.plugin_data) || !stretches(n.transform) || in_instance(doc, id) {
             continue;
         }
-        let _ = bake_one(doc, id);
+        if bake_one(doc, id).is_some() {
+            // (G20.5: named by the size it had, it is named again)
+            super::stack::rename_resized(doc, [id]);
+        }
     }
 }
 

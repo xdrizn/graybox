@@ -114,3 +114,34 @@ fn pinning_the_colour_panel_asks_the_app_and_junk_is_refused() {
     assert_eq!(ex(&mut s, "paint.color.pin", json!({})), json!({}), "no `on`: the other way round");
     assert!(refused(&mut s, "paint.color.pin", json!({"on": "sideways"})).contains("true or false"));
 }
+
+fn name(s: &Session, p: u64) -> String {
+    s.doc().unwrap().node(NodeId(p)).unwrap().name.clone()
+}
+
+#[test]
+fn a_painting_is_named_without_its_size_and_an_old_size_name_goes_when_it_is_resized() {
+    // new paintings: "Painting N", not their size
+    let (mut s, t, p) = triangle();
+    assert_eq!(name(&s, p), "Painting 1");
+    let other = id(&ex(&mut s, "paint.create", json!({"x": 400, "y": 0, "width": 50, "height": 50})));
+    assert_eq!(name(&s, other), "Painting 2");
+    // a painting of an older file, still named by the size it was made at (200 × 160 pixels)
+    ex(&mut s, "object.rename", json!({"ids": [p], "name": "Painting 200×160"}));
+    ex(&mut s, "node.set", json!({"id": t, "props": {"x": 120}}));
+    assert_eq!(name(&s, p), "Painting 200×160", "moved, not resized: the name is right still");
+    let undo = undo_len(&s);
+    ex(&mut s, "node.set", json!({"id": t, "props": {"width": 200, "height": 160}}));
+    assert_eq!(name(&s, p), "Painting 1", "its shape grew: the size in its name is gone");
+    assert_eq!(undo_len(&s), undo + 1, "in the same undo step");
+    ex(&mut s, "edit.undo", json!({}));
+    assert_eq!(name(&s, p), "Painting 200×160", "undo brings both back");
+    // a painting resized alone (more canvas), named by its size: named again
+    ex(&mut s, "object.rename", json!({"ids": [other], "name": "Painting 50×50"}));
+    ex(&mut s, "node.set", json!({"id": other, "props": {"width": 80}}));
+    assert_eq!(name(&s, other), "Painting 1", "the first number free (the other is \"Painting 200×160\" again)");
+    // a name the person gave stays
+    ex(&mut s, "object.rename", json!({"ids": [p], "name": "Sky"}));
+    ex(&mut s, "node.set", json!({"id": t, "props": {"width": 300, "height": 240}}));
+    assert_eq!(name(&s, p), "Sky");
+}

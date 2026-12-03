@@ -140,10 +140,36 @@ fn stack_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"ids": ids}))
 }
 
-/// A name for a new layer of `stack`: "Painting N", the first N no layer of it has.
-fn fresh_name(doc: &Document, stack: &[NodeId]) -> String {
-    let names: BTreeSet<&str> = stack.iter().filter_map(|i| doc.node(*i)).map(|n| n.name.as_str()).collect();
-    (stack.len() + 1..).map(|k| format!("Painting {k}")).find(|n| !names.contains(n.as_str())).unwrap_or_else(|| "Painting".into())
+/// A name for a new painting: "Painting N", the first N no painting of the file has (G20.5; as
+/// Procreate names a new layer "Layer N").
+pub(super) fn new_name(doc: &Document) -> String {
+    let names: BTreeSet<&str> = doc.nodes().filter(|n| layer::is_paint(&n.plugin_data)).map(|n| n.name.as_str()).collect();
+    (1..=names.len() + 1).map(|k| format!("Painting {k}")).find(|n| !names.contains(n.as_str())).unwrap_or_else(|| "Painting".into())
+}
+
+/// The pixel size a painting's name of old says: "Painting 400×360", the name it was given before
+/// G20.5.
+fn sized_name(name: &str) -> Option<(u32, u32)> {
+    let (w, h) = name.strip_prefix("Painting ")?.split_once('×')?;
+    let number = |t: &str| (!t.is_empty() && t.len() <= 9 && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse().ok()).flatten();
+    Some((number(w)?, number(h)?))
+}
+
+/// G20.5: a painting still named by the size it was made at ("Painting 400×360") that is no longer
+/// that size is named again "Painting N", in the edit that resized it (its undo step). A name the
+/// person gave, or one that still says the size, is kept.
+pub(super) fn rename_resized(doc: &mut Document, ids: impl IntoIterator<Item = NodeId>) {
+    for id in ids {
+        let Some(n) = doc.node(id).filter(|n| painting(n)) else { continue };
+        let (Some(said), Some(paint)) = (sized_name(&n.name), PaintLayer::load(&n.plugin_data)) else { continue };
+        if said == (paint.width, paint.height) || super::in_instance(doc, id) {
+            continue;
+        }
+        let name = new_name(doc);
+        if let Some(n) = doc.node_mut(id) {
+            n.name = name;
+        }
+    }
 }
 
 fn above(s: &mut Session, p: &Value) -> Result<Value> {
@@ -158,7 +184,7 @@ fn above(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "this painting belongs to a component: paint its main component"));
     }
     let index = doc.index_in_parent(id).ok_or_else(|| bad(cmd, "this painting isn't in its parent"))? + 1;
-    let name = fresh_name(doc, &stack(doc, id));
+    let name = new_name(doc);
     let (transform, width, height) = (n.transform, n.width, n.height);
     let (constraints, absolute, clipped) = (n.constraints, n.child_layout.absolute, layer::is_clipped(&n.plugin_data));
     let anchored = doc.game.anchored.contains(&id);

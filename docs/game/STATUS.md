@@ -3,6 +3,20 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.5 (2026-12-02): a painting's name no longer says a wrong size. A painting was named by the
+  size it was made at ("Painting 400×360"); once its shape grew (G20.1) the Layers panel showed a
+  size it no longer had.
+  - **What he sees**: a new painting is "Painting 1", "Painting 2"… (the first number no painting
+    of the file has, as G20.3's new layers). A painting of an older file still named by its first
+    size is named "Painting N" the moment it is resized (its shape made larger, its own box, its
+    Resolution), in that same undo step: Ctrl+Z brings back both. A name he gave is never changed,
+    and one that still says the right size is kept.
+  - Code: `new_name` and `rename_resized` in `crates/engine/src/cmd/paint_stack.rs`, called from
+    `paint.create`, `paint_layer::settle` (after every edit) and `stretch::bake_these` (as a drag
+    ends). No upstream hook.
+  - Tests: 1 in `crates/engine/src/paint_stack_tests.rs` (new names; moved keeps the old name;
+    resized with its shape renames, one undo step, undo brings it back; resized alone renames; a
+    given name stays); the first-name test in `paint_layer_tests.rs` now expects "Painting 1".
 - G20.4 (2026-12-02): the colour panel pinned while painting. The owner wanted the colour panel to
   stay open beside the canvas while painting, as in Procreate and Photoshop, and remembered.
   - **What he sees**: the paint colour's picker (the pill's colour button) has **Pin to the
@@ -2286,6 +2300,9 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20.5 (2026-12-02), asked by the coordinating session: an old painting is renamed only when its
+  name is exactly "Painting W×H" (digits) and W×H is not its pixel size any more; numbers are
+  counted over the file's paintings, so two stacks never share "Painting 2".
 - G20.4 (2026-12-02), without the owner, Procreate's and Photoshop's way:
   - **Pinned at the top of the Design panel, above Layers**, as Photoshop docks Color above
     Layers; shown only while painting (Paint or the vector pencil), so the design panel is as it was
