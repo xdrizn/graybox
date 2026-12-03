@@ -324,6 +324,7 @@ make either the painting or the triangle bigger, never both.
   opacity, blend mode, alpha lock, clip, merge down).
 - [x] G20.4 The colour panel pinned in the right sidebar while painting, remembered.
 - [x] G20.5 A painting is named "Painting N", not by its first size (which went wrong once it grew).
+- [x] G20.6 Alt + scroll in Paint mode makes the brush bigger and smaller (as in Pixel mode).
 
 ### G21 — Figma parity of tools, clicks and shortcuts (owner's request, 2026-12-02)
 Graybox must feel one to one like Figma on Windows. Audit, one row per behaviour:

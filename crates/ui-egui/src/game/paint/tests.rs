@@ -2520,3 +2520,81 @@ fn the_switch_makes_room_for_the_chip_at_its_right() {
     // and the smoothing chip, left of it, starts on the canvas
     assert!(panel::steady_chip(&u.app).x - 62.0 >= canvas.min.x + 8.0);
 }
+
+/// A scroll of `lines` notches at `p` with `modifiers` held, then two frames for egui's smoothing.
+fn wheel(u: &mut Ui, p: Pos2, lines: f32, modifiers: Modifiers) {
+    u.frame_with(
+        vec![
+            Event::PointerMoved(p),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, lines),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers,
+            },
+        ],
+        modifiers,
+    );
+    u.frame_with(vec![], modifiers);
+    u.frame_with(vec![], modifiers);
+}
+
+/// Alt + scroll sizes the brush in Paint mode (G20.6), as in Pixel mode: a notch up is one `]`
+/// step bigger, down one smaller, inside the size slider's range; the view neither zooms nor
+/// scrolls, and the brush's circle (not the eyedropper) stays shown while Alt is held.
+#[test]
+fn alt_and_the_scroll_wheel_size_the_paint_brush_without_moving_the_view() {
+    let (mut u, _fake, id) = painting(200, 100);
+    open(&mut u, id);
+    let p = at(&u, 50.0, 50.0);
+    u.frame(vec![Event::PointerMoved(p)]);
+    let view = |u: &Ui| {
+        let v = &u.app.session.ds().unwrap().view;
+        (v.zoom, v.cx, v.cy)
+    };
+    let before = view(&u);
+    assert_eq!(u.app.paint.tips[0].size, 12.0);
+    wheel(&mut u, p, 1.0, ALT);
+    assert_eq!(u.app.paint.tips[0].size, 14.0, "a notch up grows the brush by a step");
+    wheel(&mut u, p, 3.0, ALT);
+    assert_eq!(u.app.paint.tips[0].size, 20.0);
+    wheel(&mut u, p, -2.0, ALT);
+    assert_eq!(u.app.paint.tips[0].size, 16.0, "down shrinks it");
+    wheel(&mut u, p, -40.0, ALT);
+    assert_eq!(u.app.paint.tips[0].size, 1.0, "never below one pixel");
+    wheel(&mut u, p, 128.0, ALT);
+    wheel(&mut u, p, 128.0, ALT);
+    assert_eq!(u.app.paint.tips[0].size, super::MAX_BRUSH, "never above the size slider's largest");
+    assert_eq!(view(&u), before, "the view did not zoom or scroll");
+    // Alt still held: the brush's circle shows, not the eyedropper
+    assert!(u.app.paint.alt_sizing);
+    assert!(!u.app.paint.picking, "Alt sizing is not the eyedropper");
+    assert_eq!(u.app.paint.tool_now(), Tool::Brush);
+    u.frame(vec![]);
+    assert!(!u.app.paint.alt_sizing, "letting go of Alt gives the eyedropper back");
+    // the eraser has its own size
+    u.app.paint.pick(Tool::Eraser);
+    wheel(&mut u, p, 1.0, ALT);
+    assert_eq!(u.app.paint.tips[1].size, 26.0);
+    // without Alt the wheel is the canvas's again
+    wheel(&mut u, p, 2.0, Modifiers::NONE);
+    assert_eq!(u.app.paint.tips[1].size, 26.0);
+    assert_ne!(view(&u), before, "a plain scroll moves the view");
+}
+
+/// Paint mode off: Alt + scroll is not the brush's.
+#[test]
+fn alt_scroll_does_nothing_to_the_paint_brush_outside_paint_mode() {
+    let (mut u, _fake, id) = painting(200, 100);
+    assert_eq!(u.app.paint.mode, Mode::Off);
+    let p = at(&u, 50.0, 50.0);
+    wheel(&mut u, p, 3.0, ALT);
+    assert_eq!(u.app.paint.tips[0].size, 12.0);
+    assert!(!u.app.paint.alt_sizing);
+    open(&mut u, id);
+    super::leave(&mut u.app);
+    u.frame(vec![]);
+    wheel(&mut u, p, 3.0, ALT);
+    assert_eq!(u.app.paint.tips[0].size, 12.0, "not after leaving it either");
+}

@@ -61,9 +61,26 @@ pub(crate) fn alt_wheel(app: &mut FigApp, ctx: &egui::Context, pointer: Option<P
     if !matches!(app.pixel.mode, Mode::Edit(_)) || !alt || !over {
         return (wheel, zoom);
     }
+    let notches = alt_notches(ctx);
+    // egui spreads a notch over a few frames; the smoothed rest belongs to the same scroll.
+    if notches == 0.0 && !app.pixel.alt_sizing {
+        return (wheel, zoom);
+    }
+    app.pixel.alt_sizing = true;
+    app.pixel.wheel_acc = (app.pixel.wheel_acc + notches).clamp(-128.0, 128.0);
+    let steps = app.pixel.wheel_acc.trunc();
+    app.pixel.wheel_acc -= steps;
+    for _ in 0..(steps.abs() as u32).min(128) {
+        step_brush(&mut app.pixel, steps > 0.0);
+    }
+    (egui::Vec2::ZERO, 1.0)
+}
+
+/// The scroll wheel's notches this frame that had Alt down (and not the zoom's modifier): up is
+/// positive; a trackpad's small steps are parts of a notch. Shared with Paint mode (G20.6).
+pub(crate) fn alt_notches(ctx: &egui::Context) -> f32 {
     let line = ctx.options(|o| o.input_options.line_scroll_speed).max(1.0);
-    // Notches in this frame's wheel events that had Alt down (and not the zoom's modifier).
-    let notches: f32 = ctx.input(|i| {
+    ctx.input(|i| {
         i.events
             .iter()
             .filter_map(|e| match e {
@@ -80,19 +97,7 @@ pub(crate) fn alt_wheel(app: &mut FigApp, ctx: &egui::Context, pointer: Option<P
             })
             .filter(|n| n.is_finite())
             .sum()
-    });
-    // egui spreads a notch over a few frames; the smoothed rest belongs to the same scroll.
-    if notches == 0.0 && !app.pixel.alt_sizing {
-        return (wheel, zoom);
-    }
-    app.pixel.alt_sizing = true;
-    app.pixel.wheel_acc = (app.pixel.wheel_acc + notches).clamp(-128.0, 128.0);
-    let steps = app.pixel.wheel_acc.trunc();
-    app.pixel.wheel_acc -= steps;
-    for _ in 0..(steps.abs() as u32).min(128) {
-        step_brush(&mut app.pixel, steps > 0.0);
-    }
-    (egui::Vec2::ZERO, 1.0)
+    })
 }
 
 /// Whether screen point `pos` is over layer `id`.

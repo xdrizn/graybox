@@ -31,7 +31,7 @@ pub(crate) mod timeline;
 mod title;
 
 pub(crate) use draw::draw;
-pub(crate) use input::{alt_wheel, input, key, off_canvas, paste_events};
+pub(crate) use input::{alt_notches, alt_wheel, input, key, off_canvas, paste_events};
 pub(crate) use outside::clipboard_picture;
 pub(crate) use panel::section;
 pub(crate) use pill::toolbar;

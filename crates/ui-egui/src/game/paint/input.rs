@@ -43,7 +43,8 @@ pub(crate) fn input(app: &mut FigApp, ui: &egui::Ui, resp: &egui::Response, pos:
             // with a selection tool it takes from the selection.
             let in_hand = app.paint.tool;
             let paints = !in_hand.selects() && !matches!(in_hand, Tool::Eyedropper | Tool::Move);
-            app.paint.picking = paints && ui.input(|i| i.modifiers.alt) && app.paint.drawing.is_none();
+            // (not while Alt + scroll sizes the brush: its circle stays shown, G20.6)
+            app.paint.picking = paints && ui.input(|i| i.modifiers.alt) && app.paint.drawing.is_none() && !app.paint.alt_sizing;
             let tool = app.paint.tool_now();
             let mut pointer = None;
             // (a stroke begun with a tool goes on to its end whatever tool is picked meanwhile)
@@ -371,6 +372,39 @@ fn cancel(app: &mut FigApp) {
     {
         open.stale = union(open.stale, back);
     }
+}
+
+/// Alt + scroll sizes the brush in Paint mode (G20.6), as in Pixel mode (G16.9): a notch up is one
+/// step bigger, a notch down one smaller (the steps of `[` and `]`, about a tenth of the size),
+/// and a trackpad's small steps add up. Takes the wheel it used: returns the canvas's scroll and
+/// zoom for this frame without it. While Alt is held after the first notch the brush's circle
+/// stays shown instead of the eyedropper.
+pub(crate) fn alt_wheel(app: &mut FigApp, ctx: &egui::Context, pointer: Option<Pos2>, wheel: egui::Vec2, zoom: f32) -> (egui::Vec2, f32) {
+    let alt = ctx.input(|i| i.modifiers.alt);
+    if !alt {
+        app.paint.alt_sizing = false;
+        app.paint.wheel_acc = 0.0;
+    }
+    let over = pointer.is_some_and(|p| app.canvas.rect.contains(p));
+    if !matches!(app.paint.mode, Mode::Edit(_)) || !alt || !over || app.paint.tip().is_none() {
+        return (wheel, zoom);
+    }
+    let notches = crate::game::pixel::alt_notches(ctx);
+    // (egui spreads a notch over a few frames: the smoothed rest belongs to the same scroll)
+    if notches == 0.0 && !app.paint.alt_sizing {
+        return (wheel, zoom);
+    }
+    app.paint.alt_sizing = true;
+    app.paint.picking = false;
+    app.paint.wheel_acc = (app.paint.wheel_acc + notches).clamp(-128.0, 128.0);
+    let steps = app.paint.wheel_acc.trunc();
+    app.paint.wheel_acc -= steps;
+    if let Some(tip) = app.paint.tip_mut() {
+        for _ in 0..(steps.abs() as u32).min(128) {
+            tip.size = step_size(tip.size, steps > 0.0);
+        }
+    }
+    (egui::Vec2::ZERO, 1.0)
 }
 
 /// The brush one step wider or narrower (`[` and `]`): small brushes by a pixel, large ones by more.

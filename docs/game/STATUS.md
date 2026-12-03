@@ -3,6 +3,23 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.6 (2026-12-03): Alt + scroll sizes the brush in Paint mode. The owner: "alt + scroll no
+  modo paint aumenta e diminui o tamanho do brush".
+  - **What he sees**: with a painting open, Alt + the mouse wheel over the canvas makes the brush
+    (or the eraser, or the smudge: each its own size) one step bigger per notch up and one smaller
+    per notch down, the steps of `[` and `]` (1 px under 10, then 2, 5, 10, 25: about a tenth),
+    from 1 to 1000 px as the size slider. The view neither zooms nor scrolls, the brush circle
+    stays on the canvas at its new size (Alt doesn't turn into the eyedropper while it sizes), and
+    the Paint bar's Size follows. Outside Paint mode Alt + scroll is as before.
+  - Code: `alt_wheel` in `crates/ui-egui/src/game/paint/input.rs`; the notch counting shared with
+    Pixel mode (`pixel::alt_notches`). Hook in `canvas/input.rs`, beside Pixel mode's.
+  - Tests: 2 in `crates/ui-egui/src/game/paint/tests.rs` (sizes up and down within 1 to 1000, the
+    view kept, no eyedropper while Alt is held, the eraser's own size, a plain scroll still moves
+    the view; nothing outside Paint mode).
+  - Checked in the release app (scratch document, own APPDATA, off screen): Alt + six notches up
+    took the brush from 12 to 26, three down to 20; the circle grew and shrank on the canvas; the
+    view stayed. Not checked with a physical mouse wheel (the control channel sends the same wheel
+    events with Alt).
 - G20.5 (2026-12-02): a painting's name no longer says a wrong size. A painting was named by the
   size it was made at ("Painting 400×360"); once its shape grew (G20.1) the Layers panel showed a
   size it no longer had.
@@ -2364,6 +2381,9 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20.6 (2026-12-03): Alt + scroll in Paint mode steps the brush as `[` and `]` do (about 10 % a
+  notch, at least 1 px), so the keys and the wheel agree; Photoshop and Procreate grow a brush
+  in proportion too.
 - G20.5 (2026-12-02), asked by the coordinating session: an old painting is renamed only when its
   name is exactly "Painting W×H" (digits) and W×H is not its pixel size any more; numbers are
   counted over the file's paintings, so two stacks never share "Painting 2".
@@ -3321,6 +3341,8 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G20.6 Alt + scroll in Paint mode. `crates/ui-egui/src/canvas/input.rs` (after the wheel and zoom
+  are read, beside G16.9's Pixel mode line): `game::paint::alt_wheel` takes the wheel it used.
 - G20.4 the colour panel pinned. `crates/ui-egui/src/app/commands.rs`: the `paint.color.pin` request
   goes to `game::paint::pin_request`. `crates/ui-egui/src/widgets/colorpicker.rs`: `sv_square`,
   `hue_slider` and `model_fields` made `pub(crate)` (used by `game/paint/colour.rs`).

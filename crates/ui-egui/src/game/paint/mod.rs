@@ -42,7 +42,7 @@ mod vector;
 
 pub(crate) use board::{Board, Progress, Studio};
 pub(crate) use draw::draw;
-pub(crate) use input::{input, key, off_canvas};
+pub(crate) use input::{alt_wheel, input, key, off_canvas};
 pub(crate) use layers::{is_painting, row_mark};
 pub(crate) use panel::{section, toolbar};
 pub(crate) use resolution::export_hint;
@@ -330,6 +330,10 @@ pub struct Editor {
     pub(crate) tool: Tool,
     /// Alt is held: the eyedropper has the pointer until it is let go.
     pub(crate) picking: bool,
+    /// Alt + scroll is sizing the brush (G20.6): its circle stays shown, not the eyedropper.
+    pub(crate) alt_sizing: bool,
+    /// The scroll wheel's notches not yet a size step (a trackpad's small steps add up).
+    wheel_acc: f32,
     /// The brush's, the eraser's and the smudge's own brush, size and opacity.
     pub(crate) tips: [Tip; 3],
     /// The colour painted and filled with (sRGB).
@@ -404,6 +408,8 @@ impl Default for Editor {
             kind: Kind::Pixel,
             tool: Tool::Brush,
             picking: false,
+            alt_sizing: false,
+            wheel_acc: 0.0,
             // (an eraser and a smudge are wider than the line they work on)
             tips: [Tip::of(12.0), Tip::of(24.0), Tip::of(24.0)],
             color: INK_DARK,
