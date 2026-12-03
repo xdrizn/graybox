@@ -7,6 +7,8 @@ use super::{
 fn command_carries_import_bytes(id: &str, params: &Value) -> bool {
     match id {
         "file.import" | "image.replace" | "audio.import" => params::get(params, "data").is_some(),
+        // Graybox: a stroke's pixels, put on a paint layer as it ends (G20.9).
+        "paint.put" => crate::cmd::paint_layer::carries_pixels(id, params),
         "command.batch" => params.get("commands").and_then(Value::as_array).is_some_and(|commands| {
             commands.iter().any(|c| {
                 c.get("command").and_then(Value::as_str).zip(c.get("params")).is_some_and(|(id, params)| command_carries_import_bytes(id, params))
@@ -130,7 +132,9 @@ impl Session {
                 self.after_command(spec, before);
                 self.apply_view_prefs();
                 if spec.history && id != "edit.repeat" {
-                    self.last_command = if command_carries_audio_bytes(id, params) { None } else { Some((id.to_string(), params.clone())) };
+                    // Graybox: nor a stroke's pixels (G20.9).
+                    let heavy = command_carries_audio_bytes(id, params) || crate::cmd::paint_layer::carries_pixels(id, params);
+                    self.last_command = if heavy { None } else { Some((id.to_string(), params.clone())) };
                 }
                 // Imported bytes already live in the document: a Base64 copy in the log would stay
                 // for the whole session.

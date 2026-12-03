@@ -98,6 +98,14 @@ pub fn picture(doc: &Document, src: &Node) -> Option<(PaintLayer, Arc<Pixmap>)> 
     Some((paint, pm))
 }
 
+/// A small picture of the paint layer `src` (G20.9), at most `side` pixels a side, each pixel the
+/// average of 3 × 3 of the layer's: premultiplied RGBA rows with their width and height. Read from
+/// the tiles (decoded once and kept), never the whole picture put together: cheap enough for every
+/// stroke. None for a layer with nothing painted.
+pub fn thumbnail(doc: &Document, src: &Node, side: u32) -> Option<(usize, usize, Vec<u8>)> {
+    PaintLayer::load(&src.plugin_data)?.sampled(side, 3, |k| tile(doc, k))
+}
+
 thread_local! {
     /// The clipped layers being drawn through the layer below them now, on this thread.
     static CLIPPING: std::cell::RefCell<Vec<NodeId>> = const { std::cell::RefCell::new(Vec::new()) };

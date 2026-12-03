@@ -12,7 +12,7 @@ use serde_json::json;
 use web_time::Instant;
 
 use super::pen::From;
-use super::{Drawing, Job, MAX_BRUSH, Mode, Tool, commit, enter, float, is_paint_layer, layer_of, leave, select, settle, to_page, union, zoom_of};
+use super::{Drawing, Job, MAX_BRUSH, Mode, Tool, enter, float, is_paint_layer, layer_of, leave, select, settle, to_page, union, zoom_of};
 use crate::FigApp;
 
 /// A brush circle smaller than this on screen (points across) is shown as a crosshair.
@@ -236,6 +236,7 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
         let now = Instant::now();
         if let Some(last) = app.paint.stats.last_frame.replace(now) {
             app.paint.stats.frames.push(now.duration_since(last).as_secs_f32() * 1000.0);
+            app.paint.stats.ui.push(app.ui.frame_ms as f32);
         }
         ui.ctx().request_repaint();
     }
@@ -336,10 +337,14 @@ fn feed(app: &mut FigApp) {
             app.toast(format!("There is no brush called \"{}\"", d.stroke.brush));
             return;
         }
+        if d.fed == 0 {
+            open.touched.clear();
+        }
         if let Some(fresh) = d.stroke.samples.get(d.fed..)
             && let Some(changed) = open.board.add(fresh)
         {
             open.stale = union(open.stale, changed);
+            open.touched.note(changed, open.synced.origin());
         }
         d.fed = d.stroke.samples.len();
         app.paint.stats.work.push(started.elapsed().as_secs_f32() * 1000.0);
@@ -366,15 +371,26 @@ pub(crate) fn finish(app: &mut FigApp) {
         app.paint.open = Some(open);
         return;
     }
+    if d.fed == 0 {
+        open.touched.clear();
+    }
     if let Some(rest) = d.stroke.samples.get(d.fed..)
         && !rest.is_empty()
         && let Some(changed) = open.board.add(rest)
     {
         open.stale = union(open.stale, changed);
+        open.touched.note(changed, open.synced.origin());
+    }
+    if let Some(owed) = open.board.settle() {
+        open.stale = union(open.stale, owed);
+        open.touched.note(owed, open.synced.origin());
     }
     if let Some(rect) = open.board.end() {
         let ended = started.elapsed();
-        commit(app, &mut open, rect);
+        // (only the tiles it changed are read back and stored: G20.9)
+        let parts = open.touched.parts(rect, open.synced.origin());
+        open.touched.clear();
+        super::commit_parts(app, &mut open, rect, parts);
         report(app, &d, rect, ended.as_secs_f32() * 1000.0, started.elapsed().as_secs_f32() * 1000.0);
     }
     app.paint.open = Some(open);
@@ -390,6 +406,26 @@ fn report(app: &mut FigApp, d: &Drawing, rect: figcraft_paint::Rect, end_ms: f32
     };
     let (frames, work) = (stats.frames.len(), of(stats.work));
     let frame = of(stats.frames);
+    let parts = [of(stats.read), of(stats.dress), of(stats.upload), of(stats.ui)];
+    let pixels = of(stats.pixels);
+    log::info!(
+        "paint: that stroke's frames (median, 95%, longest; ms): the interface built in {:.1}/{:.1}/{:.1}; the changed part read back in {:.2}/{:.2}/{:.2}, given the page in {:.2}/{:.2}/{:.2}, uploaded in {:.2}/{:.2}/{:.2}; {:.0}/{:.0}/{:.0} pixels changed a frame",
+        parts[3].0,
+        parts[3].1,
+        parts[3].2,
+        parts[0].0,
+        parts[0].1,
+        parts[0].2,
+        parts[1].0,
+        parts[1].1,
+        parts[1].2,
+        parts[2].0,
+        parts[2].1,
+        parts[2].2,
+        pixels.0,
+        pixels.1,
+        pixels.2
+    );
     log::info!(
         "paint: a stroke of {} samples over {frames} frames: a frame every {:.1} ms (95%: {:.1}, longest {:.1}); painting them took {:.2} ms a frame (95%: {:.2}, longest {:.2}); its end {end_ms:.1} ms, stored with its {}×{} box in {stored_ms:.1} ms (read back {:.1}, written out {:.1}, the document {:.1})",
         d.stroke.samples.len(),

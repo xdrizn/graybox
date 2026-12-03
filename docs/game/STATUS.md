@@ -3,6 +3,41 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.9 (2026-12-03): painting stays light. The owner: "ta pesando bastante na hora de pintar, o que
+  vc sugere pra manter a qualidade de exportação mas deixar mais leve?"
+  - **Measured** (release, this PC: RTX 4070, Direct3D 12): a 1920×1080 frame at density 2 (3840×2160
+    pixels a layer), 5 paint layers, 240 shapes and 60 texts behind; brush size 40; strokes sent
+    through the control channel (`tools/p20-9.js` in the session scratchpad). Each stroke logs its
+    frames (`paint: that stroke's frames ...`, `paint: a stroke of ...`).
+  - **While a stroke is drawn it was never heavy**: a frame every 5 ms (200 a second), the interface
+    built in 1-2 ms, the changed part read back from the renderer in about 1 ms and uploaded in
+    0.01-0.1 ms; a Multiply layer adds 0.7 ms a frame. The rest of the canvas is not redrawn (its
+    picture is reused), the layers below and above are already kept as pictures (G18.6), and only
+    the changed part is uploaded: three of the four ideas in the brief were already there.
+  - **What was heavy: the moment a stroke ends.**
+    - The right sidebar's thumbnail of the layer put the whole 3840×2160 painting together on the
+      interface thread: 32 ms, every stroke. Now it reads only the pixels it shows from the tiles
+      (`PaintLayer::sampled`, `paint_layer::thumbnail`): no longer measurable.
+    - A stroke was stored as the whole box it spans: a long diagonal read back, sent and stored
+      2364×2160 pixels when it had changed 18 tiles. Now only the tiles it touched are read back and
+      stored (`touched.rs`), with one `paint.put` of several `patches` (one undo step).
+    - The engine's command log kept every stroke's pixels (as base64 text), up to 5000 strokes:
+      +221 MB over 40 strokes. Now it keeps none (as for imported files): +91 MB (the undo history
+      and the tile caches, both bounded); 12 strokes: no growth.
+  - **Before → after** (the slow frames at a stroke's end):
+    - short strokes one after another (hatching): 15 + 34 ms → one frame under 20 ms (the store,
+      about 12 ms);
+    - a long diagonal across the painting: 60-71 ms → 28-32 ms;
+    - a long stroke across, at 100%: stored in 8-13 ms → 5.5-7 ms.
+  - **Export unchanged**: the stored painting is 3840×2160 with every stroke; the frame exported at
+    2x is 3840×2160 with them. Saving, flattening and Unity read the same tiles, untouched.
+  - Left as they are: zooming in Paint mode takes one 70 ms frame (the whole layer's picture read
+    again for the new view); the stroke store still sends its pixels as base64 text (about 7 ms of
+    a long stroke's 27). Not measured: a pen (the strokes came as mouse moves), another PC.
+  - Tests: `a_small_picture_is_read_from_the_tiles_it_needs` (paint crate); in the engine
+    `one_put_of_several_patches_is_one_undo_step`, `a_put_keeps_no_copy_of_its_pixels_in_the_command_log`;
+    3 in `game/paint/touched.rs`; `a_long_diagonal_is_stored_as_the_tiles_it_crossed_and_nothing_is_lost`
+    (`game/paint/light_tests.rs`).
 - G20.8 (2026-12-03): paint layers nested under their shape in the left Layers panel. The owner:
   "os layers devem aparecer nesteados no canva ou forma selecionada nos layers da esquerda,
   atualmente essa exibiçao está esquisita".
@@ -2419,6 +2454,10 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20.9 (2026-12-03): no "Apply" button. The measurements show painting itself is light; what was
+  felt is the work done once as each stroke ends, and a button would not remove it (each stroke must
+  still be stored, one undo step). The tiles a stroke touched come from the boxes the renderer says
+  changed while it was drawn (the same ones the screen is brought up to date with).
 - G20.8 (2026-12-03): the nesting is the panel's view only, not a change to the document (a painting
   on a shape that cannot hold children stays its sibling, clipped to it). A painting rides on the
   layer `paint_tiles::clip` finds below it whether or not that layer is shown; one on a mask, or with
@@ -3386,6 +3425,9 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G20.9 painting stays light. `crates/engine/src/session/exec.rs`: `command_carries_import_bytes`
+  counts `paint.put` (via `cmd::paint_layer::carries_pixels`), and `last_command` keeps no
+  `paint.put` either: the command log keeps no copy of a stroke's pixels.
 - G20.8 paint layers under their shape. `crates/ui-egui/src/panels/layers.rs`: `collect` skips a
   layer riding on another and lists it under that one's row (`game::paint::Riders`, with the new
   local `riders_rows`); `reveal_selection`, `start_rename` and `collapse_all` also open the row a

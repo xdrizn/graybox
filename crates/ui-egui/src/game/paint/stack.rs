@@ -279,37 +279,11 @@ fn texture(ui: &mut Ui, doc: &Document, n: &figcraft_doc::Node) -> Option<Textur
     {
         return Some(tex);
     }
-    let (_, pm) = figcraft_render::paint_layer::picture(doc, n)?;
-    let side = (THUMB * ui.ctx().pixels_per_point()).ceil().max(1.0) as usize;
-    let img = shrink(pm.data(), (pm.width() as usize, pm.height() as usize), side)?;
+    // (from the tiles it needs, never the whole painting: G20.9)
+    let side = (THUMB * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
+    let (w, h, px) = figcraft_render::paint_layer::thumbnail(doc, n, side)?;
+    let img = egui::ColorImage::from_rgba_premultiplied([w, h], &px);
     let tex = ui.ctx().load_texture(format!("graybox-paint-thumb-{}", n.id.0), img, egui::TextureOptions::LINEAR);
     ui.data_mut(|d| d.insert_temp(key, (stamp, tex.clone())));
     Some(tex)
-}
-
-/// Premultiplied RGBA `data` of `size` made at most `side` pixels a side, each new pixel the
-/// average of a few of the old ones it covers.
-fn shrink(data: &[u8], (w, h): (usize, usize), side: usize) -> Option<egui::ColorImage> {
-    if w == 0 || h == 0 || data.len() < w * h * 4 {
-        return None;
-    }
-    let k = (side as f64 / w.max(h) as f64).min(1.0);
-    let (tw, th) = (((w as f64 * k).round() as usize).max(1), ((h as f64 * k).round() as usize).max(1));
-    const TAPS: usize = 3;
-    let mut out = Vec::with_capacity(tw * th * 4);
-    for y in 0..th {
-        for x in 0..tw {
-            let mut sum = [0u32; 4];
-            for (sx, sy) in (0..TAPS).flat_map(|a| (0..TAPS).map(move |b| (a, b))) {
-                let px = (((x * TAPS + sx) as f64 + 0.5) / (tw * TAPS) as f64 * w as f64) as usize;
-                let py = (((y * TAPS + sy) as f64 + 0.5) / (th * TAPS) as f64 * h as f64) as usize;
-                let o = (py.min(h - 1) * w + px.min(w - 1)) * 4;
-                for (c, s) in sum.iter_mut().enumerate() {
-                    *s += u32::from(data.get(o + c).copied().unwrap_or(0));
-                }
-            }
-            out.extend(sum.map(|s| (s / (TAPS * TAPS) as u32) as u8));
-        }
-    }
-    Some(egui::ColorImage::from_rgba_premultiplied([tw, th], &out))
 }

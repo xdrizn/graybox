@@ -146,7 +146,7 @@ fn own_specs() -> Vec<CommandSpec> {
         spec!(
             "paint.put",
             "Put pixels on a paint layer",
-            "{id, x, y, width, height, pixels (base64 of width × height × 4 bytes: RGBA, not premultiplied, rows top to bottom)}  replaces the pixels of that box (the part on the layer); one undo step → {changed}",
+            "{id, x, y, width, height, pixels (base64 of width × height × 4 bytes: RGBA, not premultiplied, rows top to bottom)} | {id, patches ([{x, y, width, height, pixels}, …]: several boxes at once)}  replaces the pixels of that box, or of each box in turn (the part on the layer); one undo step → {changed}",
             true,
             put
         ),
@@ -1098,15 +1098,71 @@ fn whole(cmd: &str, p: &Value, key: &str, least: f64, most: f64) -> Result<Optio
     }
 }
 
+/// The most boxes one `paint.put` takes.
+const MAX_PATCHES: usize = 4096;
+
+/// One box of `paint.put`'s `patches`: where it goes and its pixels.
+fn patch_of(cmd: &str, p: &Value) -> Result<(i64, i64, Raster)> {
+    if !p.is_object() {
+        return Err(bad(cmd, "each of `patches` must be {x, y, width, height, pixels}"));
+    }
+    let most = f64::from(raster::MAX_SIDE);
+    let need =
+        |key: &str, least: f64, most: f64| whole(cmd, p, key, least, most)?.ok_or_else(|| bad(cmd, format!("each of `patches` needs `{key}`")));
+    let (x, y) = (need("x", -MAX_COORD, MAX_COORD)?, need("y", -MAX_COORD, MAX_COORD)?);
+    let (w, h) = (need("width", 1.0, most)? as u32, need("height", 1.0, most)? as u32);
+    let text = get(p, "pixels").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`pixels` must be base64 text"))?;
+    let expected = w as usize * h as usize * 4;
+    if text.len() > expected.div_ceil(3) * 4 + 4 {
+        return Err(bad(cmd, format!("`pixels` must be {expected} bytes (width × height × 4) as base64")));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(text.trim()).map_err(|_| bad(cmd, "`pixels` must be base64 text"))?;
+    let patch =
+        Raster::from_rgba(w, h, bytes).ok_or_else(|| bad(cmd, format!("`pixels` must be {expected} bytes (width × height × 4) as base64")))?;
+    Ok((x, y, patch))
+}
+
+/// Whether command `id` with `params` carries a stroke's pixels (`paint.put`, alone or in a
+/// batch): the command log keeps no copy of them (G20.9), as it keeps none of imported files.
+pub(crate) fn carries_pixels(id: &str, params: &Value) -> bool {
+    match id {
+        "paint.put" => get(params, "pixels").is_some() || get(params, "patches").is_some(),
+        "command.batch" => params.get("commands").and_then(Value::as_array).is_some_and(|commands| {
+            commands.iter().any(|c| c.get("command").and_then(Value::as_str).zip(c.get("params")).is_some_and(|(id, p)| carries_pixels(id, p)))
+        }),
+        _ => false,
+    }
+}
+
 fn put(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "paint.put";
     let id = req_id(cmd, p, "id")?;
     layer_of(cmd, s.doc()?, id)?;
+    // Several boxes at once (G20.9): the tiles a long stroke touched, not the whole box it spans.
+    if let Some(patches) = get(p, "patches") {
+        if ["x", "y", "width", "height", "pixels"].iter().any(|k| get(p, k).is_some()) {
+            return Err(bad(cmd, "give `patches` or one box (`x`, `y`, `width`, `height`, `pixels`), not both"));
+        }
+        let patches = patches
+            .as_array()
+            .filter(|a| !a.is_empty() && a.len() <= MAX_PATCHES)
+            .ok_or_else(|| bad(cmd, format!("`patches` must be a list of 1 to {MAX_PATCHES} boxes, each {{x, y, width, height, pixels}}")))?;
+        // (all are read before any is put: a bad one leaves the layer as it was)
+        let read: Vec<(i64, i64, Raster)> = patches.iter().map(|one| patch_of(cmd, one)).collect::<Result<_>>()?;
+        let started = web_time::Instant::now();
+        let mut changed = false;
+        for (x, y, patch) in &read {
+            changed |= write(s, id, *x, *y, patch)?;
+        }
+        log::info!("paint: {} boxes put on a layer in {:.1} ms", read.len(), started.elapsed().as_secs_f32() * 1000.0);
+        return Ok(json!({"changed": changed}));
+    }
     let most = f64::from(raster::MAX_SIDE);
     let need = |key: &str, least: f64, most: f64| whole(cmd, p, key, least, most)?.ok_or_else(|| bad(cmd, format!("`{key}` is needed")));
     let (x, y) = (need("x", -MAX_COORD, MAX_COORD)?, need("y", -MAX_COORD, MAX_COORD)?);
     let (w, h) = (need("width", 1.0, most)? as u32, need("height", 1.0, most)? as u32);
     let text = get(p, "pixels").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`pixels` must be base64 text"))?;
+    let started = web_time::Instant::now();
     let expected = w as usize * h as usize * 4;
     // (base64 is four letters for three bytes: text of another length can't be those pixels)
     if text.len() > expected.div_ceil(3) * 4 + 4 {
@@ -1115,7 +1171,9 @@ fn put(s: &mut Session, p: &Value) -> Result<Value> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(text.trim()).map_err(|_| bad(cmd, "`pixels` must be base64 text"))?;
     let patch =
         Raster::from_rgba(w, h, bytes).ok_or_else(|| bad(cmd, format!("`pixels` must be {expected} bytes (width × height × 4) as base64")))?;
+    let decoded = started.elapsed().as_secs_f32() * 1000.0;
     let changed = write(s, id, x, y, &patch)?;
+    log::info!("paint: {w}×{h} pixels put on a layer in {:.1} ms (their text read in {decoded:.1})", started.elapsed().as_secs_f32() * 1000.0);
     Ok(json!({"changed": changed}))
 }
 

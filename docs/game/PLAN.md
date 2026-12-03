@@ -329,6 +329,9 @@ make either the painting or the triangle bigger, never both.
   dragging keeps a stroke horizontal or vertical.
 - [x] G20.8 The left Layers panel lists a shape's paint layers under the shape, indented, top first,
   behind its disclosure triangle (as Figma lists a frame's children).
+- [x] G20.9 Painting stays light while painting (measured on a 3840×2160 painting): no pause for the
+  layer thumbnail after a stroke, a long stroke stored as the tiles it crossed, no copy of every
+  stroke kept in memory. Export and the saved file keep the full resolution.
 
 ### G21 — Figma parity of tools, clicks and shortcuts (owner's request, 2026-12-02)
 Graybox must feel one to one like Figma on Windows. Audit, one row per behaviour:

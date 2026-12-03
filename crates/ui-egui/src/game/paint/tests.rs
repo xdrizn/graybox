@@ -44,6 +44,10 @@ mod colour;
 #[path = "line_tests.rs"]
 mod line;
 
+// (G20.9: painting stays light)
+#[path = "light_tests.rs"]
+mod light;
+
 // (G20.8: paint layers listed under their shape in the left Layers panel)
 #[path = "nest_tests.rs"]
 mod nest;
@@ -60,6 +64,8 @@ pub(crate) struct State {
     /// The sizes of the boards it made, and the boxes uploaded to them.
     pub(crate) opened: Vec<(u32, u32)>,
     pub(crate) uploads: Vec<Rect>,
+    /// The boxes read back from its boards (G20.9).
+    pub(crate) reads: Vec<Rect>,
     /// The fills asked of its boards: the pixel and the tolerance.
     pub(crate) fills: Vec<((u32, u32), f32)>,
     /// Whether each stroke begun and each fill asked for came with the layer's alpha lock.
@@ -325,6 +331,7 @@ impl Board for Plain {
     }
 
     fn read(&self, rect: Rect) -> Result<Raster, String> {
+        self.state.borrow_mut().reads.push(rect);
         self.layer.crop(rect).ok_or_else(|| "off the layer".to_string())
     }
 

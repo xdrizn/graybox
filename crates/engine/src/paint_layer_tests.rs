@@ -175,6 +175,49 @@ fn put_stores_only_the_tiles_it_touches_and_is_one_undo_step() {
 }
 
 #[test]
+fn one_put_of_several_patches_is_one_undo_step() {
+    // G20.9: a long stroke is stored as the tiles it touched, not the whole box it spans.
+    let (mut s, id) = painting();
+    let patch = |x: i64, y: i64, px: [u8; 4]| json!({"x": x, "y": y, "width": 20, "height": 10, "pixels": solid(20, 10, px)});
+    let r = ex(&mut s, "paint.put", json!({"id": id, "patches": [patch(10, 10, [200, 30, 30, 255]), patch(400, 250, [30, 30, 200, 255])]}));
+    assert_eq!(r, json!({"changed": true}));
+    let px = pixels(&mut s, id);
+    assert_eq!(px.pixel(15, 15), [200, 30, 30, 255]);
+    assert_eq!(px.pixel(405, 255), [30, 30, 200, 255]);
+    assert_eq!(px.pixel(200, 100), [0, 0, 0, 0], "nothing between them");
+    ex(&mut s, "edit.undo", json!({}));
+    assert!(pixels(&mut s, id).is_clear(), "one undo step takes both back");
+    // patches and a single box don't mix; a bad patch refuses the whole put
+    assert!(refused(&mut s, "paint.put", json!({"id": id, "patches": [patch(0, 0, [1, 2, 3, 255])], "x": 0})).contains("patches"));
+    let bad = json!({"x": 0, "y": 0, "width": 20, "height": 10, "pixels": "!!"});
+    refused(&mut s, "paint.put", json!({"id": id, "patches": [patch(0, 0, [1, 2, 3, 255]), bad]}));
+    assert!(pixels(&mut s, id).is_clear(), "nothing of it kept");
+    refused(&mut s, "paint.put", json!({"id": id, "patches": []}));
+    refused(&mut s, "paint.put", json!({"id": id, "patches": "no"}));
+}
+
+#[test]
+fn a_put_keeps_no_copy_of_its_pixels_in_the_command_log() {
+    // G20.9: every stroke ends in a put of its pixels; the log of commands kept them all (as
+    // text, a third bigger), so a long painting session kept growing.
+    let (mut s, id) = painting();
+    let text = solid(64, 32, [10, 200, 30, 255]);
+    put(&mut s, id, (0, 0), (64, 32), [10, 200, 30, 255]);
+    let held = |s: &Session| {
+        s.journal.iter().any(|(_, p)| p.to_string().contains(&text)) || s.last_command.as_ref().is_some_and(|(_, p)| p.to_string().contains(&text))
+    };
+    assert!(!held(&s), "the log keeps no copy of the pixels");
+    // in a batch too
+    let one = json!({"command": "paint.put", "params": {"id": id, "x": 8, "y": 8, "width": 64, "height": 32, "pixels": text}});
+    ex(&mut s, "command.batch", json!({"commands": [one]}));
+    assert!(!held(&s));
+    // and the put is still an undo step of its own
+    ex(&mut s, "edit.undo", json!({}));
+    ex(&mut s, "edit.undo", json!({}));
+    assert!(layer(&s, id).is_clear());
+}
+
+#[test]
 fn a_second_put_rewrites_one_tile_and_lets_go_of_the_picture_it_replaced() {
     let (mut s, id) = painting();
     put(&mut s, id, (10, 10), (20, 20), [0, 0, 255, 255]);

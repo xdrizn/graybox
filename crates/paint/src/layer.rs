@@ -325,6 +325,52 @@ impl PaintLayer {
         Some(out)
     }
 
+    /// A small picture of the layer (G20.9), at most `side` pixels a side: each of its pixels the
+    /// average of `taps` × `taps` of the layer's, read from the tiles they fall on (`tile` gives
+    /// the one stored under a key), never the whole layer put together. Premultiplied RGBA rows
+    /// with their width and height; None for a layer with nothing painted.
+    pub fn sampled(&self, side: u32, taps: u32, mut tile: impl FnMut(&str) -> Option<Arc<Raster>>) -> Option<(usize, usize, Vec<u8>)> {
+        if self.is_clear() || self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let (w, h) = (f64::from(self.width), f64::from(self.height));
+        let k = (f64::from(side.max(1)) / w.max(h)).min(1.0);
+        let (tw, th) = (((w * k).round() as usize).max(1), ((h * k).round() as usize).max(1));
+        let taps = taps.clamp(1, 8) as usize;
+        let t = i64::from(self.tile.max(1));
+        let mut kept: BTreeMap<(i64, i64), Option<Arc<Raster>>> = BTreeMap::new();
+        let mut out = Vec::with_capacity(tw * th * 4);
+        for y in 0..th {
+            for x in 0..tw {
+                let mut sum = [0u32; 4];
+                for (sx, sy) in (0..taps).flat_map(|a| (0..taps).map(move |b| (a, b))) {
+                    let px = ((((x * taps + sx) as f64 + 0.5) / (tw * taps) as f64 * w) as i64).clamp(0, i64::from(self.width) - 1);
+                    let py = ((((y * taps + sy) as f64 + 0.5) / (th * taps) as f64 * h) as i64).clamp(0, i64::from(self.height) - 1);
+                    let (sx, sy) = (px + i64::from(self.ox), py + i64::from(self.oy));
+                    let place = (sx.div_euclid(t), sy.div_euclid(t));
+                    let picture = kept.entry(place).or_insert_with(|| {
+                        let (c, r) = (i32::try_from(place.0).ok()?, i32::try_from(place.1).ok()?);
+                        self.tiles.get(&tile_name(c, r)).and_then(|key| tile(key))
+                    });
+                    let Some(picture) = picture else { continue };
+                    let (u, v) = (sx.rem_euclid(t), sy.rem_euclid(t));
+                    if u >= i64::from(picture.width()) || v >= i64::from(picture.height()) {
+                        continue;
+                    }
+                    let o = ((v * i64::from(picture.width()) + u) * 4) as usize;
+                    let Some(&[r, g, b, a]) = picture.rgba().get(o..o + 4) else { continue };
+                    let a32 = u32::from(a);
+                    for (s, v) in sum.iter_mut().zip([u32::from(r) * a32 / 255, u32::from(g) * a32 / 255, u32::from(b) * a32 / 255, a32]) {
+                        *s += v;
+                    }
+                }
+                let n = (taps * taps) as u32;
+                out.extend(sum.map(|s| ((s + n / 2) / n) as u8));
+            }
+        }
+        Some((tw, th, out))
+    }
+
     /// The whole layer's pixels.
     pub fn pixels<'a>(&self, image: impl Fn(&str) -> Option<&'a [u8]>) -> Option<Raster> {
         self.read(self.bounds(), image)
@@ -489,6 +535,35 @@ mod tests {
         assert_eq!(erase, vec![TileChange { column: 0, row: 0, png: None }]);
         images.apply(&mut layer, erase);
         assert!(layer.is_clear());
+    }
+
+    #[test]
+    fn a_small_picture_is_read_from_the_tiles_it_needs() {
+        // G20.9: a thumbnail samples the tiles; it never puts the whole layer together.
+        let mut layer = PaintLayer::new(600, 300).unwrap();
+        let mut images = Images::default();
+        // the left half red, a half-transparent white square on the right half
+        let changes = layer.changes(0, 0, &solid(300, 300, [255, 0, 0, 255]), |k| images.get(k));
+        images.apply(&mut layer, changes);
+        let changes = layer.changes(400, 100, &solid(100, 100, [255, 255, 255, 128]), |k| images.get(k));
+        images.apply(&mut layer, changes);
+        let mut asked = Vec::new();
+        let (w, h, px) = layer
+            .sampled(60, 3, |key| {
+                asked.push(key.to_string());
+                images.get(key).and_then(Raster::from_png).map(Arc::new)
+            })
+            .unwrap();
+        assert_eq!((w, h), (60, 30), "the long side at 60, the other in proportion");
+        assert_eq!(px.len(), 60 * 30 * 4);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&px[(y * 60 + x) * 4..][..4]).unwrap();
+        assert_eq!(at(10, 15), [255, 0, 0, 255], "inside the red: red");
+        assert_eq!(at(45, 15), [128, 128, 128, 128], "the half-covered white, premultiplied");
+        assert_eq!(at(55, 5), [0, 0, 0, 0], "clear where nothing is painted");
+        assert!(asked.iter().all(|k| layer.keys().any(|s| s == k)), "only the layer's own tiles");
+        // a layer of nothing has no picture; a 1 pixel side still gives one
+        assert!(PaintLayer::new(10, 10).unwrap().sampled(8, 3, |_| None).is_none());
+        assert_eq!(layer.sampled(1, 3, |k| images.get(k).and_then(Raster::from_png).map(Arc::new)).map(|(w, h, _)| (w, h)), Some((1, 1)));
     }
 
     #[test]

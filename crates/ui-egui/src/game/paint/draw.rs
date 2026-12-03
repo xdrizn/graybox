@@ -21,6 +21,10 @@ const PIXELS_SHOWN_FROM: f32 = 2.0;
 /// Paint mode's drawing over the canvas. True while the mode is on (the selection's handles are
 /// then not drawn).
 pub(crate) fn draw(app: &mut FigApp, painter: &egui::Painter) -> bool {
+    // (what the owner's "it feels heavy" is checked against: G20.9)
+    if matches!(app.paint.mode, Mode::Edit(_)) && app.ui.frame_ms > 20.0 {
+        log::info!("paint: a frame in Paint mode took {:.1} ms to build", app.ui.frame_ms);
+    }
     settle(app);
     super::select::tick(app, painter.ctx());
     super::float::settle(app);
@@ -115,9 +119,13 @@ fn lingering(app: &mut FigApp, painter: &egui::Painter) {
 /// With `dress` (what the page gives the layer: its blend mode, the layers clipped to it; the
 /// number of its making; the layer's pixels to the page) the picture is given that on its way,
 /// and brought up whole again whenever the making changes.
-fn show(ctx: &egui::Context, open: &mut Open, nearest: bool, dress: Option<(&Dress, u64, Affine)>) -> Result<(), String> {
+///
+/// What showing a changed part took (G20.9): its reading back, dressing and upload in
+/// milliseconds, and its pixels.
+fn show(ctx: &egui::Context, open: &mut Open, nearest: bool, dress: Option<(&Dress, u64, Affine)>) -> Result<Option<[f32; 4]>, String> {
     if let Some(owed) = open.board.settle() {
         open.stale = union(open.stale, owed);
+        open.touched.note(owed, open.synced.origin());
         ctx.request_repaint();
     }
     let options = if nearest { TextureOptions::NEAREST } else { TextureOptions::LINEAR };
@@ -160,8 +168,27 @@ fn show(ctx: &egui::Context, open: &mut Open, nearest: bool, dress: Option<(&Dre
         open.nearest = nearest;
         open.dressed = making;
         open.stale = None;
-    } else if let Some(stale) = open.stale.take() {
+        open.fresh.clear();
+        return Ok(None);
+    }
+    let mut took = None;
+    if let Some(stale) = open.stale.take() {
+        let started = Instant::now();
         let (at, bytes) = open.board.shown(stale)?;
+        let read = started.elapsed().as_secs_f32() * 1000.0;
+        let bytes = dressed(at, bytes);
+        let dressed_at = started.elapsed().as_secs_f32() * 1000.0;
+        if !at.is_empty()
+            && let Some(t) = &mut open.texture
+        {
+            t.set_partial([at.x as usize, at.y as usize], image(at, &bytes).ok_or_else(odd)?, options);
+        }
+        let all = started.elapsed().as_secs_f32() * 1000.0;
+        took = Some([read, dressed_at - read, all - dressed_at, (at.width * at.height) as f32]);
+    }
+    // (the tiles a stroke just stored: G20.9)
+    for part in std::mem::take(&mut open.fresh) {
+        let (at, bytes) = open.board.shown(part)?;
         let bytes = dressed(at, bytes);
         if !at.is_empty()
             && let Some(t) = &mut open.texture
@@ -169,7 +196,7 @@ fn show(ctx: &egui::Context, open: &mut Open, nearest: bool, dress: Option<(&Dre
             t.set_partial([at.x as usize, at.y as usize], image(at, &bytes).ok_or_else(odd)?, options);
         }
     }
-    Ok(())
+    Ok(took)
 }
 
 /// The strokes of the open file that wait for the renderer on a layer that isn't the one being
@@ -252,7 +279,16 @@ fn draw_edit(app: &mut FigApp, painter: &egui::Painter, id: NodeId) {
         let started = Instant::now();
         let dress = super::inplace::dress(app, id).filter(|_| hidden).map(|(dress, made)| (dress, made, xf));
         match show(&ctx, &mut open, nearest, dress) {
-            Ok(()) => app.paint.open = Some(open),
+            Ok(took) => {
+                app.paint.open = Some(open);
+                if let Some([read, dress, upload, pixels]) = took.filter(|_| app.paint.drawing.is_some()) {
+                    let s = &mut app.paint.stats;
+                    s.read.push(read);
+                    s.dress.push(dress);
+                    s.upload.push(upload);
+                    s.pixels.push(pixels);
+                }
+            }
             // A lost device: the layer is opened again on a new one.
             Err(_) if open.board.lost() => app.paint.studio.wake(),
             Err(why) => {

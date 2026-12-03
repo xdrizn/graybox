@@ -38,6 +38,7 @@ mod stack;
 mod steady;
 #[cfg(test)]
 mod tests;
+mod touched;
 mod vector;
 
 pub(crate) use board::{Board, Progress, Studio};
@@ -280,6 +281,11 @@ pub(crate) struct Open {
     /// and that selection: strokes and fills on the board keep inside it.
     pub(crate) selected: Option<String>,
     pub(crate) selection: Option<Held>,
+    /// The tiles the stroke being drawn has changed so far (G20.9).
+    pub(crate) touched: touched::Touched,
+    /// Parts of the texture to bring up to date besides [`Open::stale`]: those a stroke just
+    /// stored (G20.9).
+    pub(crate) fresh: Vec<Rect>,
 }
 
 /// The stroke under the pointer.
@@ -319,6 +325,15 @@ pub(crate) struct Stats {
     pub(crate) frames: Vec<f32>,
     pub(crate) work: Vec<f32>,
     pub(crate) last_frame: Option<Instant>,
+    /// Each frame's showing of it (G20.9), in milliseconds: reading the changed part back from the
+    /// renderer, giving it what the page gives it, handing it to the screen; and how many pixels
+    /// that part had.
+    pub(crate) read: Vec<f32>,
+    pub(crate) dress: Vec<f32>,
+    pub(crate) upload: Vec<f32>,
+    pub(crate) pixels: Vec<f32>,
+    /// The whole interface's frames while it was drawn, in milliseconds (their building only).
+    pub(crate) ui: Vec<f32>,
     /// The last stroke's way into the document, in milliseconds: reading it back from the
     /// renderer, writing it as the command's text, the command itself.
     pub(crate) stored: [f32; 3],
@@ -1121,7 +1136,20 @@ fn make_open(app: &mut FigApp, id: NodeId) -> Option<Open> {
     };
     match app.paint.studio.open(&pixels) {
         Ok(board) => {
-            let mut open = Open { id, board, synced, seen, texture: None, nearest: false, stale: None, dressed: 0, selected: None, selection: None };
+            let mut open = Open {
+                id,
+                board,
+                synced,
+                seen,
+                texture: None,
+                nearest: false,
+                stale: None,
+                dressed: 0,
+                selected: None,
+                selection: None,
+                touched: touched::Touched::default(),
+                fresh: Vec::new(),
+            };
             if let Ok(doc) = app.session.doc() {
                 follow_selection(doc, &mut open);
             }
@@ -1227,17 +1255,30 @@ pub(crate) fn sync(app: &mut FigApp) {
 /// Stores what the stroke that just ended on `open`'s board changed (`rect`) in the document, as
 /// one undo step. When the document doesn't take it, the board goes back to what the document has.
 pub(crate) fn commit(app: &mut FigApp, open: &mut Open, rect: Rect) -> bool {
+    commit_parts(app, open, rect, vec![rect])
+}
+
+/// [`commit`] of only `parts` of `rect` (G20.9): the tiles a stroke touched, read back and
+/// stored in one step; the rest of the box it spans is as it was.
+pub(crate) fn commit_parts(app: &mut FigApp, open: &mut Open, rect: Rect, parts: Vec<Rect>) -> bool {
     use base64::Engine;
     let id = open.id;
     let in_step = app.session.doc().ok().and_then(|d| description(d, id)) == Some(open.seen.as_str());
     let started = Instant::now();
     let ms = |since: Instant| since.elapsed().as_secs_f32() * 1000.0;
-    let stored = match open.board.read(rect) {
-        Ok(pixels) => {
-            let read = ms(started);
-            let text = base64::engine::general_purpose::STANDARD.encode(pixels.rgba());
-            let params = serde_json::json!({"id": id.0, "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height, "pixels": text});
-            let written = ms(started);
+    let read: Result<Vec<_>, String> = parts.iter().map(|r| open.board.read(*r).map(|pixels| (*r, pixels))).collect();
+    let stored = match read {
+        Ok(read) => {
+            let at = ms(started);
+            let patches: Vec<serde_json::Value> = read
+                .iter()
+                .map(|(r, pixels)| {
+                    let text = base64::engine::general_purpose::STANDARD.encode(pixels.rgba());
+                    serde_json::json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "pixels": text})
+                })
+                .collect();
+            let params = serde_json::json!({"id": id.0, "patches": patches});
+            let (read, written) = (at, ms(started));
             let before = inplace::doc_of(app);
             let done = app.run("paint.put", params).is_some();
             inplace::kept(app, id, before);
@@ -1249,7 +1290,7 @@ pub(crate) fn commit(app: &mut FigApp, open: &mut Open, rect: Rect) -> bool {
             false
         }
     };
-    open.stale = union(open.stale, rect);
+    open.fresh.extend(parts);
     let doc = app.session.doc().ok();
     if stored && in_step {
         // The board holds exactly what was stored: nothing to send back to it.
