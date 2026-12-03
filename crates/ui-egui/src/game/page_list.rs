@@ -99,6 +99,9 @@ pub(crate) fn ask_before_delete(app: &mut FigApp, page: NodeId) -> bool {
     true
 }
 
+/// The empty band under the last page row (G24.4).
+const BOTTOM_PAD: f32 = 14.0;
+
 /// Draw the tree of pages below the Pages header. `dev` is Dev Mode (rows open pages, nothing edits).
 /// Returns the height the list shows, for the line under it, or `None` when there is no file.
 pub(crate) fn show(app: &mut FigApp, ui: &mut Ui, dev: bool) -> Option<f32> {
@@ -146,6 +149,9 @@ pub(crate) fn show(app: &mut FigApp, ui: &mut Ui, dev: bool) -> Option<f32> {
             }
             rects.push((row.id, rect));
         }
+        // Room under the last page as above the first: with the panel's item gap it matches the
+        // 21 px between the Pages title and the first row. Inside the scroll, so it ends a long list.
+        ui.add_space(BOTTOM_PAD);
     });
     if current_row_rendered {
         app.ui.pages_seen_page = Some(page_key);

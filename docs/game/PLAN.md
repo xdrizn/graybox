@@ -358,6 +358,8 @@ Graybox must feel one to one like Figma on Windows. Audit, one row per behaviour
   about 560 emoji. Where there is no colour font (the browser) the emoji are drawn in one colour.
 - [x] G24.3 Typing emoji with the Windows emoji panel (Win + .) into page names and other text
   fields; emoji in names kept by save, reopen and .fig export.
+- [x] G24.4 The Pages list has the same room under its last page as above its first (owner's
+  request, 2026-12-03).
 
 ### G22 — Organic texture effects (owner's request, 2026-12-02)
 Texture effects he can rely on for organic lines and shapes: the old Texture made squares.

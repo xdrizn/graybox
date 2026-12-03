@@ -212,6 +212,10 @@
     whose catalog was baked by another worktree's build in the shared target dir (emoji keys
     this branch doesn't have).
 
+- G24.4 (2026-12-03): room under the last page in the Pages list, as above the first.
+  - **What he sees**: the empty band between the last page and the line above Layers is now the
+    same as between the Pages title and the first page (21 px each; it was 7 px below). It sits
+    inside the list's scroll, so a long list ends with it too. Checked in the app with six pages.
 - G24.3 (2026-12-02): typing emoji with the Windows emoji panel, and emoji kept by the files.
   - **What he does**: renaming a page (double click), Win + . opens Windows' emoji panel and the
     emoji he picks goes into the name; after Enter the name shows it in colour. Checked in the
