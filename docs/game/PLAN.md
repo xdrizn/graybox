@@ -338,7 +338,13 @@ Graybox must feel one to one like Figma on Windows. Audit, one row per behaviour
 - [x] G21.4 The owner's screenshot, followed up: a single pen click after a path, then Esc, no
   longer leaves a lone point in the layer (Figma drops it). His exact steps stay unknown; what was
   tried is in the audit.
-- [ ] G21.5 Left over: the line's size label turned along the line; an Annotation tool (Y).
+- [x] G21.5 The line's size label lies along the line; Tab with several layers selected keeps the
+  highest in the Layers panel, Shift+Tab the lowest, as in Figma.
+- [x] G21.6 Second audit pass: the right-click menu as Figma's (no Bring forward / Send backward
+  or Delete; Ungroup, Remove all auto layout and Detach instance only when they apply; Rename;
+  Convert to section first; `]` / `[` shown); the Layers panel and Ctrl+D / G / Alt+G / Shift+A
+  already matched.
+- [ ] G21.7 Left over: an Annotation tool (Y) (a feature); Figma's own service items in the menu.
 
 ### G24 — The window and colour emoji (owner's request, 2026-12-02)
 - [x] G24.1 The window opens maximised the first time (the taskbar still shows), then as it was

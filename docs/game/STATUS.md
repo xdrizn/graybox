@@ -120,6 +120,22 @@
   with whose gap each mismatch was: [`figma-parity-audit.md`](figma-parity-audit.md). Figma was
   watched in the owner's scratch file through the app's browser (screenshots in the gitignored
   `plan/figma/screenshots/g21/`) and read in its Ctrl+Shift+? panel.
+  - **G21.5 Line label and Tab.** A selected line's size label lies along the line, under its
+    middle, never upside down (`crates/ui-egui/src/game/line_label.rs`). Tab with several layers
+    selected keeps only the one highest in the Layers panel, Shift+Tab the lowest, whatever order
+    they were picked in, as watched in Figma (`crates/engine/src/tab_many.rs`).
+  - **G21.6 Second pass.** The right-click menu as Figma's (`crates/ui-egui/src/game/menu_parity.rs`):
+    no Bring forward / Send backward (Ctrl+] / Ctrl+[ still work) and no Delete; Ungroup only for
+    a group or frame, Remove all auto layout only with auto layout, Detach instance only for an
+    instance; Rename before Flatten; Convert to section first in its block; Bring to front and
+    Send to back show `]` and `[`. The Layers panel (double-click rename, drag to reorder and
+    into frames, sweeps over eyes and padlocks, Alt+click on the arrow) and Ctrl+D, Ctrl+G,
+    Ctrl+Alt+G and Shift+A already matched. The audit lists what is left.
+  - **Checked in the release app** (screenshots in the gitignored
+    `plan/figma/screenshots/g21/graybox/`, `g215-line-label.png`, `g216-context-menu.png`): a
+    30° line's label "200 × 0" along it; Tab and Shift+Tab with a line and an ellipse selected;
+    the rectangle's menu. Not checked: Alt+click on a Layers row's eye or padlock in Figma (the
+    browser doesn't pass Alt).
   - **G21.1 Lines and the pen.** A line opened with Enter or a double-click and left with nothing
     moved stays a line (end handles, "length × 0"); so does a rectangle, an ellipse, a polygon or a
     star; no empty undo step is left (`crates/engine/src/vector_untouched.rs`). Moving one of its
@@ -2333,6 +2349,12 @@
     with the screen unless set to Scale.
 
 - G21 (2026-12-02), taken without the owner, Figma-like:
+  - **G21.6 Delete leaves the right-click menu**, as Figma has none there; the Delete and
+    Backspace keys are unchanged. **Rename shows in the canvas menu too**: Graybox has one menu
+    for the canvas and the Layers rows, and an extra item is better than a missing one.
+  - **G21.6 Rename duplicated layers stays off by default**: Figma has the same preference (on
+    in the owner's Figma); turning it on changes every Ctrl+D name in tests and files, so it is
+    left to Preferences.
   - **Shift on a line's end keeps its angle** and **Alt moves both ends about the centre**, as the
     owner described; Figma's panel names Shift "resize proportionally" and Alt "resize from
     center", which for a line is the same. The 45° snap stays for drawing a line with Shift.
@@ -3234,7 +3256,16 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   drag ends). The rest is in our files (`cmd/paint_stretch.rs`, `paint_layer.rs` `follow`).
 
 - G21 Figma parity. Our modules: `crates/engine/src/line_ends.rs`, `vector_untouched.rs`,
-  `line_tool_tests.rs` (three `mod` lines in `crates/engine/src/lib.rs`).
+  `line_tool_tests.rs`, `tab_many.rs` (`mod` lines in `crates/engine/src/lib.rs`);
+  `crates/ui-egui/src/game/line_label.rs`, `menu_parity.rs` (in `game/mod.rs`).
+  - `crates/engine/src/cmd/edit/select.rs` `select_sibling`: several selected go through
+    `tab_many::pick` first (G21.5).
+  - `crates/ui-egui/src/canvas/overlays.rs` `selection_overlay`: a line's label is drawn by
+    `game::line_label::draw` instead of under the box (G21.5).
+  - `crates/ui-egui/src/menus.rs`, the canvas context menu: one call to `game::menu_parity::adjust`
+    after Graybox's own insertions (G21.6).
+  - `crates/engine/src/keymap.rs`: `]` and `[` listed first for Bring to front / Send to back, so
+    menus show them (G21.6); `shortcut_parity_tests.rs` rows follow.
   - `crates/engine/src/canvas/tools/drag.rs` `resize_drag`: a line's end handles go through
     `line_ends::dragged` (Shift keeps the angle, Alt about the centre; was a 45° snap).
   - `crates/engine/src/canvas/vectoredit/pointer.rs` `vector_drag`, `VGesture::Points`: one end of a
