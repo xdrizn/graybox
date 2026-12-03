@@ -135,6 +135,11 @@ pub(crate) fn fill_paints(pix: &mut Pixmap, path: &tiny_skia::Path, paints: &[Pa
     fill_with(pix, path, paints, n.width, n.height, xf, rule, ctx, None);
 }
 
+// Graybox: `stroke_fade::fill` paints a faded brush stroke's bands through this, under its outline (G23.4).
+pub(crate) fn fill_masked(pix: &mut Pixmap, path: &tiny_skia::Path, paints: &[Paint], n: &Node, xf: Affine, rule: FillRule, ctx: &Ctx, mask: &Mask) {
+    fill_with(pix, path, paints, n.width, n.height, xf, rule, ctx, Some(mask));
+}
+
 fn fill_with(pix: &mut Pixmap, path: &tiny_skia::Path, paints: &[Paint], w: f64, h: f64, xf: Affine, rule: FillRule, ctx: &Ctx, mask: Option<&Mask>) {
     let scale = xf.determinant().abs().sqrt();
     for p in paints {
@@ -1060,7 +1065,8 @@ fn draw_content(ctx: &Ctx, pix: &mut Pixmap, n: &Node, xf: Affine, depth: usize,
                 if let Some(g) = geom {
                     let area = stroke_area(n, &g, closed);
                     if let Some(tp) = ts_path(&area) {
-                        fill_with(pix, &tp, &n.strokes, w, h, xf, stroke_rule(n, closed), ctx, None);
+                        // Graybox (G23.4): a brush's faded ends paint in bands of opacity under its outline.
+                        crate::stroke_fade::fill(pix, &tp, n, (&g, closed), xf, stroke_rule(n, closed), ctx);
                     }
                 }
             }

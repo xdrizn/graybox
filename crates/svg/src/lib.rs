@@ -669,6 +669,11 @@ impl W<'_> {
             let area = figcraft_render::draw::stroke_area(n, &g, closed);
             let even = n.stroke.sides.is_some() || (n.stroke.dashes.is_empty() && closed && n.stroke.align != figcraft_doc::StrokeAlign::Center);
             let fr = if even { " fill-rule=\"evenodd\"" } else { "" };
+            // Graybox (G23.4): a brush's faded ends are bands of opacity clipped by its outline.
+            if let Some(bands) = figcraft_render::stroke_fade::bands(n, &g, closed) {
+                self.faded_stroke(n, xf, &area, even, &bands, paint_clip);
+                return;
+            }
             for p in &n.strokes {
                 if let Some(a) = self.paint_attr(p, n.width, n.height) {
                     let el = format!("<path transform=\"{}\" d=\"{}\" {a}{fr}/>", matrix(xf), path_d(&area));
@@ -676,6 +681,23 @@ impl W<'_> {
                 }
             }
         }
+    }
+
+    /// Graybox (G23.4): a faded brush stroke, its bands of opacity in a group clipped by its
+    /// outline `area` (`even`: by the even-odd rule).
+    fn faded_stroke(&mut self, n: &Node, xf: Affine, area: &BezPath, even: bool, bands: &figcraft_render::stroke_fade::Bands, paint_clip: &str) {
+        let cid = self.id("clip");
+        let cr = if even { " clip-rule=\"evenodd\"" } else { "" };
+        let _ = write!(self.defs, "<clipPath id=\"{cid}\"><path transform=\"{}\" d=\"{}\"{cr}/></clipPath>", matrix(xf), path_d(area));
+        let mut els = String::new();
+        for (band, o) in bands.iter() {
+            for p in &figcraft_render::stroke_fade::paints(&n.strokes, *o) {
+                if let Some(a) = self.paint_attr(p, n.width, n.height) {
+                    let _ = write!(els, "<path transform=\"{}\" d=\"{}\" {a}/>", matrix(xf), path_d(band));
+                }
+            }
+        }
+        self.body.push_str(&clipped(paint_clip, format!("<g clip-path=\"url(#{cid})\">{els}</g>")));
     }
 
     /// `name` as an `id` not used yet in this file (spaces as underscores; repeats get `_2`…).

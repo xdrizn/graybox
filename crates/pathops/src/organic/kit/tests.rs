@@ -100,16 +100,12 @@ fn grain_opens_holes_inside_the_stroke_only() {
 }
 
 #[test]
-fn a_faded_end_covers_less_and_less() {
-    let b = Brush { fade_end: Some(0.5), taper: false, ..Brush::new("ink") };
-    let out = draw(&line(400.0), 20.0, &b);
-    let c = |x: f64| coverage(&out, x - 10.0, x + 10.0, -6.0, 6.0);
-    let (body, early, late) = (c(100.0), c(240.0), c(370.0));
-    assert!(body > 0.97, "{body}");
-    assert!(body > early && early > late && late < 0.4, "{body} {early} {late}");
-    // Off: as before.
-    let plain = Brush { taper: false, ..Brush::new("ink") };
-    assert!(coverage(&draw(&line(400.0), 20.0, &plain), 360.0, 380.0, -6.0, 6.0) > 0.97);
+fn a_fade_leaves_the_shape_as_it_is() {
+    // A fade is opacity (organic::fade), not holes in the shape.
+    for id in MENU {
+        let faded = Brush { fade_start: Some(0.3), fade_end: Some(0.5), ..Brush::new(*id) };
+        assert_eq!(draw(&line(400.0), 20.0, &faded), draw(&line(400.0), 20.0, &Brush::new(*id)), "{id}");
+    }
 }
 
 #[test]

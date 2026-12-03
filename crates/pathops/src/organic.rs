@@ -7,6 +7,7 @@
 //! [`figcraft_doc::Brush::SHAPE_REACH`]). Its texture is laid out by the subpath's length in
 //! stroke weights (`aspect`), so a long stroke gets more texture, not a stretched one.
 
+pub mod fade;
 pub mod kit;
 
 use crate::width::Polyline;

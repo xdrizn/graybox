@@ -375,6 +375,8 @@ Ribbon, Marker, Dots, Stars, Confetti and Chalk go; Bristle and Dry brush were w
   canvas, Play, PNG, SVG, PDF, Unity and the browser. The older brushes still open and draw.
 - [x] G23.2 The settings in Stroke ▸ Brush; the menu offers only the seven.
 - [x] G23.3 Checked in the release app (sheet of every brush at 100% and 400%), guide in STATUS.
+- [x] G23.4 Fade start / end are real transparency along the stroke, smooth (no dots), in every
+  output: canvas, Present and Play, PNG, SVG, PDF, Android XML and Unity sprites.
 
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,

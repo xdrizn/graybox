@@ -46,9 +46,9 @@ pub const PRESETS: &[Preset] = &[
 /// The most copies a scatter brush makes along a whole path; denser spacing spreads them out.
 pub const MAX_COPIES: usize = 5_000;
 /// Along-path steps of a stretched shape, per subpath.
-const STRETCH_STEPS: usize = 512;
+pub(crate) const STRETCH_STEPS: usize = 512; // Graybox (G23): pub(crate) for organic::fade.
 /// Along-path steps of a stretched shape over the whole path (many subpaths get fewer each).
-const MAX_STRETCH_STEPS: usize = 65_536;
+pub(crate) const MAX_STRETCH_STEPS: usize = 65_536; // Graybox (G23): pub(crate) for organic::fade.
 
 /// The built-in brush `id`.
 pub fn preset(id: &str) -> Option<&'static Preset> {
@@ -163,7 +163,8 @@ pub fn outline(path: &BezPath, width: f64, props: &StrokeProps, brush: &Brush) -
 
 /// `unit` bent along `line` in at most `steps` steps along it: x by length, y across at the scaled
 /// width.
-fn stretch(out: &mut BezPath, unit: &BezPath, line: &Polyline, steps: usize, scale: &dyn Fn(f64) -> f64) {
+// Graybox (G23): pub(crate) for organic::fade.
+pub(crate) fn stretch(out: &mut BezPath, unit: &BezPath, line: &Polyline, steps: usize, scale: &dyn Fn(f64) -> f64) {
     let map = |q: Point| line.at(q.x).map(|(p, n)| p + n * (q.y * scale(q.x)));
     let mut last = Point::ZERO;
     kurbo::flatten(unit.iter(), 0.002, |el| match el {
