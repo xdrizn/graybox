@@ -303,7 +303,8 @@ impl<'a> Walker<'a> {
 
     fn strokes(&mut self, n: &Node, outline: Option<&BezPath>, closed: bool, xf: Affine, items: &mut Vec<Item>) {
         let native = stroke::native(n, xf);
-        let mut area: Option<(BezPath, bool)> = None;
+        // Graybox (G23.4): and a faded brush's bands of opacity.
+        let mut area: Option<(BezPath, bool, Option<figcraft_render::stroke_fade::Bands>)> = None;
         for p in &n.strokes {
             if !p.visible || p.opacity <= 0.0 {
                 continue;
@@ -335,11 +336,34 @@ impl<'a> Walker<'a> {
                     _ => figcraft_doc::geometry::stroke_geometry(n),
                 };
                 let Some(g) = geom else { return };
-                area = Some(((*figcraft_render::draw::stroke_area(n, &g, closed)).clone(), stroke::outline_even_odd(n, closed)));
+                let fade = figcraft_render::stroke_fade::bands(n, &g, closed);
+                area = Some(((*figcraft_render::draw::stroke_area(n, &g, closed)).clone(), stroke::outline_even_odd(n, closed), fade));
             }
-            if let Some((a, even)) = &area {
-                self.fill(n, p, a, *even, xf, items);
+            match &area {
+                Some((a, even, Some(bands))) => self.faded_stroke(n, p, (a, *even), bands, xf, items),
+                Some((a, even, None)) => self.fill(n, p, a, *even, xf, items),
+                None => {}
             }
+        }
+    }
+
+    /// Graybox (G23.4): paint `p` of a faded brush stroke: its bands of opacity in a group
+    /// clipped by its outline `area` (layer space, even-odd when `even`).
+    fn faded_stroke(
+        &mut self,
+        n: &Node,
+        p: &Paint,
+        (area, even): (&BezPath, bool),
+        bands: &figcraft_render::stroke_fade::Bands,
+        xf: Affine,
+        items: &mut Vec<Item>,
+    ) {
+        let mut kids = Vec::new();
+        for (band, o) in bands.iter() {
+            self.fill(n, &Paint { opacity: p.opacity * o, ..p.clone() }, band, false, xf, &mut kids);
+        }
+        if let Some(group) = self.clipped(n, &baked(area, xf), even, kids) {
+            items.push(group);
         }
     }
 

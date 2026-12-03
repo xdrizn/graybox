@@ -8,9 +8,8 @@
 //!   is, so how many gaps open between its bristles).
 //! - **Pressure**: how far the width swings, both the pen's pressure (the width profile) and the
 //!   brush's own swell.
-//! - **Taper** (thin ends) and **Fade**: the ends thin out, or break up into ever finer dots
-//!   (a vector shape has one colour, so a fade is a dissolve: at 100% it reads as the stroke
-//!   getting lighter, close up as stipple).
+//! - **Taper** (thin ends): the ends thin out. **Fade** (the ends turning transparent) is not part
+//!   of the shape: [`super::fade`] paints the shape in layers of rising opacity along it.
 //! - **Seed**: another pattern of the same look.
 //! - **Closed shapes**: the ends meet where the Seam setting says, or the loop is even all round.
 //!
@@ -26,7 +25,7 @@ use figcraft_geom::kurbo::{BezPath, Point};
 /// in files that use them but are not offered any more.
 pub const MENU: &[&str] = &["taper", "ink", "brushpen", "nib", "pencil", "charcoal", "dry"];
 
-/// The most grain holes or fade dots along one subpath (more area makes them coarser).
+/// The most grain holes along one subpath (more area makes them coarser).
 const MAX_DOTS: f64 = 6_000.0;
 /// The farthest the shapes reach from the path, in weights ([`figcraft_doc::Brush::SHAPE_REACH`]).
 const REACH: f64 = figcraft_doc::Brush::SHAPE_REACH;
@@ -145,24 +144,32 @@ struct Set {
     grain: f64,
     pressure: f64,
     taper: (f64, f64),
-    fade: (f64, f64),
     /// The ends show (an open path, or a loop with its ends where they meet).
     ends: bool,
     /// The nib's angle on the page, in radians.
     angle: f64,
 }
 
+/// The parts of a subpath's length `brush` fades over at its start and end (`closed`: a loop, which
+/// fades only where its ends show), at most the whole length together. Not one of these brushes:
+/// none.
+pub(super) fn fades(brush: &Brush, closed: bool) -> (f64, f64) {
+    let b = brush.sanitized();
+    if !handles(&b.preset) || (closed && !b.loop_ends) {
+        return (0.0, 0.0);
+    }
+    let fade = (b.fade_start.unwrap_or(0.0), b.fade_end.unwrap_or(0.0));
+    if fade.0 + fade.1 > 1.0 { (fade.0 / (fade.0 + fade.1), fade.1 / (fade.0 + fade.1)) } else { fade }
+}
+
 fn settings(brush: &Brush, look: &Look, closed: bool) -> Set {
     let b = brush.sanitized();
     let ends = !closed || b.loop_ends;
-    let fade = (b.fade_start.unwrap_or(0.0), b.fade_end.unwrap_or(0.0));
-    let fade = if fade.0 + fade.1 > 1.0 { (fade.0 / (fade.0 + fade.1), fade.1 / (fade.0 + fade.1)) } else { fade };
     Set {
         organic: b.organic.unwrap_or(look.organic),
         grain: b.grain.unwrap_or(look.grain),
         pressure: b.pressure_or_default(),
         taper: if ends { taper_of(&b) } else { (0.0, 0.0) },
-        fade: if ends { fade } else { (0.0, 0.0) },
         ends,
         angle: -b.angle.unwrap_or(40.0).to_radians(),
     }
@@ -216,17 +223,6 @@ impl Noise {
     }
 }
 
-/// A part of the length, eased: 0 at a faded end, 1 past the fades.
-fn fade_at(x: f64, (start, end): (f64, f64)) -> f64 {
-    let s = |u: f64| {
-        let u = u.clamp(0.0, 1.0);
-        u * u * (3.0 - 2.0 * u)
-    };
-    let a = if start > 1e-9 { s(x / start) } else { 1.0 };
-    let b = if end > 1e-9 { s((1.0 - x) / end) } else { 1.0 };
-    a * b
-}
-
 /// `y` kept within the brush's reach, eased in so a wide swell rounds off instead of going flat.
 fn soft(y: f64) -> f64 {
     let k = REACH - 0.09;
@@ -277,51 +273,36 @@ pub fn unit(id: &str, brush: &Brush, line: &Polyline, width: f64) -> Option<BezP
         let (t, b) = (soft(wob - half - rt), soft(wob + half + rb));
         if t > b { ((t + b) / 2.0, (t + b) / 2.0) } else { (t, b) }
     };
-    // Where the body is solid: all but the faded ends, where dots take over; its ends are torn
-    // from where the fade is at 80% to where it is at 97%, under the dots.
-    const SOLID: f64 = 0.8;
-    let (fs, fe) = set.fade;
-    let x0 = if fs > 1e-9 { cut(fs, SOLID) } else { 0.0 };
-    let x1 = if fe > 1e-9 { 1.0 - cut(fe, SOLID) } else { 1.0 };
     // A nib's ends are cut along the nib.
-    let (mut top, mut bottom) = ((x0, x1), (x0, x1));
+    let (mut top, mut bottom) = ((0.0, 1.0), (0.0, 1.0));
     if nib && set.ends {
         let ends = |x: f64, d: f64| {
             let b = beta(x);
             let u = -0.5 * b.cos() * b.sin().signum() * envelope(x + d, set.taper).powf(look.tip).max(0.2);
             ((u / a).clamp(-0.15, 0.15), (-u / a).clamp(-0.15, 0.15))
         };
-        if fs <= 1e-9 {
-            let (t, b) = ends(0.0, 0.0);
-            let m = t.min(b);
-            top.0 = t - m;
-            bottom.0 = b - m;
-        }
-        if fe <= 1e-9 {
-            let (t, b) = ends(1.0, 0.0);
-            let m = t.max(b);
-            top.1 = 1.0 - (m - t);
-            bottom.1 = 1.0 - (m - b);
-        }
+        let (t, b) = ends(0.0, 0.0);
+        let m = t.min(b);
+        top.0 = t - m;
+        bottom.0 = b - m;
+        let (t, b) = ends(1.0, 0.0);
+        let m = t.max(b);
+        top.1 = 1.0 - (m - t);
+        bottom.1 = 1.0 - (m - b);
     }
     let per = if look.jag > 0.0 { 16.0 } else { 8.0 };
     let n = ((a * per).ceil() as usize).clamp(64, 16_384);
-    let torn = (if fs > 1e-9 { cut(fs, 0.97) - x0 } else { 0.0 }, if fe > 1e-9 { cut(fe, 0.97) - cut(fe, SOLID) } else { 0.0 });
     if top.1 > top.0 && bottom.1 > bottom.0 {
-        band2(&mut p, top, bottom, n, torn, brush.seed, &edges);
-    }
-    if fs > 1e-9 || fe > 1e-9 {
-        fade_dots(&mut p, &set, &noise, a, w, &edges);
+        band2(&mut p, top, bottom, n, &edges);
     }
     if set.grain > 1e-3 {
-        let body = (if fs > 1e-9 { cut(fs, 0.98) } else { 0.0 }, if fe > 1e-9 { 1.0 - cut(fe, 0.98) } else { 1.0 });
-        grain(&mut p, &look, &set, &noise, a, w, body, &edges);
+        grain(&mut p, &look, &set, &noise, a, w, (0.0, 1.0), &edges);
     }
     Some(p)
 }
 
-/// Where along a fade of length `len` (a part of the whole) the fade reaches `level`.
-fn cut(len: f64, level: f64) -> f64 {
+/// Where an eased (smoothstep) ramp `len` long (a part of the whole) reaches `level`.
+pub(super) fn cut(len: f64, level: f64) -> f64 {
     // The eased ramp's inverse, by bisection (it rises steadily).
     let (mut lo, mut hi) = (0.0f64, 1.0f64);
     for _ in 0..30 {
@@ -332,96 +313,21 @@ fn cut(len: f64, level: f64) -> f64 {
 }
 
 /// A closed band whose top edge runs over x `top.0..top.1` and bottom edge over `bottom.0..bottom.1`
-/// (each in about `n` steps over the whole length), between edges `f(x) = (top, bottom)`. `torn`:
-/// how far into the band (in x) a faded start and end are torn, so the solid body ends ragged
-/// under the fade's dots instead of on a straight cut.
-fn band2(p: &mut BezPath, top: (f64, f64), bottom: (f64, f64), n: usize, torn: (f64, f64), seed: u32, f: &dyn Fn(f64) -> (f64, f64)) {
-    const TEARS: usize = 14;
+/// (each in about `n` steps over the whole length), between edges `f(x) = (top, bottom)`.
+fn band2(p: &mut BezPath, top: (f64, f64), bottom: (f64, f64), n: usize, f: &dyn Fn(f64) -> (f64, f64)) {
     let steps = |r: (f64, f64)| (((r.1 - r.0) * n as f64).ceil() as usize).clamp(2, n.max(2));
-    let tear = |x: f64, dir: f64, k: u64, p: &mut BezPath, down: bool| {
-        let (t, b) = f(x);
-        for i in 1..TEARS {
-            let u = i as f64 / TEARS as f64;
-            let u = if down { u } else { 1.0 - u };
-            let xi = x + dir * rand(seed, i as u64, k);
-            p.line_to((xi, t + (b - t) * u));
-        }
-    };
     let nt = steps(top);
     for i in 0..=nt {
         let x = top.0 + (top.1 - top.0) * i as f64 / nt as f64;
         let q = (x, f(x).0);
         if i == 0 { p.move_to(q) } else { p.line_to(q) }
     }
-    if torn.1 > 0.0 {
-        tear(top.1, -torn.1, 91, p, true);
-    }
     let nb = steps(bottom);
     for i in (0..=nb).rev() {
         let x = bottom.0 + (bottom.1 - bottom.0) * i as f64 / nb as f64;
         p.line_to((x, f(x).1));
     }
-    if torn.0 > 0.0 {
-        tear(bottom.0, torn.0, 92, p, false);
-    }
     p.close_path();
-}
-
-/// A small polygon around `(x, y)`, `rx` along and `ry` across, wound like the bands (`hole`: the
-/// other way, so the non-zero fill leaves it empty).
-#[allow(clippy::too_many_arguments)]
-fn blob(p: &mut BezPath, x: f64, y: f64, rx: f64, ry: f64, sides: usize, turn: f64, hole: bool) {
-    for i in 0..sides {
-        let k = if hole { sides - i } else { i };
-        let t = turn + std::f64::consts::TAU * k as f64 / sides as f64;
-        let q = Point::new(x + rx * t.cos(), y + ry * t.sin());
-        if i == 0 { p.move_to(q) } else { p.line_to(q) }
-    }
-    p.close_path();
-}
-
-/// The faded ends: dots on a jittered grid about a page unit apart, each as large as the fade is
-/// strong there, so they cover the band fully where the fade begins and vanish at the end.
-fn fade_dots(p: &mut BezPath, set: &Set, noise: &Noise, a: f64, w: f64, edges: &dyn Fn(f64) -> (f64, f64)) {
-    let (fs, fe) = set.fade;
-    // The faded lengths in weights, and a cell about a page unit wide (coarser past the cap).
-    let faded = (fs + fe) * a;
-    let mut cell = (0.9 / w).clamp(0.035, 0.34);
-    if faded / (cell * cell) > MAX_DOTS {
-        cell = (faded / MAX_DOTS).sqrt();
-    }
-    let rows = (1.0 / cell).ceil().max(1.0) as u64;
-    for (from, to, k) in [(0.0, fs, 0u64), (1.0 - fe, 1.0, 1u64)] {
-        if to - from <= 1e-9 {
-            continue;
-        }
-        let cols = (((to - from) * a / cell).ceil() as u64).min(MAX_DOTS as u64);
-        for c in 0..cols {
-            for r in 0..rows {
-                let id = (k << 40) ^ (c << 16) ^ r;
-                let x = from + (c as f64 + 0.5 + 0.7 * (rand(noise.seed, id, 60) - 0.5)) * cell / a;
-                if !(0.0..=1.0).contains(&x) {
-                    continue;
-                }
-                let f = fade_at(x, set.fade);
-                if f >= 0.98 || f <= 0.02 {
-                    continue;
-                }
-                let (top, bottom) = edges(x);
-                let y = -0.5 + (r as f64 + 0.5 + 0.7 * (rand(noise.seed, id, 61) - 0.5)) * cell;
-                if y < top || y > bottom {
-                    continue;
-                }
-                let r0 = 0.95 * cell * f.powf(0.7) * (0.85 + 0.3 * rand(noise.seed, id, 62));
-                let room = (y - top).min(bottom - y) + 0.35 * cell;
-                let rad = r0.min(room).min(REACH - y.abs());
-                if rad <= 0.0 {
-                    continue;
-                }
-                blob(p, x, y, rad / a, rad, 6, rand(noise.seed, id, 63), false);
-            }
-        }
-    }
 }
 
 /// Paper grain: holes on a jittered grid in the solid body `body`, never two in one cell and never
@@ -497,7 +403,7 @@ fn speck(p: &mut BezPath, x: f64, y: f64, rx: f64, ry: f64, seed: u32, id: u64) 
 /// Dry brush: bristles side by side that run out of paint along the stroke. Each has its own
 /// stiffness; where the paper's noise and the paint left are not enough it lifts, so the stroke
 /// starts nearly solid, with a few streaks, and breaks into more and longer ones, from the edges in,
-/// as it dries. Grain is how dry it gets; a fade dries it out to nothing.
+/// as it dries. Grain is how dry it gets.
 fn dry(p: &mut BezPath, look: &Look, set: &Set, noise: &Noise, a: f64) {
     const BRISTLES: u64 = 18;
     let n = ((a * 6.0).ceil() as usize).clamp(64, 4_096);
@@ -513,9 +419,7 @@ fn dry(p: &mut BezPath, look: &Look, set: &Set, noise: &Noise, a: f64) {
         let contrast = 0.6 + 0.9 * o;
         // Paint left at `x`, less the bristle's stiffness: it paints where this is above 0.
         let left = |x: f64| {
-            let f = fade_at(x, set.fade);
             let load = if set.ends { 1.05 - dryness * 1.0 * x.powf(1.1) } else { 1.05 - dryness * 0.5 };
-            let load = load * f - (1.0 - f) * 0.8;
             let nz = 0.6 * noise.at(100 + j, x, len) + 0.4 * noise.at(300 + j / 3, x, 4.0);
             load - stiff + (nz - 0.5) * contrast
         };

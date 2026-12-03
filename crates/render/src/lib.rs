@@ -37,6 +37,8 @@ pub mod pattern;
 pub mod pixel;
 pub mod retained;
 pub mod shadow;
+// Graybox: a brush stroke's faded ends painted in bands of opacity under its outline (G23.4).
+pub mod stroke_fade;
 
 pub use dots::Dots;
 pub use draw::{at_layer_depth, layer_depth, node_outline, paint_bounds, stroke_fill, subtree_outline, ts_path};

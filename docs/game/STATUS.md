@@ -350,7 +350,7 @@
     100% rough and wavering), **Grain** (holes of paper texture inside the stroke, never outside),
     **Pressure** (how much the width profile swings: 0% even, 100% as drawn, 200% stronger),
     **Seed** (another version of the same brush), **Thin the ends (taper)** with **Thin start** and
-    **Thin end**, **Fade start** and **Fade end** (the end dissolves into finer and finer dots),
+    **Thin end**, **Fade start** and **Fade end** (the end turns transparent, see G23.4),
     and for Calligraphy the **Nib angle**. With a closed shape selected: **Closed shapes: show the
     ends** (off: the loop is even all round, no ends) and **Ends meet at** (empty: on the longest
     side; else a percent of the way round).
@@ -373,6 +373,32 @@
     (sprites come from the same renderer; the cut-at-the-box limit found in G18.8 applies to brush
     strokes too); the browser build running (it builds); a real tablet's pen pressure; Figma's
     brushes side by side (not opened).
+- G23.4 (2026-12-02): real transparency at a brush stroke's ends (the owner asked to control how
+  opaque the end is; dots read to him as the old Dots brush).
+  - **What he sees**: **Fade start** and **Fade end** now make the stroke's colour go smoothly
+    from clear at the tip to solid, with no dots and no torn edge; the stroke's shape stays exactly
+    as without a fade (taper, grain, the nib's cut ends). Same names, same settings: old files
+    open with the same numbers and now draw the smooth fade.
+  - **Everywhere**: canvas, Present and Play, PNG/JPG and Unity sprites (all the renderer),
+    SVG (bands of opacity inside a `<clipPath>` of the outline), PDF (the same, a clip path) and
+    Android XML (a clipped group). No output needed the fallback.
+  - **How**: `crates/pathops/src/organic/fade.rs` cuts the line into up to 64 bands (about one page
+    unit apart, so steps are under 2% of opacity), stacked with opacities that add up to the
+    fade's curve, and every output paints them under the stroke's outline used as a clip
+    (`crates/render/src/stroke_fade.rs` for the renderer, cached; `crates/pdf/src/stroke_fade.rs`).
+  - **Checked**: tests that the opacity along a faded stroke falls smoothly pixel by pixel for six
+    brushes (`crates/render/tests/g23_stroke_fade.rs`), that the bands cover the whole outline,
+    and the SVG / PDF / Android XML shapes; the brush sheet at 100% and 400% (`plan/g23/g234/`).
+    In the release app (scratch SVG, own APPDATA), pictures in `plan/g23/g234/`: all seven faded
+    over a yellow frame (`app-100-fade.png`), the Ink S curve at 343% and the Dry brush circle
+    (`app-400-*.png`), Fade end typed as 80% in the panel and drawn (`app-panel-fade-end-80.png`,
+    `app-zoom-fade-end-80.png`), Present (`app-play.png`); the PNG export and the SVG export opened
+    in Edge look the same as the canvas (`export-*.png`). Moving 24 faded strokes: 1.3 ms mean,
+    3.2 ms worst frame.
+  - **Not checked**: the PDF by eye (no viewer here; a test checks the clip and the opacities);
+    a Unity import (sprites come from the renderer).
+  - **Limits**: a faded stroke's drop shadow stays the full stroke's shadow (shadows use the
+    outline). Faded strokes make the SVG larger (the sheet of 21 faded strokes: 3.1 MB).
 - G19.2 (2026-12-01): Turn into frame (the owner's P3).
   - **What he does**: right click on a rectangle, an ellipse, a polygon, a star, a closed vector
     or a boolean group, **Turn into frame** (under Frame selection). The layer looks as it did, in
@@ -2477,11 +2503,15 @@
     Calligraphy), sketchy and textured looks (Pencil, Charcoal, Dry brush).
   - **No watercolour.** A wet edge is a darker rim over a lighter wash: it needs transparency
     inside one stroke, which a vector stroke (one shape, one colour) does not have.
-  - **Fade is a dissolve, not transparency.** Real transparency along a stroke would need a
-    change in every renderer and exporter (canvas, PNG, SVG, PDF, Unity), and overlapping
-    partly transparent pieces leave visible seams. Instead the faded end breaks up into dots
-    about one page unit apart, as large as the fade is strong: at 100% it reads as the stroke
-    getting lighter, close up as fine stipple, and it is the same shape in every output.
+  - **Fade is real transparency (G23.4; G23.1 had dots).** The owner wants to control how opaque
+    the end is, and dots read as the Dots brush he dropped. The stroke's outline is a clip; under
+    it, bands along the line are stacked (band k of n at opacity 1/(n+1−k), so the stack shows
+    k/n), giving even steps of the fade's smooth curve. Bands rather than a gradient because a
+    gradient along a curved path exists in no output format, and nested bands under one clip
+    leave no seams (overlapping pieces of the outline would). Up to 64 steps, about one page unit
+    apart: under 2% each, not visible at 100% or 400%. Bands use a quarter of the outline's
+    sampling steps, so a faded stroke costs well under twice an unfaded one. The fade's numbers
+    are kept, and with them their names: a rename was not clearer.
   - **The older brushes stay in files, out of the menu.** Ribbon, Bristle, Chalk, Marker, Dots,
     Stars, Confetti and Leaves (not judged, but as plain as the others) still open and draw
     exactly as before; the menu offers only the seven, and picking one replaces them. Ink, Brush
@@ -3396,6 +3426,20 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   - `crates/render/src/draw.rs` `cached_stroke_outline`: hashes `graybox_bits`.
   - `crates/engine/src/cmd/props.rs` `BRUSH_HELP` and `cmd/edit.rs` `stroke.brush` doc.
   - `crates/engine/src/brush_tests.rs`: `vector_brush_settings_through_commands`.
+  - G23.4 (faded ends; ours: `crates/pathops/src/organic/fade.rs` + `fade/tests.rs`,
+    `crates/render/src/stroke_fade.rs`, `crates/pdf/src/stroke_fade.rs`, the `g23_stroke_fade.rs`
+    tests in render, svg and vectordrawable):
+    - `crates/pathops/src/organic.rs`: `pub mod fade;`.
+    - `crates/pathops/src/brush.rs`: `STRETCH_STEPS`, `MAX_STRETCH_STEPS` and `stretch` are
+      `pub(crate)`.
+    - `crates/render/src/lib.rs`: `pub mod stroke_fade;`.
+    - `crates/render/src/draw.rs`: `fill_masked` (after `fill_paints`), and `draw_content`'s
+      stroke paints through `stroke_fade::fill`.
+    - `crates/svg/src/lib.rs`: `stroke_paths` calls `faded_stroke` (new method) for a faded brush.
+    - `crates/pdf/src/lib.rs`: `mod stroke_fade;`; `crates/pdf/src/draw.rs`: the stroke loop is
+      `self.stroke_paints(...)`.
+    - `crates/vectordrawable/src/walk.rs`: `strokes` keeps the bands with the area and calls
+      `faded_stroke` (new method, a clipped group).
   - `crates/ui-egui/src/panels/right/stroke.rs`: `brush_art` (no grain in the preview, drawn as loose segments),
     `brush_row` (the menu filtered by `organic::kit::handles`).
   - Locales `en.toml`, `pt-BR.toml`: Calligraphy, Charcoal, Smooth.
@@ -3919,8 +3963,8 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   colour emoji inside every text field (see Decisions).
 
 - G23 (vector brushes) is done. For the owner: try the seven brushes with his tablet (pressure)
-  and say which look still feels wrong; real alpha fades (not dots) would mean changing every
-  renderer and exporter, so only if he asks.
+  and say which look still feels wrong. G23.4 made Fade start / end real transparency: he should
+  try them and say whether the fade's curve feels right.
 - G19 (frames that can do what shapes do; spec
   [`specs/2026-11-27-frame-shapes-design.md`](specs/2026-11-27-frame-shapes-design.md)): G19.1
   and G19.2 are done. Next G19.3: Corner radius in the panel for a shaped frame, the vector

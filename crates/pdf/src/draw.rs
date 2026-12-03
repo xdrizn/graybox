@@ -390,10 +390,8 @@ impl<'a> Exporter<'a> {
                 if n.has_visible_stroke() {
                     let geom = if is_bool { outline.as_ref().map(|(p, _)| p.clone()) } else { figcraft_doc::geometry::stroke_geometry(n) };
                     if let Some(g) = geom {
-                        let area = figcraft_render::draw::stroke_area(n, &g, closed);
-                        for p in &n.strokes {
-                            self.fill(s, &area, stroke_rule(n, closed), p, PaintFrame { size: PaintSize { width: w, height: h }, transform: xf });
-                        }
+                        // Graybox (G23.4): a brush's faded ends paint in bands of opacity (`stroke_fade.rs`).
+                        self.stroke_paints(s, n, (&g, closed), PaintFrame { size: PaintSize { width: w, height: h }, transform: xf });
                     }
                 }
             }

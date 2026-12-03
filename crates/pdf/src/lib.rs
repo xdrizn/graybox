@@ -36,6 +36,8 @@
 mod draw;
 pub mod print;
 mod raster;
+// Graybox: a brush stroke's faded ends, in bands of opacity under its outline (G23.4).
+mod stroke_fade;
 mod text;
 
 use figcraft_doc::{Document, NodeId, PrintSettings};
