@@ -272,8 +272,8 @@ static ROWS: &[Row] = &[
     doc(Arrange, "Bring forward", &["Cmd+]"], &[], Bound("arrange.forward"), ""),
     doc(Arrange, "Send backward", &["Cmd+["], &[], Bound("arrange.backward"), ""),
     // Graybox: the Windows shortcuts panel shows the bracket alone (G21).
-    doc(Arrange, "Bring to front", &["Alt+Cmd+]"], &["Ctrl+Shift+]", "]"], Bound("arrange.front"), "one layout table shows only the bracket"),
-    doc(Arrange, "Send to back", &["Alt+Cmd+["], &["Ctrl+Shift+[", "["], Bound("arrange.back"), ""),
+    doc(Arrange, "Bring to front", &["Alt+Cmd+]"], &["]", "Ctrl+Shift+]"], Bound("arrange.front"), "one layout table shows only the bracket"),
+    doc(Arrange, "Send to back", &["Alt+Cmd+["], &["[", "Ctrl+Shift+["], Bound("arrange.back"), ""),
     doc(Arrange, "Align left", &["Alt+A"], &[], Bound("align.left"), ""),
     doc(Arrange, "Align horizontal centres", &["Alt+H"], &[], Bound("align.hcenter"), ""),
     doc(Arrange, "Align right", &["Alt+D"], &[], Bound("align.right"), ""),

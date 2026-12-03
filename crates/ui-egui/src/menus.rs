@@ -579,6 +579,8 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                 {
                     entries[at] = (tr("Go to main component"), "component.goToMain");
                 }
+                // Graybox: the items and their order as Figma's layer menu has them (G21.6).
+                crate::game::menu_parity::adjust(app.session.doc().ok(), &ids, &mut entries);
                 // A right-clicked ruler guide (selected, with no layers) can be removed.
                 if !has_sel && app.session.ds().is_ok_and(|d| d.selected_guide().is_some()) {
                     entries.splice(0..0, [(tr("Remove guide"), "guide.remove"), ("-", "")]);

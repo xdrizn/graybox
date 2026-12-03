@@ -22,6 +22,7 @@ How to read it:
 | Same for a rectangle, ellipse, polygon or star | Still that shape | Became a vector | no | upstream | G21.1 `172ad7ce` |
 | Moving a point of a line in edit mode | Becomes a vector path with a box and four handles (seen) | The same | yes | — | — |
 | Line size label | "length × 0" (seen) | "length" | no | upstream | G21.1 `172ad7ce` |
+| Line size label's place | Along the line, under its middle, never upside down (seen) | Under the box, level | no | upstream | G21.5 |
 | Pen: two clicks, then Esc | One straight segment, two points; diagonal too (seen) | Two points (engine tests); diagonal too | yes | — | G21.1 `172ad7ce` (tests pin it) |
 | Pen: Esc after the path | 1st Esc ends the path, pen still in hand; 2nd takes Move; 3rd leaves edit mode (seen) | 2nd Esc left edit mode | no | upstream | G21.1 `172ad7ce` |
 | Pen: after a path, one click, then Esc | The lone point goes; the box stays as it was (seen) | The lone point stayed in the layer (3 points) | no | upstream | G21.4 |
@@ -43,6 +44,7 @@ How to read it:
 | Enter on a frame | Selects its children | Edits the frame's shape (G19.1) | by choice | ours, G19.1 (accepted by the owner) | — |
 | Shift+Enter, `\` | Selects the parent (seen, panel) | The same | yes | — | — |
 | Tab / Shift+Tab | Next / previous sibling (seen, panel) | The same | yes | — | — |
+| Tab / Shift+Tab with several selected | Tab keeps only the selected layer highest in the Layers panel, Shift+Tab the lowest, whatever order they were picked in (seen) | Moved from the last one picked | no | upstream | G21.5 |
 | Esc on a selection, nested or not | Selects nothing (seen) | Selected the parent first, then nothing | no | upstream | G21.2 `c4e704b4` |
 | Esc in text or vector edit | Leaves the editor, the layer stays selected (seen) | The same | yes | — | — |
 | Click on the empty background of a top-level frame | Selects nothing (seen) | Selects the frame | by choice | ours, G9 (owner's list) | — |
@@ -116,9 +118,37 @@ Every shortcut the panel lists, as Figma shows it on Windows. Graybox's own list
 | Components | Alt+2, Alt+3, Ctrl+Alt+K, Ctrl+Alt+B, Shift+I | The same | yes | — | — |
 | Components | Ctrl+Shift+S Convert to slot | Ctrl+Shift+S is Save as | by choice | ours: a desktop app saves files, Figma's browser app doesn't | — |
 
+## Second pass (G21.6): right-click menu, Layers panel, grouping keys
+
+Watched in the scratch file on a rectangle (canvas and its Layers row) and on a frame's row.
+
+| Behaviour | Figma | Graybox before | Match | Gap | Fixed in |
+|---|---|---|---|---|---|
+| Menu: Copy, Paste here (canvas), Paste to replace, Copy/Paste as | Seen | Copy, Paste here, Paste to replace, Copy as | yes (the submenu is "Copy as") | — | — |
+| Menu: Build this with code, Add motion, Plugins, Widgets, Set as thumbnail, More layout options | Seen | Not there | no | upstream (features, not menu items) | listed below |
+| Menu: arrange block | Bring to front `]`, Send to back `[` only | Also Bring forward, Send backward; shortcuts shown as Ctrl+Shift+] / [ | no | upstream | G21.6 (the four keys all still work) |
+| Menu: Convert to section on a frame | First of the grouping block | After Wrap in new section | no | upstream | G21.6 |
+| Menu: Ungroup | Only for a group or frame (seen on a frame, not on a rectangle) | Always | no | upstream | G21.6 |
+| Menu: Rename | On a Layers row's menu, after Ungroup | Not in the menu (double-click, Ctrl+R, F2) | no | upstream | G21.6 (in the one menu Graybox has, so also on the canvas) |
+| Menu: Remove all auto layout, Detach instance | Only when they apply | Always | no | upstream | G21.6 |
+| Menu: Delete | Not in the menu | Last item | no | upstream | G21.6 (Delete and Backspace keys unchanged) |
+| Menu: Wrap in new section | Not in the menu | There | kept | upstream | — (a feature Figma reaches elsewhere; harmless) |
+| Menu: Turn into frame, Join selection, Flatten effects | Not in Figma | Ours (G19.2, G22, Join) | by choice | ours | — |
+| Layers: double-click a name | Renames (docs) | The same | yes | — | — |
+| Layers: drag a row | Reorders, or drops into a group or frame (docs) | The same, holding over a closed one opens it | yes | — | — |
+| Layers: drag across eyes or padlocks | Hides / locks every row passed (docs) | The same | yes | — | — |
+| Layers: Alt+click the arrow | Opens or closes everything inside (docs) | The same | yes | — | — |
+| Layers: Alt+click the eye or padlock | Not documented; the browser doesn't pass Alt to Figma, so not watched | Toggles that layer | unknown | — | — |
+| Ctrl+D | The copy in the same place, above the original, named "Rectangle 2" (seen) | The same place and order; the name is bumped only with Preferences ▸ Rename duplicated layers (off by default) | yes (the name follows a preference both apps have) | — | — |
+| Ctrl+G | A "Group N" where the topmost layer was (docs) | The same | yes | — | — |
+| Ctrl+Alt+G | A "Frame N" where the topmost layer was, holding it (seen on one layer) | The same; one rectangle alone becomes the frame itself | by choice | ours, G9 | — |
+| Shift+A on a frame | Auto layout on that frame, no new wrapper (seen) | The same | yes | — | — |
+| Shift+A on other layers | Wrapped in a new auto layout frame (docs) | The same | yes | — | — |
+
 ## Known differences left
 
-- The line's size label is not turned along the line (Figma turns it).
-- No Annotation tool (Y).
-- Tab with several layers selected: Figma's next layer was not pinned down; Graybox takes the next
-  sibling of the first.
+- No Annotation tool (Y): a feature, not a fix.
+- Figma's menu items for its own services: Build this with code, Add motion, Plugins, Widgets,
+  Set as thumbnail, More layout options.
+- Rename shows in the canvas menu too (Graybox has one menu for both places).
+- Alt+click on a Layers row's eye or padlock: Figma's behaviour not pinned down.

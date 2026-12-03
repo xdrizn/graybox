@@ -98,6 +98,11 @@ pub(super) fn select_parent(s: &mut Session, _p: &Value) -> Result<Value> {
 pub(super) fn select_sibling(s: &mut Session, dir: i64) -> Result<Value> {
     let doc = s.doc()?;
     let sel = s.selection();
+    // Graybox: several selected, Tab keeps the highest in the panel, Shift+Tab the lowest (G21.5).
+    if let Some(id) = crate::tab_many::pick(doc, s.page()?, &sel, dir) {
+        s.set_selection(vec![id]);
+        return Ok(json!({"selection": [id]}));
+    }
     let Some(cur) = sel.last().copied() else {
         let first = doc.get(s.page()?)?.children.last().copied();
         s.set_selection(first.into_iter().collect());

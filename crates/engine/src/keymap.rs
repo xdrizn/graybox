@@ -322,11 +322,11 @@ pub static KEYS: &[Binding] = &[
     k(Transform, "object.resizeToFit", &["Alt+Shift+Cmd+R"]),
     k(Transform, "transform.rotationOrigin", &["Alt+R"]),
     // Arrange
-    // Graybox: and the bracket alone, as Figma's Windows shortcuts panel shows (G21).
-    k(Arrange, "arrange.front", &["Alt+Cmd+]"]).win(&["Shift+Cmd+]", "]"]),
+    // Graybox: and the bracket alone, shown first, as Figma's Windows shortcuts panel and menu show (G21).
+    k(Arrange, "arrange.front", &["Alt+Cmd+]"]).win(&["]", "Shift+Cmd+]"]),
     k(Arrange, "arrange.forward", &["Cmd+]"]),
     k(Arrange, "arrange.backward", &["Cmd+["]),
-    k(Arrange, "arrange.back", &["Alt+Cmd+["]).win(&["Shift+Cmd+[", "["]),
+    k(Arrange, "arrange.back", &["Alt+Cmd+["]).win(&["[", "Shift+Cmd+["]),
     k(Arrange, "align.left", &["Alt+A"]),
     k(Arrange, "align.hcenter", &["Alt+H"]),
     k(Arrange, "align.right", &["Alt+D"]),
