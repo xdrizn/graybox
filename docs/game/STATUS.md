@@ -3,6 +3,23 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.7 (2026-12-03): straight lines with Shift while painting. The owner: "quando apertar shift
+  fazer uma linha reta do ultimo ponto desenhado pro novo assim como no photoshop".
+  - **Before**: Shift did nothing to a stroke in Paint mode.
+  - **What he sees**: after a stroke, Shift + click paints a straight stroke from where the last
+    one ended to the click, with the brush in hand (brush, eraser or smudge); Shift + click again
+    goes on from there (zigzags, outlines). Each is one undo step. With no stroke before in that
+    painting (or in another painting) it is a plain dab. Shift held while dragging keeps the stroke
+    on the row or the column it was pressed on, whichever way it first went; pressed with Shift,
+    it first joins the last stroke's end, as Photoshop does.
+  - Code: `from_last_end` and `straight` in `crates/ui-egui/src/game/paint/input.rs`; the last end
+    is `Paint::last_end` (per painting, kept as a stroke finishes).
+  - Tests: 4 in `crates/ui-egui/src/game/paint/line_tests.rs` (the line and its chain, one undo
+    step, eraser and smudge; a dab with nothing before; Shift-drag horizontal and vertical, a plain
+    drag free; the last point is the painting's own).
+  - Checked in the release app (scratch document, own APPDATA, off screen): a stroke, then three
+    Shift + clicks drew a straight zigzag (one undo step each); a Shift-drag that wobbled 10 units
+    came out flat. Not checked with a pen.
 - G20.6 (2026-12-03): Alt + scroll sizes the brush in Paint mode. The owner: "alt + scroll no
   modo paint aumenta e diminui o tamanho do brush".
   - **What he sees**: with a painting open, Alt + the mouse wheel over the canvas makes the brush
@@ -2381,6 +2398,9 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20.7 (2026-12-03): the last point is per painting (a new layer starts with none) and shared by
+  the brush, the eraser and the smudge, as Photoshop keeps one; Shift-drag picks its axis from the
+  first 3 points of movement and keeps it while Shift is held.
 - G20.6 (2026-12-03): Alt + scroll in Paint mode steps the brush as `[` and `]` do (about 10 % a
   notch, at least 1 px), so the keys and the wheel agree; Photoshop and Procreate grow a brush
   in proportion too.

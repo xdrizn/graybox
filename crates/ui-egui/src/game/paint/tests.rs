@@ -40,6 +40,10 @@ mod vector;
 #[path = "colour_tests.rs"]
 mod colour;
 
+// (G20.7: Shift and straight lines)
+#[path = "line_tests.rs"]
+mod line;
+
 /// What the stand-in renderer was asked, for the tests to look at and steer.
 #[derive(Default)]
 pub(crate) struct State {

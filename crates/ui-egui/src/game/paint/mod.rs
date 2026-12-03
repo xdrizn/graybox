@@ -297,6 +297,10 @@ pub(crate) struct Drawing {
     /// pointer is.
     pub(crate) steady: figcraft_paint::steady::Steadier,
     pub(crate) pointer: Pos2,
+    /// Where it was pressed (screen points), and, with Shift held, the way it is kept to: across
+    /// (true) or up and down (G20.7).
+    pub(crate) origin: Pos2,
+    pub(crate) axis: Option<bool>,
 }
 
 /// What the canvas's own picture leaves out because it is drawn live over it, since when, and
@@ -330,6 +334,9 @@ pub struct Editor {
     pub(crate) tool: Tool,
     /// Alt is held: the eyedropper has the pointer until it is let go.
     pub(crate) picking: bool,
+    /// Where the last stroke ended, in its painting's pixels: Shift + click paints a straight
+    /// line from there (G20.7).
+    pub(crate) last_end: Option<(NodeId, [f32; 2])>,
     /// Alt + scroll is sizing the brush (G20.6): its circle stays shown, not the eyedropper.
     pub(crate) alt_sizing: bool,
     /// The scroll wheel's notches not yet a size step (a trackpad's small steps add up).
@@ -408,6 +415,7 @@ impl Default for Editor {
             kind: Kind::Pixel,
             tool: Tool::Brush,
             picking: false,
+            last_end: None,
             alt_sizing: false,
             wheel_acc: 0.0,
             // (an eraser and a smudge are wider than the line they work on)

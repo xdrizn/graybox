@@ -177,7 +177,7 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
     // (each pointer event with where it came from: the mouse, or a pen with its pressure)
     super::pen::listen(app, ui.ctx());
     let events = app.paint.pen.events.clone();
-    let (now_ms, down) = ui.input(|i| (i.time * 1000.0, i.pointer.primary_down()));
+    let (now_ms, down, shift) = ui.input(|i| (i.time * 1000.0, i.pointer.primary_down(), i.modifiers.shift));
     // The events of one frame carry no times of their own: they are laid evenly over it.
     let before = app.paint.drawing.as_ref().map_or(now_ms, |d| d.clock_ms);
     let count = events.len().max(1) as f64;
@@ -197,16 +197,24 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
                     let touch = matches!(from, From::Touch(_));
                     // The brush starts on the pointer and follows it steadied from there.
                     let steady = Steadier::start(app.paint.steady.set.how(), [pos.x, pos.y], time_ms);
-                    app.paint.drawing = Some(Drawing { id, stroke, fed: 0, clock_ms: time_ms, touch, steady, pointer: *pos });
+                    app.paint.drawing =
+                        Some(Drawing { id, stroke, fed: 0, clock_ms: time_ms, touch, steady, pointer: *pos, origin: *pos, axis: None });
                     app.paint.stats = super::Stats::default();
                     sample(app, inverse, *pos, time_ms, *from);
+                    if shift {
+                        from_last_end(app, id);
+                    }
                 }
             }
             Event::PointerMoved(pos) => {
-                let brush = follow(app, *pos, time_ms);
+                let pos = straight(app, *pos, shift);
+                let brush = follow(app, pos, time_ms);
                 sample(app, inverse, brush, time_ms, *from);
             }
-            Event::PointerButton { pos, pressed: false, .. } => lift(app, inverse, Some(*pos), time_ms, *from),
+            Event::PointerButton { pos, pressed: false, .. } => {
+                let pos = straight(app, *pos, shift);
+                lift(app, inverse, Some(pos), time_ms, *from);
+            }
             _ => {}
         }
     }
@@ -231,6 +239,40 @@ fn stroke(app: &mut FigApp, ui: &egui::Ui, hovered: bool, id: NodeId) {
         }
         ui.ctx().request_repaint();
     }
+}
+
+/// Shift + click (G20.7, as in Photoshop): the stroke just begun in painting `id` starts where the
+/// last stroke in it ended, so it paints a straight line from there to the press. With no stroke
+/// before in this painting it stays a dab.
+fn from_last_end(app: &mut FigApp, id: NodeId) {
+    let Some((_, [x, y])) = app.paint.last_end.filter(|(was, _)| *was == id) else { return };
+    let Some(d) = app.paint.drawing.as_mut() else { return };
+    let Some(first) = d.stroke.samples.first().copied() else { return };
+    if (first.x - x).abs() < 1e-3 && (first.y - y).abs() < 1e-3 {
+        return;
+    }
+    let start = Sample { x, y, time_ms: first.time_ms - 16.0, ..first };
+    if start.is_finite() {
+        d.stroke.samples.insert(0, start);
+    }
+}
+
+/// Screen point `pos` for the stroke being drawn with Shift held (G20.7, as in Photoshop): kept on
+/// the row or the column it was pressed on, whichever way it first went. Without Shift, `pos`.
+fn straight(app: &mut FigApp, pos: Pos2, shift: bool) -> Pos2 {
+    let Some(d) = app.paint.drawing.as_mut() else { return pos };
+    if !shift || !pos.is_finite() {
+        d.axis = None;
+        return pos;
+    }
+    let delta = pos - d.origin;
+    let across = match d.axis {
+        Some(across) => across,
+        // (until it has gone a little way, it stays where it was pressed)
+        None if delta.length() < 3.0 => return d.origin,
+        None => *d.axis.insert(delta.x.abs() >= delta.y.abs()),
+    };
+    if across { Pos2::new(pos.x, d.origin.y) } else { Pos2::new(d.origin.x, pos.y) }
 }
 
 /// The pointer of the stroke being drawn is at screen point `pos`: where its brush is now, as it
@@ -312,6 +354,8 @@ pub(crate) fn finish(app: &mut FigApp) {
     if d.stroke.samples.is_empty() {
         return;
     }
+    // (Shift + click paints on from here, G20.7)
+    app.paint.last_end = d.stroke.samples.last().map(|s| (d.id, [s.x, s.y]));
     let Some(mut open) = app.paint.open.take_if(|o| o.id == d.id && !o.board.lost()) else {
         super::hold(app, d.id, Job::Stroke(d.stroke));
         return;
