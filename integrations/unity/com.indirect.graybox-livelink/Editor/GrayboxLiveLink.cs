@@ -46,6 +46,14 @@ namespace Indirect.Graybox.Editor
         public string alignVertical = "top";
     }
 
+    // Where a sprite that reaches past its layer's rect sits: page units relative to the layer's own
+    // rect, top-left origin, y down. Absent (width 0) = the sprite fills the layer's rect.
+    [Serializable]
+    class SpriteRect
+    {
+        public float x, y, width, height;
+    }
+
     [Serializable]
     class NodeData
     {
@@ -58,6 +66,7 @@ namespace Indirect.Graybox.Editor
         public Anchors anchors = new Anchors();
         public string sprite = "";
         public float[] border = new float[0];
+        public SpriteRect spriteRect;
         public TextData text = new TextData();
         // null when the layer is not tilted (JsonUtility leaves it null only if we declare no default).
         public Rotation3D rotation3d;
@@ -458,13 +467,40 @@ namespace Indirect.Graybox.Editor
             }
             if (!string.IsNullOrEmpty(n.sprite) && sprites.TryGetValue(n.sprite, out var sprite))
             {
-                var img = go.GetComponent<Image>();
-                if (img == null) img = go.AddComponent<Image>();
-                img.sprite = sprite;
                 var sliced = n.border != null && n.border.Length == 4 && (n.border[0] > 0 || n.border[1] > 0 || n.border[2] > 0 || n.border[3] > 0);
-                img.type = sliced ? Image.Type.Sliced : Image.Type.Simple;
-                img.color = Color.white;
-                img.raycastTarget = true;
+                var r = n.spriteRect;
+                if (!sliced && r != null && r.width > 0f && r.height > 0f)
+                {
+                    // The sprite reaches past the layer's rect (torn edge, stroke, shadow): it goes on a
+                    // child that stretches with the layer, first so it draws under the layer's layers.
+                    var child = SpriteChild(go, true);
+                    var cimg = child.GetComponent<Image>();
+                    if (cimg == null) cimg = child.gameObject.AddComponent<Image>();
+                    cimg.sprite = sprite;
+                    cimg.type = Image.Type.Simple;
+                    cimg.color = Color.white;
+                    cimg.raycastTarget = true;
+                    child.anchorMin = Vector2.zero;
+                    child.anchorMax = Vector2.one;
+                    child.pivot = new Vector2(0.5f, 0.5f);
+                    child.localScale = Vector3.one;
+                    child.localRotation = Quaternion.identity;
+                    // Graybox measures down from the layer's top-left, Unity up from its bottom-left.
+                    child.offsetMin = new Vector2(r.x, n.height - (r.y + r.height));
+                    child.offsetMax = new Vector2(r.x + r.width - n.width, -r.y);
+                    child.SetAsFirstSibling();
+                    DropOwnImage(go, cimg);
+                }
+                else
+                {
+                    var img = go.GetComponent<Image>();
+                    if (img == null) img = go.AddComponent<Image>();
+                    img.sprite = sprite;
+                    img.type = sliced ? Image.Type.Sliced : Image.Type.Simple;
+                    img.color = Color.white;
+                    img.raycastTarget = true;
+                    DropSpriteChild(go, img);
+                }
             }
             else
             {
@@ -472,8 +508,49 @@ namespace Indirect.Graybox.Editor
                 var img = go.GetComponent<Image>();
                 if (img != null && img.sprite != null && AssetDatabase.GetAssetPath(img.sprite).StartsWith(AssetRoot + "/"))
                     UnityEngine.Object.DestroyImmediate(img);
+                DropSpriteChild(go, null);
             }
             SetAnimator(go, n, animations);
+        }
+
+        const string SpriteChildName = "Graybox Sprite";
+
+        /// The child that holds a layer's sprite when it reaches past the layer's rect (made when `make`).
+        static RectTransform SpriteChild(GameObject go, bool make)
+        {
+            var found = go.transform.Find(SpriteChildName) as RectTransform;
+            if (found != null || !make) return found;
+            var child = new GameObject(SpriteChildName, typeof(RectTransform));
+            Undo.RegisterCreatedObjectUndo(child, "Graybox import");
+            var rt = child.GetComponent<RectTransform>();
+            rt.SetParent(go.transform, false);
+            return rt;
+        }
+
+        /// The sprite is on the child now: take off the one Graybox put on the layer itself in an older
+        /// import (an Image you added yourself stays), and point a Button's target at the new one.
+        static void DropOwnImage(GameObject go, Image now)
+        {
+            var img = go.GetComponent<Image>();
+            if (img == null || img.sprite == null || !AssetDatabase.GetAssetPath(img.sprite).StartsWith(AssetRoot + "/")) return;
+            Retarget(go, img, now);
+            UnityEngine.Object.DestroyImmediate(img);
+        }
+
+        /// The sprite is on the layer now (or the layer stopped painting): take the child off.
+        static void DropSpriteChild(GameObject go, Image now)
+        {
+            var child = SpriteChild(go, false);
+            if (child == null) return;
+            Retarget(go, child.GetComponent<Image>(), now);
+            UnityEngine.Object.DestroyImmediate(child.gameObject);
+        }
+
+        static void Retarget(GameObject go, Image from, Image to)
+        {
+            if (from == null) return;
+            foreach (var s in go.GetComponents<Selectable>())
+                if (s != null && s.targetGraphic == from) s.targetGraphic = to;
         }
 
         /// An animated pixel layer plays its sheet: the sprite above stays as it rests, an Animator

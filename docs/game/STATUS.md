@@ -17,6 +17,24 @@
   - Tests: 1 in `crates/engine/src/paint_stack_tests.rs` (new names; moved keeps the old name;
     resized with its shape renames, one undo step, undo brings it back; resized alone renames; a
     given name stays); the first-name test in `paint_layer_tests.rs` now expects "Painting 1".
+
+- G22.5 (2026-12-02): **Unity sprites no longer cut at the layer's box.** A layer's sprite takes in
+  everything it paints: a Texture's torn edge, centred and outside strokes, a line's thickness (it
+  was a sprite 1 pixel tall), drop shadows, blur.
+  - **What he sees in Unity**: the layer's rect, anchors and children are where they were; its
+    picture sits on a first child, "Graybox Sprite", larger than the rect and stretched with it.
+    Plain layers, 9-sliced layers, pixel art and the screen itself import as before (the Image on
+    the layer). Re-importing moves the Image between the layer and the child with no duplicates;
+    an Image he added himself stays.
+  - **Format**: `layout.json` gains `"spriteRect": {x, y, width, height}` on such layers (page
+    units from the layer's top-left; the PNG is exactly that times the scale). Older files import
+    as before, and an older package ignores the field.
+  - Tests in `unity_export.rs`: a textured layer, a line, a shadow below, a plain layer (no
+    `spriteRect`). The package's C# compiled with Unity's Roslyn (TextMeshPro and legacy Text);
+    not run inside Unity (no licence here). Checked in the release app on the G22 scratch screen
+    at 2×: the ring's and the old paper's torn edges reach past their boxes, uncut; the ink line's
+    sprite is 101 pixels tall (it was 1).
+  - Also: `effect.add`'s parameter doc now lists `crt` and `paper`.
 - G20.4 (2026-12-02): the colour panel pinned while painting. The owner wanted the colour panel to
   stay open beside the canvas while painting, as in Procreate and Photoshop, and remembered.
   - **What he sees**: the paint colour's picker (the pill's colour button) has **Pin to the
@@ -256,7 +274,7 @@
   - **Fixed while checking**: the Flatten effects button's arrow showed as an empty box (the UI
     font has no arrow glyph) and the Quality field's label was cut ("Qual…"): now the label stays
     "Flatten effects…" and Quality takes the whole row.
-  - **Known gap, not G22's to fix here: Unity sprites are cut at the layer's own box.** The export
+  - **Known gap (fixed in G22.5): Unity sprites are cut at the layer's own box.** The export
     draws each sprite over the layer's box (`unity_export.rs`, `world_bounds`), so whatever paints
     past it is cut: a Texture's torn edge past the box comes out straight, a line is a sprite one
     pixel tall, and (as before G22) drop shadows and outside strokes are cut too. The fix needs the
@@ -2440,6 +2458,18 @@
     they read what is under the layer, which changes. Hidden effects are left out.
   - **A layer too large for the quality lowers it to fit** (a painting is at most 4096 pixels a
     side, a picture 8192); the command answers the quality it used.
+  - **G22.5: a Unity sprite covers everything the layer paints**, its box grown by strokes,
+    Texture, shadows and blur, snapped out to whole sprite pixels. The layer's own rect, anchors and
+    children stay as they were; `layout.json` says where the larger sprite sits (`spriteRect`), and
+    Live Link puts it on a first child, "Graybox Sprite", stretched with the layer. Not grown: the
+    screen itself (its box is the canvas), 9-sliced layers (the border needs the base box) and
+    pixel art (its own sharp grid; an animated sheet drives the layer's own Image).
+  - **The grown sprite catches clicks over its whole area** (shadow and torn edge included), as a
+    Unity Image does; a Button on the layer is pointed at it. Simple to change if he wants clicks
+    kept to the box.
+  - **The format stays `"graybox": 1`**: `spriteRect` is an extra field. Older layout.json files
+    import as before, and an older Live Link package reads a new file with the sprite stretched
+    over the box, as it did.
 
 - G23 (2026-12-02), vector brushes. Taken without the owner (he is away and trusts our calls):
   - **Seven brushes**: Smooth, Ink, Brush pen, Calligraphy, Pencil, Charcoal, Dry brush. Chosen for
@@ -3313,6 +3343,8 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   - `crates/ui-egui/locales/en.toml` and `pt-BR.toml`: the picker's group names and search
     strings, in the nested pages block beside the G13.6 picker strings.
 
+- G22.5: `crates/engine/src/cmd/edit.rs` `effect.add`'s parameter doc lists `crt` and `paper`
+  among the types (text only). The Unity export itself is ours (`unity_export.rs`, Live Link).
 - G22.3 Flatten effects (the command, tracing, panel and menu are ours:
   `crates/engine/src/cmd/flatten_effects.rs`, `crates/render/src/trace.rs`,
   `crates/ui-egui/src/game/flatten_ui.rs`, each with tests):
@@ -3899,7 +3931,7 @@ Every place where we changed an upstream FigCraft file, so merges stay easy:
   ([`specs/2026-11-26-paint-mode-design.md`](specs/2026-11-26-paint-mode-design.md), "Limits and
   what is left out"). Not built, should he ask: a painting that also follows its shape's
   duplicate and delete; a colour picker beside the bar; painting in the browser.
-- Found in G18.8, not fixed: the Unity export (`crates/engine/src/unity_export.rs` `sprite`)
+- Found in G18.8, fixed in G22.5: the Unity export (`crates/engine/src/unity_export.rs` `sprite`)
   renders each sprite over its layer's box, so what a layer paints outside its box is cut: half
   the width of a centred stroke, of any line. Growing the sprite changes `layout.json` and the
   Live Link package's side (the `unity-livelink` agent's work).
