@@ -2,10 +2,11 @@
 //! a button in Paint mode's pill and a mark in the Layers panel; and Paint mode entered with a
 //! layer of another kind selected, which makes a painting inside that layer.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
-use figcraft_doc::paint_tiles::{Clip, clip};
+use figcraft_doc::paint_tiles::{CLIP_KEY, Clip, clip};
 use figcraft_doc::{Document, Node, NodeId};
 use serde_json::json;
 
@@ -29,6 +30,65 @@ pub(crate) fn clipped_to(doc: &Document, id: NodeId) -> Option<NodeId> {
         Clip::By(base) => Some(base),
         Clip::Whole | Clip::Hidden => None,
     }
+}
+
+/// The layers of one parent clipped to the layer below them (G20.8), by that layer: the Layers
+/// panel lists them under it, top first, as Figma lists a frame's children under the frame.
+#[derive(Default)]
+pub(crate) struct Riders {
+    on: BTreeMap<NodeId, Vec<NodeId>>,
+    under: BTreeMap<NodeId, NodeId>,
+}
+
+impl Riders {
+    /// The children of `parent` clipped to the layer below them, as [`clip`] finds that layer
+    /// (the nearest one below that is not clipped itself), whether or not it is shown: hiding it
+    /// keeps the tree as it is. One on a mask, or with nothing below it, rides on nothing.
+    pub(crate) fn of(doc: &Document, parent: &Node) -> Self {
+        let mut out = Self::default();
+        let clipped = |n: &Node| n.plugin_data.contains_key(CLIP_KEY);
+        if !parent.children.iter().filter_map(|c| doc.node(*c)).any(clipped) {
+            return out;
+        }
+        let mut base: Option<&Node> = None;
+        for id in parent.paint_order() {
+            let Some(k) = doc.node(id) else { continue };
+            if !clipped(k) {
+                base = Some(k);
+            } else if let Some(b) = base.filter(|b| !b.is_mask) {
+                out.on.entry(b.id).or_default().push(id);
+                out.under.insert(id, b.id);
+            }
+        }
+        // (top first, as the panel lists layers)
+        for r in out.on.values_mut() {
+            r.reverse();
+        }
+        out
+    }
+
+    /// The layers riding on `base`, top first.
+    pub(crate) fn on(&self, base: NodeId) -> &[NodeId] {
+        self.on.get(&base).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether `id` rides on a layer (and is listed under it).
+    pub(crate) fn rides(&self, id: NodeId) -> bool {
+        self.under.contains_key(&id)
+    }
+}
+
+/// The layer the Layers panel lists `id` under when it rides on one (G20.8).
+pub(crate) fn listed_under(doc: &Document, id: NodeId) -> Option<NodeId> {
+    let n = doc.node(id).filter(|n| n.plugin_data.contains_key(CLIP_KEY))?;
+    Riders::of(doc, doc.node(n.parent?)?).under.get(&id).copied()
+}
+
+/// Where a layer dropped above `target`'s row goes (G20.8): above the layers riding on it, which
+/// its row lists under it.
+pub(crate) fn drop_above(doc: &Document, target: NodeId) -> NodeId {
+    let Some(parent) = doc.node(target).and_then(|n| n.parent).and_then(|p| doc.node(p)) else { return target };
+    Riders::of(doc, parent).on(target).first().copied().unwrap_or(target)
 }
 
 /// A point of a mark drawn on a 16 × 16 grid in the middle of `r`.

@@ -44,6 +44,10 @@ mod colour;
 #[path = "line_tests.rs"]
 mod line;
 
+// (G20.8: paint layers listed under their shape in the left Layers panel)
+#[path = "nest_tests.rs"]
+mod nest;
+
 /// What the stand-in renderer was asked, for the tests to look at and steer.
 #[derive(Default)]
 pub(crate) struct State {

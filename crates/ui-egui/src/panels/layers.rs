@@ -470,13 +470,30 @@ fn collect(doc: &Document, id: NodeId, depth: usize, dimmed: bool, locked: bool,
     let Some(n) = doc.node(id) else { return };
     let dim_kids = !n.is_page() && hides_children(n, dimmed);
     let lock_kids = locked || n.locked;
+    // Graybox: paint layers clipped to the layer below are listed under it (G20.8).
+    let riders = crate::game::paint::Riders::of(doc, n);
     // Layers panel lists top of the stack first.
     for c in n.children.iter().rev() {
         let Some(cn) = doc.node(*c) else { continue };
-        let has_kids = !cn.children.is_empty() || matches!(cn.kind, NodeKind::BooleanOp { .. });
+        if riders.rides(*c) {
+            continue;
+        }
+        let has_kids = !cn.children.is_empty() || matches!(cn.kind, NodeKind::BooleanOp { .. }) || !riders.on(*c).is_empty();
         out.push(Row { id: *c, depth, has_kids, dimmed: dim_kids, locked_above: lock_kids });
         if expanded.contains(c) && depth < 64 {
+            riders_rows(doc, riders.on(*c), depth + 1, dim_kids || !cn.visible, lock_kids, expanded, out);
             collect(doc, *c, depth + 1, dim_kids, lock_kids, expanded, out);
+        }
+    }
+}
+
+/// Graybox (G20.8): the rows of the layers riding on one, top first, under its row.
+fn riders_rows(doc: &Document, ids: &[NodeId], depth: usize, dimmed: bool, locked: bool, expanded: &BTreeSet<NodeId>, out: &mut Vec<Row>) {
+    for r in ids {
+        let Some(rn) = doc.node(*r) else { continue };
+        out.push(Row { id: *r, depth, has_kids: !rn.children.is_empty(), dimmed, locked_above: locked });
+        if expanded.contains(r) && depth < 64 {
+            collect(doc, *r, depth + 1, dimmed, locked, expanded, out);
         }
     }
 }
@@ -542,10 +559,13 @@ pub(crate) fn key_nav(app: &mut FigApp, key: egui::Key, shift: bool) -> bool {
                 select(app, vec![next], next);
             }
         }
+        // Graybox: Left on a paint layer listed under another goes to that one (G20.8).
         Key::ArrowLeft => {
             if has_kids && filter.is_empty() && app.ui.expanded.contains(&cur) {
                 app.ui.expanded.remove(&cur);
-            } else if let Some(p) = doc.node(cur).and_then(|n| n.parent).filter(|p| *p != page) {
+            } else if let Some(p) =
+                crate::game::paint::listed_under(&doc, cur).or_else(|| doc.node(cur).and_then(|n| n.parent)).filter(|p| *p != page)
+            {
                 select(app, vec![p], p);
             }
         }
@@ -579,6 +599,8 @@ pub(crate) fn start_rename(app: &mut FigApp, ids: &[NodeId]) {
     for a in ids.iter().flat_map(|i| doc.ancestors(*i)).filter(|a| *a != page) {
         app.ui.expanded.insert(a);
     }
+    // Graybox: and the layer a paint layer is listed under (G20.8).
+    app.ui.expanded.extend(ids.iter().filter_map(|i| crate::game::paint::listed_under(&doc, *i)));
     let rows = listed_rows(&doc, page, &app.ui.expanded, &app.ui.layer_filter.trim().to_lowercase());
     let Some(id) = rows.iter().map(|r| r.id).find(|r| ids.contains(r)) else { return };
     app.ui.left_tab = LeftTab::File;
@@ -591,6 +613,8 @@ pub(crate) fn collapse_all(app: &mut FigApp) {
     app.ui.expanded.clear();
     let Ok(ds) = app.session.ds() else { return };
     app.ui.expanded.extend(ds.selection.iter().flat_map(|s| ds.doc.ancestors(*s)).filter(|a| *a != ds.page));
+    // Graybox: and the layer a paint layer is listed under (G20.8).
+    app.ui.expanded.extend(ds.selection.iter().filter_map(|s| crate::game::paint::listed_under(&ds.doc, *s)));
 }
 
 /// Rename `id` in its row, selected (the selection follows a rename that moves with Tab).
@@ -818,6 +842,8 @@ fn drop_layers(app: &mut FigApp, doc: &Document, moving: &[NodeId], target: Node
         }
         z => {
             // Above in the list = higher z = after the target among siblings.
+            // Graybox: above a row is above the paint layers listed under it too (G20.8).
+            let target = if z < 0 { crate::game::paint::drop_above(doc, target) } else { target };
             if let Some(parent) = doc.node(target).and_then(|n| n.parent) {
                 let idx = doc.index_in_parent(target).unwrap_or(0);
                 let gap = if z < 0 { idx + 1 } else { idx };
@@ -899,6 +925,8 @@ fn reveal_selection(app: &mut FigApp, doc: &Document, page: NodeId, sel: &[NodeI
                     app.ui.expanded.insert(a);
                 }
             }
+            // Graybox: and the layer a paint layer is listed under (G20.8).
+            app.ui.expanded.extend(crate::game::paint::listed_under(doc, *s));
         }
         app.ui.layers_seen_sel = sel.to_vec();
     }

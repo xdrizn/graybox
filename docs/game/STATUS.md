@@ -3,6 +3,27 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G20.8 (2026-12-03): paint layers nested under their shape in the left Layers panel. The owner:
+  "os layers devem aparecer nesteados no canva ou forma selecionada nos layers da esquerda,
+  atualmente essa exibiçao está esquisita".
+  - **Before (what looked wrong)**: a shape's paintings (paint layers clipped to it, G18.6) were
+    listed as separate rows above the shape, at the same level, with only a small arrow to say
+    they belonged to it; the shape had no triangle. A painting inside a frame was already the
+    frame's child.
+  - **What he sees**: the shape's row has a disclosure triangle; open, its paint layers are listed
+    under it, one level in, the top layer first (the arrow stays). Selecting a painting (in Paint
+    mode, on the canvas, in the right sidebar's Layers) opens its shape's row; a click on a painting
+    row in Paint mode paints on that layer, as the right sidebar does (G20.3). Hiding the shape keeps
+    them there. Left arrow on a painting row goes to its shape; a layer dropped above the shape's
+    row goes above its paintings too. Display only: the document is unchanged (they are still the
+    shape's siblings, clipped to it).
+  - Code: `Riders`, `listed_under` and `drop_above` in `crates/ui-egui/src/game/paint/layers.rs`;
+    hooks in `crates/ui-egui/src/panels/layers.rs` (see Upstream hooks).
+  - Tests: 4 in `crates/ui-egui/src/game/paint/nest_tests.rs` (the rows closed and open, top first,
+    the frame's painting unchanged, a hidden shape; selecting a painting opens its row and Left goes
+    back to the shape; a click on a painting row in Paint mode paints on it; a drop above the shape).
+  - Checked in the release app (scratch document, own APPDATA, off screen): before and after shots
+    in Paint mode and with the shape selected.
 - G20.7 (2026-12-03): straight lines with Shift while painting. The owner: "quando apertar shift
   fazer uma linha reta do ultimo ponto desenhado pro novo assim como no photoshop".
   - **Before**: Shift did nothing to a stroke in Paint mode.
@@ -2398,6 +2419,10 @@
       colors**, between Fill and Stroke.
 
 ## Decisions
+- G20.8 (2026-12-03): the nesting is the panel's view only, not a change to the document (a painting
+  on a shape that cannot hold children stays its sibling, clipped to it). A painting rides on the
+  layer `paint_tiles::clip` finds below it whether or not that layer is shown; one on a mask, or with
+  nothing below it, stays a row of its own. The search filter keeps its flat list.
 - G20.7 (2026-12-03): the last point is per painting (a new layer starts with none) and shared by
   the brush, the eraser and the smudge, as Photoshop keeps one; Shift-drag picks its axis from the
   first 3 points of movement and keeps it while Shift is held.
@@ -3361,6 +3386,11 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G20.8 paint layers under their shape. `crates/ui-egui/src/panels/layers.rs`: `collect` skips a
+  layer riding on another and lists it under that one's row (`game::paint::Riders`, with the new
+  local `riders_rows`); `reveal_selection`, `start_rename` and `collapse_all` also open the row a
+  painting is listed under (`game::paint::listed_under`); `key_nav` Left goes to it; `drop_layers`
+  puts a layer dropped above a row above its paintings (`game::paint::drop_above`).
 - G20.6 Alt + scroll in Paint mode. `crates/ui-egui/src/canvas/input.rs` (after the wheel and zoom
   are read, beside G16.9's Pixel mode line): `game::paint::alt_wheel` takes the wheel it used.
 - G20.4 the colour panel pinned. `crates/ui-egui/src/app/commands.rs`: the `paint.color.pin` request

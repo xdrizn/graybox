@@ -327,6 +327,8 @@ make either the painting or the triangle bigger, never both.
 - [x] G20.6 Alt + scroll in Paint mode makes the brush bigger and smaller (as in Pixel mode).
 - [x] G20.7 Shift + click paints a straight line from the last stroke's end (Photoshop); Shift while
   dragging keeps a stroke horizontal or vertical.
+- [x] G20.8 The left Layers panel lists a shape's paint layers under the shape, indented, top first,
+  behind its disclosure triangle (as Figma lists a frame's children).
 
 ### G21 — Figma parity of tools, clicks and shortcuts (owner's request, 2026-12-02)
 Graybox must feel one to one like Figma on Windows. Audit, one row per behaviour:
