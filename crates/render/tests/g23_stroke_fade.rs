@@ -1,5 +1,7 @@
 //! Graybox (G23.4): a brush stroke's faded end is real transparency, smooth, with no dots.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use figcraft_color::{Color, Paint};
 use figcraft_doc::{Brush, Document, NodeKind, StrokeAlign, VectorNetwork};
 use figcraft_geom::kurbo::BezPath;

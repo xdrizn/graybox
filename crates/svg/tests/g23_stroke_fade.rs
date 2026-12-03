@@ -1,5 +1,7 @@
 //! Graybox (G23.4): a brush stroke's faded end in SVG: bands of opacity clipped by its outline.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use figcraft_color::{Color, Paint};
 use figcraft_doc::{Brush, Document, NodeKind, VectorNetwork};
 use figcraft_geom::kurbo::BezPath;
