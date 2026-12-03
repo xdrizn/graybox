@@ -44,6 +44,8 @@ mod rect_to_frame;
 mod selection;
 mod sharing;
 mod shift_select;
+// Graybox: Tab and Shift+Tab with several layers selected, as in Figma (G21.5).
+mod tab_many;
 mod unity_export;
 // Graybox: leaving vector edit with nothing edited keeps a line a line (G21).
 mod vector_untouched;

@@ -65,6 +65,8 @@ pub(crate) mod emoji_picker;
 // Graybox: colour emoji from the system's emoji font and the picker's searchable catalog (G24).
 pub(crate) mod color_emoji;
 pub(crate) mod emoji_catalog;
+// Graybox: a selected line's size label along the line, as Figma draws it (G21.5).
+pub(crate) mod line_label;
 #[cfg(test)]
 mod page_icon_tests;
 /// next frame. Fullscreen and pointer lock cannot reliably be requested from that later frame.

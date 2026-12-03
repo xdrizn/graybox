@@ -358,15 +358,16 @@ fn selection_overlay(
         } else {
             4
         };
-        size_label = transform_box(
-            app,
-            painter,
-            b.map(|p| app.to_screen(p.x, p.y)),
-            col,
-            sel.len() > 1,
-            handles,
-            (!measuring && connector.is_none()).then_some(label),
-        );
+        let q = b.map(|p| app.to_screen(p.x, p.y));
+        let mut label = (!measuring && connector.is_none()).then_some(label);
+        // Graybox: a line's label lies along the line, as Figma's does (G21.5).
+        if is_line
+            && app.session.prefs.show_dimensions
+            && let Some(text) = label.take_if(|_| crate::game::line_label::frame(q[0], q[1]).is_some())
+        {
+            size_label = crate::game::line_label::draw(painter, q[0], q[1], text, crate::theme::under_white(col));
+        }
+        size_label = transform_box(app, painter, q, col, sel.len() > 1, handles, label).or(size_label);
         // Its path handles, one for each portion that can be dragged.
         let paths = if app.session.tool.dev_mode { Vec::new() } else { figcraft_engine::board::selected_connector_handles(doc, sel, zoom) };
         for (_, at) in paths {
