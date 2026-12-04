@@ -16,6 +16,8 @@ mod effect_cache;
 mod export_depth;
 pub mod fx;
 pub mod glass;
+// Graybox: animated GIFs play on the canvas (G25.1).
+pub mod gif_canvas;
 pub mod grain;
 pub mod image_profile;
 pub mod images;
@@ -104,6 +106,9 @@ pub struct Options {
     /// A dot grid over the background, under the layers (a board's canvas; drawn only where the
     /// background is).
     pub dots: Option<Dots>,
+    /// Graybox: seconds into animated GIFs (the canvas plays them, G25.1); 0, their first frame,
+    /// for everything else.
+    pub time: f64,
 }
 
 pub(crate) fn new_pixmap(w: u32, h: u32) -> Option<Pixmap> {
@@ -269,7 +274,8 @@ fn render_one(doc: &Document, page: NodeId, view: &View, opts: &Options) -> Opti
         preview: opts.lod,
         magnified_image_pixels: opts.magnified_image_pixels,
         under: None,
-        time: 0.0,
+        // Graybox: the canvas plays animated GIFs (G25.1).
+        time: opts.time,
         bounds: &bounds,
     };
     let xf = view.transform();

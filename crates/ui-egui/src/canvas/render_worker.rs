@@ -70,6 +70,8 @@ pub struct Job {
     /// A coarse preview may come first when the zoom changes (not in pixel preview, whose pixels
     /// are the point).
     pub zoom_preview: bool,
+    /// Graybox: seconds into animated GIFs (the canvas plays them, G25.1).
+    pub time: f64,
     /// When the UI asked for it: how long the image took to reach the screen.
     pub at: Instant,
 }
@@ -125,6 +127,8 @@ fn options(job: &Job) -> figcraft_render::Options {
         lod: true,
         magnified_image_pixels: true,
         dots: job.dots,
+        // Graybox: animated GIFs on screen play (G25.1).
+        time: job.time,
         ..Default::default()
     }
 }
@@ -201,6 +205,8 @@ fn same_request(a: &Job, fonts: u64, b: &Job) -> bool {
         && a.view.origin.0.to_bits() == b.view.origin.0.to_bits()
         && a.view.origin.1.to_bits() == b.view.origin.1.to_bits()
         && figcraft_text::layout_generation() == fonts
+        // Graybox: GIFs drawn at another time (G25.1).
+        && a.time.to_bits() == b.time.to_bits()
 }
 
 /// What [`Renders::refine_for`] got to.

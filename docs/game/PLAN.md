@@ -398,6 +398,12 @@ Ribbon, Marker, Dots, Stars, Confetti and Chalk go; Bristle and Dry brush were w
 - [x] G23.4 Fade start / end are real transparency along the stroke, smooth (no dots), in every
   output: canvas, Present and Play, PNG, SVG, PDF, Android XML and Unity sprites.
 
+### G25 — Media on the canvas (owner's request, 2026-12-03)
+- [x] G25.1 Animated GIFs play on the design canvas (display only): in their stacking order, under
+  the layers above them, clipped, masked and with their effects, inside frames and instances. The
+  canvas wakes only at the next frame of a GIF on screen and redraws only what the GIF covers.
+  Exports, thumbnails, Unity and the saved file keep the first frame and the file as it is.
+
 ## Later
 Third-person preset (now G11), 2D platformer and top-down presets, safe-area guides and resolution presets,
 export package for engines (assets + spec sheet, 9-slice), Godot scene export, Unity plugin,

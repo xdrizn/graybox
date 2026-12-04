@@ -261,6 +261,8 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
         })
         .unwrap_or(t.canvas);
     let dots = crate::board_bar::dots(app, bg, &t);
+    // Graybox: animated GIFs on screen play (G25.1).
+    crate::gif_canvas::tick(app, &ctx);
     request_render(app, worker, ppp, max_texture_side, dots);
     // Graybox: keep drawing while auto layout layers glide.
     if crate::game::layout_ease::moving() {

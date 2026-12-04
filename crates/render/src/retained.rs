@@ -54,6 +54,8 @@ struct Frame {
     /// The view's top-left in device pixels (page origin × scale).
     px: (i64, i64),
     fonts: u64,
+    /// Graybox: the time its animated GIFs were drawn at (G25.1).
+    time: f64,
     /// Areas (page coordinates) of layers whose look depends on where a render cuts them, and the
     /// largest background blur (what backdrops read around).
     sensitive: Arc<Sensitive>,
@@ -66,6 +68,8 @@ struct Sensitive {
     backdrop_blur: f64,
     /// Pattern fill sources: an edit inside one shows wherever the pattern does.
     pattern_sources: Vec<NodeId>,
+    /// Graybox: layers with GIFs, redrawn where their frame changes (G25.1).
+    gifs: Vec<NodeId>,
 }
 
 /// Grain effects (noise, texture) work on their layer's pixels, which end where a render cuts the
@@ -83,7 +87,12 @@ fn sensitive(doc: &Document) -> Sensitive {
             _ => None,
         })
         .collect();
-    Sensitive { areas: noisy.filter_map(|n| draw::paint_bounds(doc, n.id)).collect(), backdrop_blur: crate::max_backdrop_blur(doc), pattern_sources }
+    Sensitive {
+        areas: noisy.filter_map(|n| draw::paint_bounds(doc, n.id)).collect(),
+        backdrop_blur: crate::max_backdrop_blur(doc),
+        pattern_sources,
+        gifs: crate::gif_canvas::layers(doc),
+    }
 }
 
 /// Whether `id` is a pattern source or inside one in `doc`.
@@ -336,6 +345,7 @@ impl Retained {
             scale: view.scale.to_bits(),
             px,
             fonts,
+            time: opts.time,
             sensitive,
             pix,
         })
@@ -446,6 +456,8 @@ fn patch(last: Frame, doc: &Arc<Document>, page: NodeId, view: &View, px: (i64, 
             }
         }
     }
+    // Graybox: GIFs that show another frame at this render's time (G25.1).
+    gif_damage(doc, page, s, (last.time, opts.time), (view.scale, px, reach), &mut damage)?;
     let mut damage: Vec<Px> = damage.iter().filter_map(|d| d.clamp(w, h)).collect();
     if damage.is_empty() && dx == 0 && dy == 0 {
         return Some((last.pix, 0));
@@ -484,6 +496,29 @@ fn patch(last: Frame, doc: &Arc<Document>, page: NodeId, view: &View, px: (i64, 
         render_into(FrameRender { doc, page, view, px, opts }, d, margin, &mut pix)?;
     }
     Some((pix, pixels))
+}
+
+/// Graybox (G25.1): where the GIFs in `s` that show another frame at `times.1` than at `times.0`
+/// paint, as damage of a frame at `scale` whose top-left is `px` (grown by the backdrop `reach`);
+/// `None` when only a full render will do.
+fn gif_damage(doc: &Document, page: NodeId, s: &Sensitive, times: (f64, f64), at: (f64, (i64, i64), i64), damage: &mut Vec<Px>) -> Option<()> {
+    let ((old, new), (scale, px, reach)) = (times, at);
+    if old.to_bits() == new.to_bits() {
+        return Some(());
+    }
+    let mut areas = Vec::new();
+    for id in s.gifs.iter().copied().filter(|id| crate::gif_canvas::moved(doc, *id, old, new)) {
+        if in_pattern_source(doc, s, id) {
+            return None;
+        }
+        changed_areas(doc, page, id, &mut areas)?;
+    }
+    for r in areas {
+        if let Some(p) = to_px(r, scale, px) {
+            damage.push(Px { x0: p.x0 - reach, y0: p.y0 - reach, x1: p.x1 + reach, y1: p.y1 + reach });
+        }
+    }
+    Some(())
 }
 
 /// Move the image's content by `(-dx, -dy)` pixels in place (what was at `(x, y)` goes to

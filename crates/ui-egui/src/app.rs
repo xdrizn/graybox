@@ -62,6 +62,7 @@ impl FigApp {
             font_watch: Default::default(),
             pixel: Default::default(),
             paint: Default::default(),
+            gifs: Default::default(),
             #[cfg(test)]
             ime_observations: 0,
         }

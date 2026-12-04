@@ -89,6 +89,7 @@ fn big_job(doc: &Arc<figcraft_doc::Document>, page: figcraft_doc::NodeId, scale:
         dots: None,
         uid: 0,
         zoom_preview: false,
+        time: 0.0,
         at: web_time::Instant::now(),
     }
 }

@@ -22,6 +22,10 @@ pub mod control;
 pub mod dialogs;
 /// Greybox: Play mode's platform side (docs/game/STATUS.md › Upstream hooks).
 pub mod game;
+// Graybox: animated GIFs play on the canvas (G25.1). (Declared here: `game/mod.rs` holds other
+// work in progress.)
+#[path = "game/gif_canvas.rs"]
+pub(crate) mod gif_canvas;
 pub mod home;
 pub mod i18n;
 pub mod icons;
@@ -839,6 +843,8 @@ pub struct FigApp {
     pub(crate) pixel: crate::game::pixel::Editor,
     /// Graybox: Paint mode, its brush and the paint layer being painted (G18).
     pub(crate) paint: crate::game::paint::Editor,
+    /// Graybox: the canvas's clock for animated GIFs on screen (G25.1).
+    pub(crate) gifs: crate::gif_canvas::Gifs,
     /// Test-only count of the one IME observation each viewport pass makes.
     #[cfg(test)]
     pub(crate) ime_observations: u32,

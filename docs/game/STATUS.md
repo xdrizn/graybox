@@ -3,6 +3,30 @@
 **Current milestone:** G7 — Share (and G0.3, G2.3 leftovers)
 
 ## Done
+- G25.1 (2026-12-03): animated GIFs play on the design canvas (display only). The owner: "consegue
+  fazer rapidinho o g box suportar gif no canvas? só exibição mesmo"
+  - The canvas renders at a time (`figcraft_render::Options::time`; 0, the first frame, for every
+    other render: PNG, JPG, PDF and SVG exports, thumbnails, Unity, Paint mode's pictures). Each UI
+    frame `game/gif_canvas.rs` looks at the GIF layers of the page that meet the screen: when one of
+    them shows another frame, the canvas asks for a render at the new time, and the UI wakes at the
+    next frame of a GIF on screen. With no GIF on screen the time stays and nothing wakes.
+  - The retained renderer (`retained.rs`) redraws only the GIFs whose frame changed (with what
+    paints from them: the layers a mask clips, groups with effects, boolean groups), layers above
+    included, as for an edit. Checked in the release app with a 400 × 400 GIF at 100%: each new frame redraws
+    161,604 pixels (its square), and the UI draws about 11 frames a second at 0.5 ms each (3.3 GIF
+    frames a second, each shown when its render arrives). Scrolled off screen: no frames.
+  - The GIF's frames are decoded on the UI thread the first time it is on screen (as the presenter
+    does); the caps stay 500 frames and 128 MB. A GIF fill inside a pattern source redraws the whole
+    view at each frame.
+  - `docs/file-format-parity.md`'s GIF row (upstream's, not ours to edit) still says "the canvas
+    shows the first frame"; in Graybox the canvas plays it.
+  - Release app check (`tools/p25-1.js` in the session scratchpad): a synthetic GIF (red, green,
+    blue; 300 ms each) shows its colours change in screenshots 300 ms apart; a white square above
+    its right half covers it while it plays.
+  - Tests: `gif_canvas::tests` (render: only the GIF redrawn and the layers above still cover it,
+    the patch matches a full render, exports keep the first frame, only GIFs on screen keep the
+    clock); `idle_tests::an_animated_gif_on_screen_wakes_the_canvas_only_at_its_frames` (was
+    `..._wakes_only_the_presenter_...`) and `idle_tests::an_animated_gif_off_screen_wakes_nothing`.
 - G20.9 (2026-12-03): painting stays light. The owner: "ta pesando bastante na hora de pintar, o que
   vc sugere pra manter a qualidade de exportação mas deixar mais leve?"
   - **Measured** (release, this PC: RTX 4070, Direct3D 12): a 1920×1080 frame at density 2 (3840×2160
@@ -3425,6 +3449,19 @@
 
 ## Upstream hooks
 Every place where we changed an upstream FigCraft file, so merges stay easy:
+- G25.1 animated GIFs on the canvas.
+  - `crates/render/src/lib.rs`: `mod gif_canvas`; `Options::time`; `render_one` draws at
+    `opts.time` (was 0).
+  - `crates/render/src/retained.rs`: `Frame::time`, `Sensitive::gifs` (from
+    `gif_canvas::layers`); `patch` adds the areas of GIFs whose frame changed between the two times.
+  - `crates/ui-egui/src/lib.rs`: `mod gif_canvas` (declared there with `#[path = "game/gif_canvas.rs"]`
+    because `game/mod.rs` held another session's work in progress; move it there later) and the
+    `FigApp::gifs` field; `crates/ui-egui/src/app.rs`: its default.
+  - `crates/ui-egui/src/canvas.rs`: `show` calls `gif_canvas::tick` before `request_render`.
+  - `crates/ui-egui/src/canvas/render.rs`: `JobKey::time`, `Job::time` from `app.gifs.time`.
+  - `crates/ui-egui/src/canvas/render_worker.rs`: `Job::time`, `options` passes it, `same_request`
+    compares it. The tests that build a `Job` (`zoom_preview_tests.rs`, `canvas_fixes_tests.rs`,
+    `idle_tests.rs`) give `time: 0.0`.
 - G20.9 painting stays light. `crates/engine/src/session/exec.rs`: `command_carries_import_bytes`
   counts `paint.put` (via `cmd::paint_layer::carries_pixels`), and `last_command` keeps no
   `paint.put` either: the command log keeps no copy of a stroke's pixels.

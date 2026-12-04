@@ -239,6 +239,7 @@ fn a_finished_background_render_wakes_the_ui() {
         dots: None,
         uid: 0,
         zoom_preview: false,
+        time: 0.0,
         at: web_time::Instant::now(),
     });
     let start = Instant::now();
@@ -304,24 +305,49 @@ fn animated_gif() -> String {
     base64::engine::general_purpose::STANDARD.encode(out)
 }
 
-#[test]
-fn an_animated_gif_wakes_only_the_presenter_and_only_at_its_frames() {
+/// A frame holding an animated GIF (red, then green, 100 ms each), nothing selected.
+fn gif_scene() -> (Session, figcraft_doc::NodeId) {
     let mut s = Session::new();
     let a = id(&s.execute("frame.create", &json!({"x": 0, "y": 0, "width": 200, "height": 200})).unwrap());
     s.execute("image.place", &json!({"data": animated_gif(), "parent": a, "x": 10, "y": 10, "width": 100, "height": 100})).unwrap();
     s.execute("select.set", &json!({"ids": []})).unwrap();
-    let mut h = Harness::new(s);
-    h.assert_idle("an animated GIF on the canvas (it shows its first frame)");
-    h.run("proto.present", json!({"start": a}));
+    (s, a)
+}
+
+/// Frames with no input wake at the GIF's next frame: no sooner than needed (it doesn't draw every
+/// frame), never later than one GIF frame (plus the display frame egui wakes early by).
+fn assert_wakes_at_gif_frames(h: &mut Harness, what: &str) {
     let delays: Vec<Duration> = (0..30).map(|_| h.frame(vec![])).collect();
-    // Past the first frames (the presenter opening), it wakes for the GIF's next frame: no sooner
-    // than needed, never later than one GIF frame (plus the display frame egui wakes early by).
     for d in &delays[5..] {
-        assert!(*d <= Duration::from_millis(100 + 17), "{delays:?}");
+        assert!(*d <= Duration::from_millis(100 + 17), "{what}: {delays:?}");
     }
-    assert!(delays[5..].iter().any(|d| *d > Duration::from_millis(20)), "it doesn't draw every frame: {delays:?}");
-    h.app.ui.present = None;
-    h.assert_idle("the presenter closed");
+    assert!(delays[5..].iter().any(|d| *d > Duration::from_millis(20)), "{what}: it doesn't draw every frame: {delays:?}");
+}
+
+/// G25.1: an animated GIF on screen plays on the canvas, waking it only at its frames; the
+/// presenter plays it too.
+#[test]
+fn an_animated_gif_on_screen_wakes_the_canvas_only_at_its_frames() {
+    let (s, a) = gif_scene();
+    let mut h = Harness::new(s);
+    assert_wakes_at_gif_frames(&mut h, "the GIF on the canvas");
+    h.run("proto.present", json!({"start": a}));
+    assert_wakes_at_gif_frames(&mut h, "the presenter");
+}
+
+/// G25.1: a GIF scrolled off screen wakes nothing; scrolled back, it plays again.
+#[test]
+fn an_animated_gif_off_screen_wakes_nothing() {
+    let (s, _) = gif_scene();
+    let mut h = Harness::new(s);
+    // (the canvas fits the page to the window on its first frames)
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    h.run("view.set", json!({"zoom": 1, "cx": 5000, "cy": 5000}));
+    h.assert_idle("the GIF scrolled off screen");
+    h.run("view.set", json!({"zoom": 1, "cx": 100, "cy": 100}));
+    assert_wakes_at_gif_frames(&mut h, "the GIF back on screen");
 }
 
 #[test]

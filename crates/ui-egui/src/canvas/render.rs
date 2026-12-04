@@ -16,6 +16,8 @@ pub(super) struct JobKey {
     fonts: u64,
     proof: bool,
     dots: Option<figcraft_render::Dots>,
+    /// Graybox: the time animated GIFs are drawn at (G25.1).
+    time: u64,
 }
 
 /// Whether a finished render goes on screen: an image of the file and page shown (`shown`), and
@@ -94,6 +96,7 @@ pub(super) fn request_render(app: &mut FigApp, worker: &mut Worker, ppp: f32, ma
         fonts: figcraft_text::layout_generation(),
         proof,
         dots,
+        time: app.gifs.time.to_bits(),
     };
     if let Some(previous) = &app.canvas.submitted {
         let previous_origin = (previous.origin.0 as f64 / 1000.0, previous.origin.1 as f64 / 1000.0);
@@ -119,6 +122,7 @@ pub(super) fn request_render(app: &mut FigApp, worker: &mut Worker, ppp: f32, ma
         dots,
         uid: ds.uid,
         zoom_preview: ds.view.pixel_preview_scale().is_none(),
+        time: app.gifs.time,
         at: web_time::Instant::now(),
     };
     app.canvas.want_view = Some(job.view.clone());
